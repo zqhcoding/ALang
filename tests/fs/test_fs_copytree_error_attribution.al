@@ -12,19 +12,35 @@ src = base + "/src"
 dst = base + "/dst"
 fs.mkDir(src + "/a", true)
 fs.writeFile(src + "/a/f.txt", "f")
-fs.mkDir(dst)
 raised = ""
 errPath = ""
-try {
-    fs.chmod(dst, 365)
-    fs.copyTree(src, dst)
-} catch e : OSError {
-    raised = str(type(e))
-    errPath = str(e.path)
-} finally {
-    fs.chmod(dst, 493)
-    fs.removeTree(base)
+if sys.platform == "windows" {
+    # chmod is not supported on Windows, so the read-only destination premise
+    # cannot be built there. A file occupying the destination root fails the
+    # same target-side subdirectory create with the same attribution.
+    fs.writeFile(dst, "occupied")
+    try {
+        fs.copyTree(src, dst)
+    } catch e : OSError {
+        raised = str(type(e))
+        errPath = str(e.path)
+    } finally {
+        fs.removeTree(base)
+    }
+    assert(raised == "OSError", "the occupied destination must raise, got " + raised)
+} else {
+    fs.mkDir(dst)
+    try {
+        fs.chmod(dst, 365)
+        fs.copyTree(src, dst)
+    } catch e : OSError {
+        raised = str(type(e))
+        errPath = str(e.path)
+    } finally {
+        fs.chmod(dst, 493)
+        fs.removeTree(base)
+    }
+    assert(raised == "OSError", "the read-only destination must raise, got " + raised)
 }
-assert(raised == "OSError", "the read-only destination must raise, got " + raised)
 assert(errPath.startsWith(dst), "target-side failure attributed the wrong path: " + errPath)
 println("PASS copytree error attribution")

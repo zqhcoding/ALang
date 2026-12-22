@@ -26,3 +26,10 @@ Windows x64（MSVC）实机：守卫在 `fs.chmod(dst, 493)` 处抛 `OSError: ch
 supported on Windows`——守卫自身的 chmod 前提在 Windows 不成立（#215 家族：
 Windows 面夹具前提），非本修复缺陷；macOS 守卫 PASS 为本票验收判据，Windows
 臂待守卫按平台收窄后补跑。
+
+## Windows 臂收窄（2026-12-22）
+
+守卫的 Windows 分支改为文件占位目标根：Windows 不支持 chmod，目的根被文件
+占用时触发同一处目标侧子目录创建失败，归属断言相同（`e.path` 指向目标）。
+macOS/Linux 保持只读目的目录形态。守卫更新后 macOS 直跑 PASS；Windows 臂在
+下一轮 bundle 验证中补跑确认。
