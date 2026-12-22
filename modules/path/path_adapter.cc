@@ -10,6 +10,7 @@
 #ifndef _WIN32
 #include <pwd.h>
 #include <sys/types.h>
+#endif
 
 // RaiseError wrappers: assemble the length-prefixed report on the stack and
 // hand it to the VM's error channel (the report fires as a typed exception
@@ -30,7 +31,6 @@ static LangSlot ObjSlot(void *obj) {
   s.value.objVal = obj;
   return s;
 }
-#endif
 
 // NUL-terminated literal or buffer to a length-carried string slot. Lives
 // outside the platform branch so the Windows branch sees it too.
