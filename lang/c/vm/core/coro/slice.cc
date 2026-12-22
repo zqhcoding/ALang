@@ -674,6 +674,13 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
           // slice the same way, giving cross-thread preemption requests a
           // bounded response of at most kCoroSliceTimeCheckInterval
           // instructions.
+          // Explicit-collect arrival right after a native call (armed by
+          // CallNative): the call result is on the operand stack now, which
+          // makes this the first window where the requesting thread can park.
+          if (e->explicitCollectArriveCheck_) {
+            e->explicitCollectArriveCheck_ = false;
+            MnArriveExplicitCollect();
+          }
           if ((instCount & (kCoroSliceTimeCheckInterval - 1)) == 0) {
             // GC safepoint arrival, folded into the cadence check: the drive
             // loop tops arrive only at slice boundaries, and a slice whose

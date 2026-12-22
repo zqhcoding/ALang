@@ -180,6 +180,10 @@ struct VMExec {
   // and corrupts the resume. Blocking is therefore forbidden at depth > 0;
   // the cooperative-stdout parks degrade to a synchronous wait instead.
   int nestedNativeDepth_ = 0;
+  // A native call returned with this thread's explicit-collect arrival still
+  // armed. The dispatch loop consumes the flag at the next instruction
+  // boundary, where the call result is on the operand stack.
+  bool explicitCollectArriveCheck_ = false;
   // Depth of nested coroutine wait-drive pumps (RunCoroUntilDone re-entered
   // while an outer drive is still on the native stack: chain of `co X();
   // X.wait()` inside the driven coroutine's slice). Each level pins

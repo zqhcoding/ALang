@@ -800,6 +800,8 @@ class GcCollector {
   // pending counter - the epilogue calls this under the scheduler mutex, so
   // an accessor that took candidateMutex_ would be a lock-ordering hazard.
   bool HasQueuedCandidates();
+  // Entry count of the candidate buffer (same lock-free read as above).
+  size_t QueuedCandidateCount() { return candidatePending_.load(std::memory_order_relaxed); }
   // Whether the queued-candidate backlog crossed kCycleBacklogPressure (the
   // arrival gate's pacing bypass). Lock-free for the same reason.
   bool BacklogOverPressure();

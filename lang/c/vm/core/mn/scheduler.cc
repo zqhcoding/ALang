@@ -1554,6 +1554,7 @@ void VM::MnEnterSafepointIfRequested() {
       std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch())
         .count(),
       std::memory_order_relaxed);
+    const size_t candidatesBefore = gc.QueuedCandidateCount();
     gc.BeginSweep();
     lock.unlock();
     try {
@@ -1656,7 +1657,14 @@ void VM::MnEnterSafepointIfRequested() {
     // every auxiliary queue empty by construction.
     if (sched_->gcExplicit_) {
       const uint64_t freedThisRound = gc.LastRoundFreedTotal();
-      const bool progressed = freedThisRound > 0 || gc.HasQueuedCandidates() || gc.HasPendingDataReleases() ||
+      // The candidate buffer is the backlog of the automatic cycle rounds.
+      // An explicit round leaves it untouched (the explicit cycle round takes
+      // its seeds from the root-mark walk), so entries that were already
+      // queued are not work this collect has to finish. Only entries the
+      // round itself queued (a closure walk that ran out of its visited
+      // budget defers its seeds there) keep the collect going.
+      const bool candidatesQueued = gc.QueuedCandidateCount() > candidatesBefore;
+      const bool progressed = freedThisRound > 0 || candidatesQueued || gc.HasPendingDataReleases() ||
                               gc.LastRoundVerdictAmbiguous() > 0 || gc.LastRoundGracedCount() > 0;
       sched_->gcExplicitRounds_ += 1;
       const bool truncated = progressed && sched_->gcExplicitRounds_ >= CoroScheduler::kMaxExplicitCollectRounds;
@@ -2019,10 +2027,36 @@ void VM::MnArriveExplicitCollect() {
     GcCollector::ClearExplicitCollectArrive();
     return;
   }
-  // Arrive at the barrier: the convergence loop keeps the request armed, so
-  // the arrival loop parks through every remaining round until the explicit
-  // collect is fully converged (statement-level sync).
-  MnEnterSafepointIfRequested();
+  // Arrive at the barrier. One arrival runs one round, or waits out a round
+  // another executor runs, and the convergence loop re-arms the request
+  // while the explicit collect still has work. Stay in the barrier until
+  // the collect reaches its terminal state, so the statement that requested
+  // it returns with the reclamation done: an observation right after the
+  // collect statement would otherwise read the heap between two rounds. A
+  // request of another kind (an automatic round) is left to the cadence
+  // windows: it may be paced, and waiting for it here would spin.
+  for (;;) {
+    MnEnterSafepointIfRequested();
+    if (!GcCollector::ExplicitCollectArrivePending()) {
+      return;
+    }
+    bool explicitCollectContinues = false;
+    {
+      std::lock_guard<std::mutex> lock(sched_->mu_);
+      explicitCollectContinues = sched_->gcExplicit_ && sched_->gcRequested_;
+    }
+    if (!explicitCollectContinues) {
+      if (!sched_->gcPendingFlag_.load(std::memory_order_acquire)) {
+        GcCollector::ClearExplicitCollectArrive();
+      }
+      return;
+    }
+    if (GcCollector::DisableDepth() > 0 || E().nestedNativeDepth_ > 0 || !E().lockLedger_.empty()) {
+      // A guard, a nested native frame or a container lock now forbids
+      // parking. The flag stays armed - a later cadence window retries.
+      return;
+    }
+  }
 }
 
 void VM::RequestExplicitCollect(GcRoundKind kind) {
@@ -2060,10 +2094,20 @@ void VM::RequestExplicitCollect(GcRoundKind kind) {
     }
     sched_->gcExplicit_ = true;
     sched_->gcExplicitRounds_ = 0;
+    // An explicit request is never paced. A merged request may still carry
+    // the pacing flag of the cycle-backlog continuation it coalesced with,
+    // and the statement-level arrival would then decline (and retry) until
+    // the inter-round interval elapsed.
+    sched_->gcBacklogPaced_ = false;
     // Arm THIS thread's cadence hook: the next dispatch-window check forces a
     // barrier arrival (statement-level gc.collect) instead of waiting for the
     // slice boundary. The flag clears when no explicit work is outstanding.
     GcCollector::ArmExplicitCollectArrive();
+    // The request is born under this call's GcGuard, which forbids parking.
+    // The dispatch loop reaches the first unguarded window at the next
+    // instruction boundary, where the collect statement's result is on the
+    // operand stack.
+    E().explicitCollectArriveCheck_ = true;
     // Register the request in the lastCollect surface; a request born inside
     // a GcGuard window is deferred by construction (the guard holder never
     // reaches a safepoint until the guard ends - the barrier cannot form
