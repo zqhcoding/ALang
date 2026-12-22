@@ -966,11 +966,11 @@ static error_t ParseOption(int key, char *arg, struct argp_state *state) {
       break;
 
     case ARGP_KEY_END:
+      // A command line without an entry program is reported by main, with
+      // the same missing-script diagnostic the hand parser's platforms get
+      // (the value-taking options can bind the script path as their value).
       // Self-extracting apps (noScriptOk) legitimately run without a script
       // argument: their entry program is embedded in the binary.
-      if (state->arg_num < 1 && arguments->codeString == nullptr && !arguments->noScriptOk) {
-        argp_usage(state);
-      }
       break;
 
     default:

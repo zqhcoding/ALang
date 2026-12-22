@@ -1063,6 +1063,7 @@ int main(int argc, char **argv) {
       std::cerr << "A value-taking option binds the token after it (--allow-net app.al passes app.al to the option)."
                 << std::endl;
       std::cerr << "Put the script after the last option or use the '=' form: --allow-net= app.al" << std::endl;
+      std::cerr << "Try `al --help' or `al --usage' for more information." << std::endl;
       return EXIT_FAILURE;
     }
 
