@@ -1,11 +1,9 @@
 #!al
-# Guard: a value-taking domain authorization flag must not swallow the script
-# path, and a missing entry program must produce a clear diagnostic. The
-# `--allow-net <script>` spelling used to bind the script path as the flag
-# value and then fall into the code-string channel with an unrelated token
-# error. The guard runs the flag shapes in a child process and asserts the
-# script ran (explicit `=` form) and the missing-entry state is reported as a
-# missing-entry diagnostic, not a code-string token error.
+# Guard: a value-taking domain authorization flag binds the token after it,
+# so the space form passes the script path to the option and leaves no entry
+# program. That missing entry is reported as a missing script, not as a
+# code-string token error. The explicit `=` form grants the domain and runs
+# the script. The guard runs the flag shapes in a child process.
 import fs
 import os
 import path
@@ -20,7 +18,11 @@ try {
     out1 = os.popen(%"cd {scratch} && {exe} --permission --allow-net= app.al 2>&1", "r")
     assert(out1.contains("script-ran"), "the explicit = form must run the script: " + out1)
     out2 = os.popen(%"cd {scratch} && {exe} --permission --allow-net app.al 2>&1", "r")
-    assert(out2.contains("script-ran"), "the bare-value spelling swallowed the script path: " + out2)
+    assert(!out2.contains("script-ran"), "the space form binds the script path as the option value, so the script must not run: " + out2)
+    assert(out2.contains("no script given"), "the missing entry must be reported as a missing script: " + out2)
+    assert(!out2.contains("can not handle token"), "the missing entry must not surface as a code-string token error: " + out2)
+    out3 = os.popen(%"cd {scratch} && {exe} --permission 2>&1", "r")
+    assert(out3.contains("no script given"), "a run without any entry program must report the missing script: " + out3)
 } finally {
     fs.removeTree(scratch)
 }

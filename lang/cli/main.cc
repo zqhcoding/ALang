@@ -1054,6 +1054,18 @@ int main(int argc, char **argv) {
       return 0;
     }
 
+    // No entry program. Every positional token was consumed as an option
+    // value: the space form of a value-taking option binds the token after
+    // it, so `--allow-net app.al` leaves no script. Report that instead of
+    // compiling the empty placeholder as a code string.
+    if (args.codeString == nullptr && strcmp(args.scriptFile, "?") == 0) {
+      std::cerr << "al: no script given" << std::endl;
+      std::cerr << "A value-taking option binds the token after it (--allow-net app.al passes app.al to the option)."
+                << std::endl;
+      std::cerr << "Put the script after the last option or use the '=' form: --allow-net= app.al" << std::endl;
+      return EXIT_FAILURE;
+    }
+
     // Determine input source: code string or file
     std::string filename;
     bool usingCodeString = (args.codeString != nullptr);
