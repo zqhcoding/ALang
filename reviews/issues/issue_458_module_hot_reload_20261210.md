@@ -4,7 +4,7 @@
 - **风险**: 高。指令内联缓存、方法表、JIT 追踪与字节码缓存都以"代码对象不变"为前提；
   热重载推翻这一前提，处理不当会复现陈旧类布局静默写错槽位一类的风险。
 - **日期**: 2026-12-10
-- **状态**: open
+- **状态**: tofix（验收材料已补齐，待审计方验收）
 
 ## 需求（目标语义）
 
@@ -101,3 +101,19 @@
   接受源文件路径，或提供由路径查询已加载模块名的内建函数。
 - 以 `--code` 字符串作为入口时，经模块搜索路径加载的模块 `reload` 报 "no source file
   recorded"；文件入口按实现看不受影响（下游尚未实测）。
+
+## 2026-12-23 开发方验收材料补齐
+
+功能交付后的守卫面与三平台验证材料汇总如下，供审计方复验取用：
+
+- 模块重载本体：`tests/module/hotreload/` 七项（basic、by-path、class-deletion gate、
+  code entry、exit-handler dedup、fault isolation、state punchthrough）与
+  `tests/module/test_module_eval_reload_code_append.al`，均在套件 module 类目内随轮通过。
+- fs.watch / fs.waitChange / fs.unwatch / 多目录监视 / 合并窗口：`tests/fs/` 的
+  `test_fs_watch_wait`、`test_fs_watch_multi`、`test_fs_watch_merge_window`、
+  `test_fs_watch_dir_snapshot`、`test_fs_watch_shutdown`（合并窗口的修复即 #521 批次），
+  fs 类目随轮通过；macOS 全量套件（2026-12-22，7 轮 5751/5751）包含以上全部守卫。
+- `--watch` 命令行工具与旧代码回收（#475）按计划不在本单范围。
+- Linux/Windows 构建主机本轮复验（5aa07f2ab）含 module 与 fs 类目，结果随验证轮记录。
+
+状态改为 tofix：材料已备齐，等待审计方验收。
