@@ -288,7 +288,25 @@ void Compiler::PropagateFreeVar(const std::string &name, int foundDepth, ssize_t
     scopeChain.push_back(tempStack.top());
     tempStack.pop();
   }
+  // The own-name relay. The scope right inside the defining one can be the
+  // function the name denotes: a closure defined inside that function reads
+  // its enclosing function's own name. That function's closure takes no
+  // binding for the name (binding it would make the closure hold itself
+  // through the upvalue); the scope inside it binds the running closure of
+  // the frame that creates it instead.
+  bool ownNameRelay = false;
+  if (symIndex >= 0 && scopeChain.size() >= 2) {
+    const size_t namedPos = scopeChain.size() - 2 - static_cast<size_t>(foundDepth);
+    if (namedPos < scopeChain.size()) {
+      const Code &named = codes_[scopeChain[namedPos]];
+      ownNameRelay =
+        named.type == CodeFunction && named.parentClassCodeIndex == 0 && named.isNestedFunction && named.name == name;
+    }
+  }
   for (size_t d = static_cast<size_t>(foundDepth) + 1; d < outerScopeSymbolVec_.size(); ++d) {
+    if (ownNameRelay && d == static_cast<size_t>(foundDepth) + 1) {
+      continue;
+    }
     auto &scope = outerScopeSymbolVec_[d];
     auto &indexMap = outerScopeSymbolIndex_[d];
     auto &sources = outerScopeSourceVec_[d];
@@ -342,7 +360,11 @@ void Compiler::PropagateFreeVar(const std::string &name, int foundDepth, ssize_t
       continue;
     }
     CaptureSource src;
-    if (d == static_cast<size_t>(foundDepth) + 1) {
+    if (ownNameRelay && d == static_cast<size_t>(foundDepth) + 2) {
+      // First scope inside the named function: bind the running closure.
+      src.kind = CaptureSourceKind::EnclosingSelf;
+      src.index = 0;
+    } else if (d == static_cast<size_t>(foundDepth) + 1) {
       // The defining scope holds the local slot: this scope's closure binds
       // an open upvalue on that frame slot.
       src.kind = CaptureSourceKind::EnclosingLocal;
@@ -693,16 +715,13 @@ void Compiler::RejectNestedCaptureCycles(size_t selfCodeIndex, int lineno, int c
             path += " -> ";
           }
         }
-        // A single-name cycle is the own-name relay: a descendant reads the
-        // enclosing function's own name, and the value can only reach it
-        // through that function's closure, which therefore holds itself via
-        // its relay upvalue (the defining slot holds the closure). Name the
-        // mechanism so the message matches the real holding chain.
+        // A single-name cycle is a function capturing the binding that
+        // holds it (an extern read or write of its own name): the closure
+        // then holds itself. Name the mechanism so the message matches the
+        // real holding chain.
         std::string mechanism = "; ";
         if (cycle.size() == 2 && cycle[0] == cycle[1]) {
-          mechanism =
-            ": the function carries its own binding to the descendant that reads it, so its closure holds "
-            "itself through the relay upvalue; ";
+          mechanism = ": the function captures the enclosing binding that holds it, so its closure holds itself; ";
         }
         frontend::RaiseFrontendFatal(parser_->filename(), lineno, colStart, 1,
                                      "nested function closures capture each other (" + path + ")" + mechanism +

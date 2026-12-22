@@ -1142,6 +1142,23 @@ Upvalue *VM::BindUpvalueFromSource(const compiler::CaptureSource &src) {
     uv->retain();
     return uv;
   }
+  if (src.kind == compiler::CaptureSourceKind::EnclosingSelf) {
+    // A closure defined directly inside a nested function reads that
+    // function's own name. The value is the closure running in the executing
+    // frame, so the binding is a fresh closed cell and the enclosing closure
+    // never carries its own binding for it.
+    const Slot &running = E().frame_->retainedCallable;
+    if (running.Type() != SlotFunction || running.GetCallable() == nullptr) {
+      return nullptr;
+    }
+    Upvalue *uv = upvaluePool_.NewUpvalue();
+    uv->stackPtr = nullptr;
+    uv->heapValue = running;
+    uv->closeState.store(kUvClosed, std::memory_order_release);
+    uv->next = nullptr;
+    uv->retain();
+    return uv;
+  }
   return nullptr;
 }
 

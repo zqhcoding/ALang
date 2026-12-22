@@ -2520,7 +2520,7 @@ Alternatives: define the functions at module scope (top-level functions referenc
 
 When an anonymous function is assigned to an outer variable and reads that name in its body, it reads the running function itself (the same rule as the named nested function's own-name read above) and forms no capture: a later reassignment of the outer variable does not affect the read. Anonymous logic that needs to self-call reads the holder name directly. An anonymous holder and a named function referencing each other's names still form a mutual capture ring, which the compiler rejects the same way.
 
-When a nested function reads the DIRECT enclosing function's own name (an inner function reading the name `F` of the function that contains it), the value of `F` can only reach the descendant through `F`'s closure, which therefore holds itself via the relay upvalue - an un-freeable ring the compiler rejects, with the mechanism named in the ring text. Define `F` at module scope, or pass `F` into the inner function as a parameter, instead.
+When a nested function reads the own name of a function whose body contains it (a function defined inside the body of `F` reads `F`, or a deeper descendant does), the read resolves to the running closure of `F` as well, not to the enclosing variable that holds the function. Such a read captures no binding of `F`: a closure defined directly inside the body of `F` binds the closure of `F` that is running when the closure is created, and a deeper descendant receives that value through the closures of the functions in between. The closure of `F` does not hold itself through this read, so no reference cycle is formed.
 
 Accessing and modifying outer variables (requires `extern`):
 

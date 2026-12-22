@@ -205,6 +205,11 @@ enum class CaptureSourceKind : uint8_t {
   EnclosingLocal = 0,    // index = frame slot in the code that executes DefineFunc
   EnclosingUpvalue = 1,  // index = position in that frame's own upvalue array
   RuntimeLookup = 2,     // resolve by name at creation time (eval/exec code, forward-local captures)
+  // index unused. The value is the closure of the function whose frame
+  // executes DefineFunc: a closure defined directly inside a nested function
+  // reads that function's own name. The binding never passes through the
+  // enclosing closure, so that closure does not hold itself.
+  EnclosingSelf = 3,
 };
 
 struct CaptureSource {

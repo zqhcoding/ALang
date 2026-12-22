@@ -1840,7 +1840,8 @@ void BytecodeCache::SerializeCode(std::ostream &out, const Code &code, const std
   // Capture sources, parallel to the free variable names: one varint per
   // entry, packed as (slot-or-upvalue index * 4 | source kind). The kinds
   // are the compiler's CaptureSourceKind values (0 = enclosing local slot,
-  // 1 = enclosing upvalue index, 2 = runtime name lookup).
+  // 1 = enclosing upvalue index, 2 = runtime name lookup, 3 = the executing
+  // frame's running closure).
   WriteVarintU32(out, static_cast<uint32_t>(code.freeVarSources.size()));
   for (const auto &src : code.freeVarSources) {
     WriteVarintU32(out, src.index * 4 + static_cast<uint32_t>(src.kind));
