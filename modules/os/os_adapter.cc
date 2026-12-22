@@ -2119,7 +2119,7 @@ bool BuildSpawnArgv(LangModuleApi *api, const LangSlot *args, int argc, std::vec
 
 LangSlot OsSpawn(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
 #ifdef _WIN32
-  return OsSpawnWin(api, args, argc);
+  return OsSpawnWin(api, data, args, argc);
 #else
   std::vector<std::string> argv;
   if (!BuildSpawnArgv(api, args, argc, argv)) {
@@ -2246,7 +2246,7 @@ LangSlot OsOpenUrl(LangModuleApi *api, void *data, const LangSlot *args, int arg
     }
   }
 #ifdef _WIN32
-  return OsOpenUrlWin(api, args, argc);
+  return OsOpenUrlWin(api, data, args, argc);
 #else
 #ifdef __APPLE__
   const char *opener = "open";
