@@ -609,6 +609,13 @@ void VM::InstLoadAttr(ssize_t offset) {
   }
 
   if (!objSlot.IsObject()) {
+    // Diagnostic context for the flaky handle-slot report (the interleaved
+    // .state read that arrived as a str): name the attribute, the receiver's
+    // slot tag and the observing frame so a suite stress round that hits the
+    // shape can be attributed without a standalone repro.
+    std::fprintf(stderr, "[LOADATTR-DIAG] non-object receiver: attr=%s slot=%s reader=%s pc=%lld\n", attrName.c_str(),
+                 GetSlotTypeStr(objSlot), E().frame_ != nullptr ? CodeNameForDump(E().frame_->code) : "none",
+                 static_cast<long long>(E().frame_ != nullptr ? E().frame_->pc : -1));
     throw TypeError("expected object slot for LoadAttr, got: " + std::string(GetSlotTypeStr(objSlot)),
                     GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
