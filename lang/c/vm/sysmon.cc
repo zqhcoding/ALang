@@ -254,13 +254,28 @@ static bool SuspendCaptureStack(pthread_t tid, std::string &out) {
   char buf[2048];
   size_t used = 0;
   bool ok = false;
+#if defined(__aarch64__)
   arm_thread_state64_t st;
   mach_msg_type_number_t cnt = ARM_THREAD_STATE64_COUNT;
-  if (thread_get_state(port, ARM_THREAD_STATE64, reinterpret_cast<thread_state_t>(&st), &cnt) == KERN_SUCCESS) {
+  const bool gotState =
+    thread_get_state(port, ARM_THREAD_STATE64, reinterpret_cast<thread_state_t>(&st), &cnt) == KERN_SUCCESS;
+  const uintptr_t pcCap = gotState ? static_cast<uintptr_t>(st.__pc) : 0;
+  const uintptr_t spCap = gotState ? static_cast<uintptr_t>(st.__sp) : 0;
+  const uintptr_t fpCap = gotState ? static_cast<uintptr_t>(st.__fp) : 0;
+#else
+  x86_thread_state64_t st;
+  mach_msg_type_number_t cnt = x86_THREAD_STATE64_COUNT;
+  const bool gotState =
+    thread_get_state(port, x86_THREAD_STATE64, reinterpret_cast<thread_state_t>(&st), &cnt) == KERN_SUCCESS;
+  const uintptr_t pcCap = gotState ? static_cast<uintptr_t>(st.__rip) : 0;
+  const uintptr_t spCap = gotState ? static_cast<uintptr_t>(st.__rsp) : 0;
+  const uintptr_t fpCap = gotState ? static_cast<uintptr_t>(st.__rbp) : 0;
+#endif
+  if (gotState) {
     ok = true;
-    const uintptr_t pc = static_cast<uintptr_t>(st.__pc);
-    const uintptr_t sp = static_cast<uintptr_t>(st.__sp);
-    const uintptr_t fp = static_cast<uintptr_t>(st.__fp);
+    const uintptr_t pc = pcCap;
+    const uintptr_t sp = spCap;
+    const uintptr_t fp = fpCap;
     used += static_cast<size_t>(std::snprintf(
       buf + used, sizeof(buf) - used, "  (suspend-capture) pc=0x%llx sp=0x%llx fp=0x%llx\n",
       static_cast<unsigned long long>(pc), static_cast<unsigned long long>(sp), static_cast<unsigned long long>(fp)));
