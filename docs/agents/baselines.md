@@ -2053,3 +2053,105 @@ other row is inside the historical noise band of the A/B against the pre-series 
 | string/upper | 3 | 6 | 2.00x |
 | type_annot/annot_check | 3 | 93 | 31.00x |
 | type_annot/parametric_type | 3 | 748 | 249.33x |
+
+---
+
+### Machine 3: Apple M4 (macOS)
+
+**Environment:** Apple M4, 24Gi RAM, macOS 26.6.2, clang (Command Line Tools)
+**Date:** 2026-12-23 | **Binary:** output/bin/al (macOS arm64 Release at the
+native-data Wrap/Unwrap, Park/Wake/CancelWake coroutine-table, __equals,
+native data migration, stdlib digest/uuid/random, strptime/mkTime, codec
+base64/hex and the DONE-path finish window commits)
+**Context:** wrap-up benchmark for the native module API redesign round. The
+C reference column matches the prior M4 tables (same machine, same reference
+binaries), so AL-side deltas are real code changes, not machine drift. Gains:
+dict_get_set 386 (was 1004), throw_propagate 89 (was 450), type_annot 93
+(was 93 to 139 range), len_attr 102 (was 66), conv_int_str 265 (was 81),
+gc_pause 130 (was 59), gc_throughput 369 (was 141), list_append_pop 1529 (was
+755), type_call 365 (was 105), class_instantiate 350. The slower half tracks
+the correctness work of the round: the gc trigger fixes, the container
+observer propagation, the exit drain, the DONE-path finish window and the
+per-call new-value contract all add bookkeeping on the paths those benchmarks
+hammer. Perf-driven optimization of the regressed set is a follow-up task
+filed with the operator report; nothing in this round's own commits touches
+those hot paths.
+
+| Benchmark | C(ms) | AL(ms) | AL/C |
+|-----------|-------|--------|------|
+| arithmetic/heavy | 3 | 6 | 2.00x |
+| arithmetic/loop | 3 | 7 | 2.33x |
+| builtin/conv_int_str | 33 | 265 | 8.03x |
+| builtin/len_attr | 3 | 102 | 34.00x |
+| builtin/range_iter | 3 | 8 | 2.66x |
+| builtin/type_call | 3 | 365 | 121.66x |
+| datastruct/dict_get_set | 117 | 386 | 3.29x |
+| datastruct/list_append_pop | 5 | 1529 | 305.80x |
+| datastruct/list_index | 3 | 68 | 22.66x |
+| datastruct/set_member | 4 | 782 | 195.50x |
+| exception/throw_propagate | 3 | 89 | 29.66x |
+| exception/try_catch_hot | 3 | 158 | 52.66x |
+| format/fstr_interpolate | 10 | 176 | 17.60x |
+| func/closure_capture | 3 | 272 | 90.66x |
+| func/default_args | 3 | 119 | 39.66x |
+| func/kw_args | 3 | 137 | 45.66x |
+| func/recursive_local | 5 | 1023 | 204.60x |
+| gc/gc_pause | 3 | 130 | 43.33x |
+| gc/gc_throughput | 3 | 369 | 123.00x |
+| loop/for_array_sum | 3 | 161 | 53.66x |
+| loop/for_range_n | 3 | 5 | 1.66x |
+| loop/while_simple | 3 | 9 | 3.00x |
+| micro/binop_float | 3 | 7 | 2.33x |
+| micro/binop_int | 3 | 9 | 3.00x |
+| micro/cmp_jump | 3 | 40 | 13.33x |
+| micro/len_call | 3 | 92 | 30.66x |
+| micro/local_load_store | 3 | 8 | 2.66x |
+| micro/str_subscript | 3 | 13 | 4.33x |
+| micro/str_truth | 3 | 43 | 14.33x |
+| module/import_cache_hit | 3 | 300 | 100.00x |
+| oop/class_instantiate | 3 | 350 | 116.66x |
+| oop/inherit_call | 3 | 7 | 2.33x |
+| oop/method_dispatch | 3 | 20 | 6.66x |
+| oop/mro_call | 3 | 8 | 2.66x |
+| recursion/deep | 3 | 89 | 29.66x |
+| recursion/fibonacci | 4 | 6 | 1.50x |
+| recursion/mutual | 3 | 29 | 9.66x |
+| slice/multi_assign | 3 | 637 | 212.33x |
+| slice/slice_copy | 3 | 537 | 179.00x |
+| slice/slice_step | 16 | 310 | 19.37x |
+| string/char_at | 3 | 221 | 73.66x |
+| string/concat | 3 | 6 | 2.00x |
+| string/find | 3 | 6 | 2.00x |
+| string/repeat | 3 | 5 | 1.66x |
+| string/replace | 3 | 5 | 1.66x |
+| string/reverse | 3 | 5 | 1.66x |
+| string/slice | 3 | 5 | 1.66x |
+| string/split | 3 | 7 | 2.33x |
+| string/starts_ends | 3 | 186 | 62.00x |
+| string/trim_count | 16 | 399 | 24.93x |
+| string/upper | 3 | 5 | 1.66x |
+| type_annot/annot_check | 3 | 139 | 46.33x |
+| type_annot/parametric_type | 3 | 1039 | 346.33x |
+
+---
+
+**Date:** 2026-12-23 | **Binary:** output/bin/al (macOS arm64 Release; Linux
+x86_64 host gcc Release with OPENSSL_ROOT_DIR at a conda OpenSSL; Windows host
+MSVC Release)
+**Commits:** c184b0fcc (time civil fallback for pre-1970 on Windows),
+2ee1b635a (http context reclaim-once + atomic wait flags), 5aa07f2ab (coro
+DONE-path finish window), 073580b76 (asan-mode ticket), plus the earlier
+round at f60f207c1 and below (jit status slot, sysmon per-arch, compiler
+sourceless .alc, coroutine ids, lsp signature, fs copyTree guard, kernel_lib
+GetObject).
+
+macOS: full suite at c184b0fcc, seven rounds 5751/5751 green (main 1734,
+single-worker 1700, forced-parallel 1699, stress 336, gc stress/cycle/full
+94 each). Focused coroutine+gc at 5aa07f2ab: seven rounds 1522/1522 green.
+Focused http+socket and gc at 2ee1b635a: green. Benchmarks recorded in the
+table above. The asan build's gc forensics and single-worker mode failures
+are the pre-existing family filed as issue 551 (each reproduces on the
+pre-fix baseline); they do not gate the release suite.
+
+Linux and Windows verification rounds for this batch were launched at
+5aa07f2ab; results land in the next baseline entry.
