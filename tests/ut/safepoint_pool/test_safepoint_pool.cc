@@ -39,6 +39,14 @@
 #include "lexer/lexer.h"
 #include "parser/parser.h"
 
+#if defined(_WIN32) && defined(GetObject)
+// wingdi.h maps GetObject to GetObjectA/W and this test reads a module
+// namespace through Slot::GetObject. The executor chain includes windows.h
+// after slot.h on this TU, so drop the macro again here; nothing in the
+// test calls the Win32 GetObject entry point.
+#undef GetObject
+#endif
+
 using lang::compiler::Code;
 using lang::compiler::Compiler;
 using lang::lexer::Lexer;
