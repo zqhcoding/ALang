@@ -557,6 +557,73 @@ bool Compiler::CompileImport(StmtConstPtr stmt) {
   // The VM will dynamically load the .alc at runtime
   if (isAlcModule) {
     LOG_D << "Detected .alc module: " << moduleFile;
+    // A sourceless .alc may still carry full compiled codes: cross-module
+    // inheritance against this module needs the parent's class codes (the
+    // inherited-attribute merge reads the parent's symbols from
+    // sharedModuleData_->codes), and module-qualified resolution needs the
+    // class names. Load the cache; fall back to the minimal info when the
+    // file is not a readable module cache.
+    std::vector<Code> cachedCodes;
+    CachedHeader cachedHeader;
+    bool cacheLoaded = false;
+    if (bytecodeCache_ != nullptr) {
+      std::vector<CachedDiagnostic> moduleDiagnostics;
+      cacheLoaded = bytecodeCache_->Load(moduleFile, cachedCodes, cachedHeader, &moduleDiagnostics);
+    }
+    if (cacheLoaded) {
+      // Adopt this module's closure from its loaded header: importers of
+      // this module assemble their transitive fingerprints from it (same
+      // discipline as the source-cache path below).
+      {
+        std::vector<compiler::DepFingerprintEntry> closure;
+        closure.reserve(1 + cachedHeader.headerDependencyNames.size());
+        compiler::DepFingerprintEntry self;
+        self.name = moduleName;
+        self.path = RecordedDepPath(moduleFile, rootEntryDirectory_);
+        self.hash = cachedHeader.contentHash;
+        closure.push_back(std::move(self));
+        for (size_t di = 0; di < cachedHeader.headerDependencyNames.size(); ++di) {
+          compiler::DepFingerprintEntry entry;
+          entry.name = cachedHeader.headerDependencyNames[di];
+          entry.path = cachedHeader.headerDependencyPaths[di];
+          entry.hash = cachedHeader.headerDependencyHashes[di];
+          closure.push_back(std::move(entry));
+        }
+        (*sharedModuleData_).moduleClosureEntries[moduleName] = std::move(closure);
+      }
+      ModuleInfo info;
+      info.isAlc = true;
+      info.isNative = false;
+      info.nativePath = moduleFile;
+      const auto &cachedTopCode = cachedCodes[0];
+      for (size_t si = 0; si < cachedTopCode.symbols.size(); ++si) {
+        info.varNames.emplace_back(cachedTopCode.symbols[si]);
+        info.varPrivate.emplace_back(si < cachedTopCode.symbolPrivate.size() ? cachedTopCode.symbolPrivate[si] : false);
+      }
+      for (size_t ci = 1; ci < cachedCodes.size(); ++ci) {
+        if (cachedCodes[ci].type == CodeClass) {
+          info.classNames.insert(cachedCodes[ci].name);
+        }
+      }
+      ComputeImportedClassInits(cachedCodes, info.classInits);
+      sharedModuleData_->infos[moduleName] = info;
+      // Store module codes for PreLoadModules (avoids runtime re-compilation)
+      sharedModuleData_->codes[moduleName] = cachedCodes;
+      // Stabilize string pointers (BytecodeCache's stablePool_ is local to
+      // cache-load scope)
+      StabilizeModuleCodes(sharedModuleData_->codes[moduleName]);
+      emitImport();
+      // Register class alias for imported class symbol
+      if (symbolName != nullptr) {
+        auto infoIter = sharedModuleData_->infos.find(moduleName);
+        if (infoIter != sharedModuleData_->infos.end() && infoIter->second.classNames.count(*symbolName) > 0) {
+          aliasToClass_[bindName] = *symbolName;
+          importedClassInits_[bindName] = infoIter->second.classInits[*symbolName];
+        }
+      }
+      LOG_D << "Pre-compiled .alc module '" << moduleName << "' import emitted (codes registered)";
+      return true;
+    }
     // Store module info (minimal -- no exported symbols known at compile time)
     {
       ModuleInfo info;
