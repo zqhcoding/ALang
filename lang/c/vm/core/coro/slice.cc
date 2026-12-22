@@ -194,6 +194,11 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
       hf->state == CORO_RUNNING) {
     sameThreadReentry = true;
   }
+  // First-dispatch marker, captured BEFORE the claim transition moves the
+  // state off READY: the cancel-before-first-dispatch deferral below keys on
+  // it (scheduling ids are assigned at creation, so logCoroId no longer
+  // identifies a never-dispatched frame).
+  const bool firstDispatch = hf->state == CORO_READY;
   if (mnParallel_ && !sameThreadReentry) {
     if (!hf->TryTransition(CORO_READY, CORO_RUNNING) && !hf->TryTransition(CORO_SUSPENDED, CORO_RUNNING)) {
       LOG_V << "RunCoroSlice: claim lost hf=" << (void *)hf << " id=" << hf->logCoroId
@@ -346,7 +351,7 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
   // (result discard) still honors the cancel() contract. The marker is
   // logCoroId==0, read before this slice assigns it below. Volatile like
   // the pending flag: the fast landing re-enters the dispatch loop.
-  const bool cancelDeferToFirstHandler = (hf->logCoroId == 0);
+  const bool cancelDeferToFirstHandler = firstDispatch;
   volatile bool cancelInjectWaiting = false;
   if (cancelInjectPending && cancelDeferToFirstHandler) {
     // Hand delivery over to the window marker: the pending path must not

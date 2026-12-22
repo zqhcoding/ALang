@@ -4896,6 +4896,12 @@ Result VM::Run(const std::vector<Argument> &args) {
   MnStartWorkers();
 
   HeapFrame *mainCoro = GcNew<HeapFrame>();
+  // The main coroutine owns scheduling id 1: the id is assigned at creation,
+  // before any spawned coroutine can exist, so sys.coroId() in the main body
+  // reads 1 regardless of which executor slices first (the SPEC pins main to
+  // 1; a first-slice assignment handed id 1 to whichever coroutine a worker
+  // picked first under parallel scheduling).
+  mainCoro->logCoroId = coroLogIdSeq_.fetch_add(1, std::memory_order_relaxed) + 1;
   mainCoro->ForceState(CORO_READY);
   mainCoro->stack.reserve(32);
   mainCoro->stack.push_back(std::move(E().frameStack_[0]));

@@ -210,6 +210,10 @@ HeapFrame *VM::SpawnCoroFromStackImpl(size_t offset) {
   }
 
   HeapFrame *hf = GcNew<HeapFrame>();
+  // Spawn-order scheduling id: assigned at creation so ids do not depend on
+  // which executor slices the coroutine first (sys.coroId contract: main is
+  // 1, ids increment per spawn).
+  hf->logCoroId = coroLogIdSeq_.fetch_add(1, std::memory_order_relaxed) + 1;
   GcRef(reinterpret_cast<GcHeader *>(hf));
 
   Frame root = MakeCoroRootFrame(moduleObject);
@@ -385,6 +389,8 @@ Slot VM::SpawnFunctionCoro(size_t codeIndex, Object *moduleObject, Upvalue **upv
   }
   const auto &callCode = codes()[codeIndex];
   HeapFrame *hf = GcNew<HeapFrame>();
+  // Spawn-order scheduling id (see SpawnCoroFromFunction).
+  hf->logCoroId = coroLogIdSeq_.fetch_add(1, std::memory_order_relaxed) + 1;
   // Construction anchor: released after the scheduler + completion refs are
   // established below (same balance as SpawnCoroFromStack).
   GcRef(reinterpret_cast<GcHeader *>(hf));

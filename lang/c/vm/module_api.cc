@@ -4171,10 +4171,13 @@ static uint64_t ApiGetCoroutineId(LangModuleApi *api) {
   return lang::log::GetCoroutineId();
 }
 
-// Per-process-stable thread id (same hash the native logger uses).
+// Per-process-stable thread id (same hash the native logger stamps into
+// Full-format lines: the 32-bit truncation keeps every value a positive
+// int64, while the full 64-bit hash reads as a negative int on platforms
+// whose hash sets the top bit).
 static uint64_t ApiGetThreadId(LangModuleApi *api) {
   (void)api;
-  return static_cast<uint64_t>(std::hash<std::thread::id>{}(std::this_thread::get_id()));
+  return static_cast<uint32_t>(std::hash<std::thread::id>{}(std::this_thread::get_id()));
 }
 
 // Native wait-point protocol: the thunks resolve the calling thread's VM
