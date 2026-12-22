@@ -37,6 +37,7 @@ namespace lsp {
 namespace {
 
 using features::DeclInfo;
+using IndexEntry = lang::lsp::IndexEntry;
 using frontend::CharEncoding;
 using frontend::LineTable;
 using jsonrpc::AddToArray;
@@ -79,45 +80,89 @@ bool DeclSignature(const std::vector<DeclInfo> &decls, const std::string &callee
   return false;
 }
 
+// The fn label with parameter names from one manifest entry.
+void FillStubSignature(const IndexEntry &e, SignatureInfo *out) {
+  out->label = "fn " + e.name + "(";
+  out->params = e.argNames;
+  for (size_t i = 0; i < e.argNames.size(); ++i) {
+    if (i > 0) {
+      out->label += ", ";
+    }
+    out->label += e.argNames[i];
+  }
+  if (e.argCount >= 0 && static_cast<size_t>(e.argCount) != e.argNames.size()) {
+    if (!e.argNames.empty()) {
+      out->label += ", ";
+    }
+    out->label += "...";
+  }
+  out->label += ")";
+  out->hasParams = true;
+}
+
 // The stub manifests: module functions carry argNames; intrinsics and
-// builtin methods are name-only.
-bool StubSignature(const WorkspaceIndex &index, const std::string &callee, SignatureInfo *out) {
-  for (const auto &e : index.ExactStubs(callee)) {
+// builtin methods are name-only. `preferredContainer` narrows the match to
+// the module the call site qualified with (the receiver resolved through
+// the document's import bindings); several modules expose functions under
+// one name (path.parse, uuid.parse, json.parse), and a bare-name first hit
+// makes the signature depend on the manifest's module order.
+bool StubSignature(const WorkspaceIndex &index, const std::string &callee, const std::string &preferredContainer,
+                   SignatureInfo *out) {
+  if (!preferredContainer.empty()) {
+    for (const auto &e : index.ExactStubs(callee)) {
+      if (e.kind == protocol::kSymbolKindClass || e.kind == protocol::kSymbolKindMethod) {
+        continue;
+      }
+      if (e.containerName == preferredContainer) {
+        FillStubSignature(e, out);
+        return true;
+      }
+    }
+  }
+  // The bare-name fallback: prefer an entry that carries parameter names.
+  // Several modules expose functions under one name (path.parse,
+  // uuid.parse, json.parse) and some manifests list only the arity; the
+  // first informed entry answers with a usable signature where the first
+  // entry in manifest order may carry none.
+  const std::vector<IndexEntry> candidates = index.ExactStubs(callee);
+  const IndexEntry *informed = nullptr;
+  const IndexEntry *first = nullptr;
+  for (const auto &e : candidates) {
     if (e.kind == protocol::kSymbolKindClass) {
       continue;
     }
-    if (e.kind == protocol::kSymbolKindMethod) {
-      out->label = "method " + e.name + "()";
+    if (first == nullptr) {
+      first = &e;
+    }
+    if (informed == nullptr && e.kind != protocol::kSymbolKindMethod && !e.argNames.empty()) {
+      informed = &e;
+    }
+  }
+  if (informed != nullptr) {
+    FillStubSignature(*informed, out);
+    return true;
+  }
+  if (first != nullptr) {
+    if (first->kind == protocol::kSymbolKindMethod) {
+      out->label = "method " + first->name + "()";
       out->params.clear();
       out->hasParams = true;
       return true;
     }
-    out->label = "fn " + e.name + "(";
-    out->params = e.argNames;
-    for (size_t i = 0; i < e.argNames.size(); ++i) {
-      if (i > 0) {
-        out->label += ", ";
-      }
-      out->label += e.argNames[i];
-    }
-    if (e.argCount >= 0 && static_cast<size_t>(e.argCount) != e.argNames.size()) {
-      if (!e.argNames.empty()) {
-        out->label += ", ";
-      }
-      out->label += "...";
-    }
-    out->label += ")";
-    out->hasParams = true;
+    FillStubSignature(*first, out);
     return true;
   }
   return false;
 }
 
 // The enclosing call at the cursor: the callee name plus the number of
-// top-level commas between the open paren and the cursor.
+// top-level commas between the open paren and the cursor. `container`
+// carries the receiver identifier of a `mod.fn(...)` call site (empty for
+// plain calls).
 struct CallContext {
   bool inCall = false;
   std::string callee;
+  std::string container;
   int commaCount = 0;
 };
 
@@ -149,16 +194,44 @@ CallContext CallContextAt(const frontend::ParseOutcome &parse, int line, int byt
       }
       if (tok.data.sp == lexer::SpId_LeftParenthesis) {
         if (depth == 0) {
-          // The callee is the nearest identifier left of the paren
-          // (the attribute tail for `mod.fn(...)` calls).
-          for (size_t j = i - 1; j > 0; --j) {
+          // The callee is the nearest identifier left of the paren (the
+          // attribute tail for `mod.fn(...)` calls); the identifier left of
+          // the separating dot is the receiver.
+          size_t j = i - 1;
+          while (j > 0) {
             const auto &prev = tokens[j - 1];
             if (prev.type == lexer::TokenType_Separator &&
                 (prev.data.sp == lexer::SpId_Space || prev.data.sp == lexer::SpId_Tab)) {
+              j -= 1;
               continue;
             }
             if (prev.type == lexer::TokenType_Identifier) {
               ctx.callee = prev.name;
+              size_t k = j - 1;
+              while (k > 0) {
+                const auto &recv = tokens[k - 1];
+                if (recv.type == lexer::TokenType_Separator &&
+                    (recv.data.sp == lexer::SpId_Space || recv.data.sp == lexer::SpId_Tab)) {
+                  k -= 1;
+                  continue;
+                }
+                if (recv.type == lexer::TokenType_Separator && recv.data.sp == lexer::SpId_Dot) {
+                  k -= 1;
+                  while (k > 0) {
+                    const auto &owner = tokens[k - 1];
+                    if (owner.type == lexer::TokenType_Separator &&
+                        (owner.data.sp == lexer::SpId_Space || owner.data.sp == lexer::SpId_Tab)) {
+                      k -= 1;
+                      continue;
+                    }
+                    if (owner.type == lexer::TokenType_Identifier) {
+                      ctx.container = owner.name;
+                    }
+                    break;
+                  }
+                }
+                break;
+              }
             }
             break;
           }
@@ -197,8 +270,22 @@ cJSON *BuildSignatureHelp(const DocumentStore::Doc &doc, int line, int byteCol, 
   if (!call.inCall) {
     return nullptr;
   }
+  // The module the call site qualifies with: the receiver's import binding
+  // (`import json` names the module json; `import json.parse as jp` binds
+  // jp to the json module). Empty for plain calls.
+  std::string preferredContainer;
+  if (!call.container.empty()) {
+    for (const auto &d : decls) {
+      if (d.kind != DeclInfo::Import || d.name != call.container) {
+        continue;
+      }
+      const size_t dot = d.name.find('.');
+      preferredContainer = dot == std::string::npos ? d.name : d.name.substr(0, dot);
+      break;
+    }
+  }
   SignatureInfo sig;
-  if (!DeclSignature(decls, call.callee, &sig) && !StubSignature(index, call.callee, &sig)) {
+  if (!DeclSignature(decls, call.callee, &sig) && !StubSignature(index, call.callee, preferredContainer, &sig)) {
     return nullptr;
   }
 
