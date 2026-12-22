@@ -618,6 +618,11 @@ struct HeapFrame : public GcHeader {
   // RunCoroSlice entry. Stable per coroutine instance (unlike the object
   // address, which the GC may reuse for a later coroutine).
   uint64_t logCoroId{0};
+  // True once the coroutine has entered RunCoroSlice at least once. The
+  // scheduling id is assigned at creation (main is 1, spawns follow in
+  // spawn order), so logCoroId no longer identifies a never-dispatched
+  // frame; the cancel-before-first-dispatch deferral keys on this flag.
+  bool dispatchedOnce{false};
   // Parallel-runtime result waiters: coroutines parked in RunCoroUntilDone
   // waiting for this one to reach CORO_DONE. Guarded by the scheduler mutex
   // (only touched in parallel mode); woken by FinishCoro.

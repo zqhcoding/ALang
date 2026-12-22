@@ -194,11 +194,12 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
       hf->state == CORO_RUNNING) {
     sameThreadReentry = true;
   }
-  // First-dispatch marker, captured BEFORE the claim transition moves the
-  // state off READY: the cancel-before-first-dispatch deferral below keys on
-  // it (scheduling ids are assigned at creation, so logCoroId no longer
-  // identifies a never-dispatched frame).
-  const bool firstDispatch = hf->state == CORO_READY;
+  // First-dispatch marker, captured before anything can flip the flag: the
+  // cancel-before-first-dispatch deferral below keys on it (scheduling ids
+  // are assigned at creation, so logCoroId no longer identifies a
+  // never-dispatched frame, and a force-woken park re-enters as READY).
+  const bool firstDispatch = !hf->dispatchedOnce;
+  hf->dispatchedOnce = true;
   if (mnParallel_ && !sameThreadReentry) {
     if (!hf->TryTransition(CORO_READY, CORO_RUNNING) && !hf->TryTransition(CORO_SUSPENDED, CORO_RUNNING)) {
       LOG_V << "RunCoroSlice: claim lost hf=" << (void *)hf << " id=" << hf->logCoroId

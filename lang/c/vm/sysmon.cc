@@ -1095,8 +1095,8 @@ void SysMon::DumpCoroState(std::string &out) {
         return;
       }
       auto *hf = reinterpret_cast<HeapFrame *>(h);
-      if (hf->logCoroId == 0 && hf->state == CORO_DONE) {
-        return;  // finished anonymous frames
+      if (!hf->dispatchedOnce && hf->state == CORO_DONE) {
+        return;  // finished frames that never dispatched
       }
       if (coroCount == 0) {
         out += "  Live coroutines (heap walk):\n";
