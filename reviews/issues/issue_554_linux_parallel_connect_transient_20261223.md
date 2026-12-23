@@ -1,0 +1,43 @@
+# 554 — [socket/低] Linux 并行负载下对本地 listener 的连接偶发瞬态失败
+
+- **分类**: 原生模块（socket 连接路径 / 负载鲁棒性）
+- **风险**: 低（瞬态、有界重试可恢复；本地 listener 恒健康）
+- **日期**: 2026-12-23
+- **状态**: open（开发方取证立案；重试护栏已落库）
+
+## 现象（实测，Linux x86_64 构建主机）
+
+`tests/coroutine/test_co_socket_close_wake_race.al` 对自身 listener（127.0.0.1，
+listen(SOMAXCONN)，从不 accept）连续 160 轮 connect+close 竞争，在 Forced-Parallel 与
+Stress 轮偶发 connect 抛 `ConnectionError: socket connection error`（主轮与 Single-Worker
+轮零失败）：
+
+- 2026-12-22 轮（f60f207c1）：Stress 单次失败。
+- 2026-12-23 轮（5aa07f2ab）：主轮 + Stress 两轮失败。
+- 2026-12-23 轮（308a39020，void 重试版守卫）：Forced-Parallel + Stress 两轮失败——重试
+  未生效，因为失败形态是**抛异常**而非返回 void，void-only 重试不触发。
+- 对照探针（同 listener 形态、160 次纯顺序 connect，无协程竞争，stress 环境相同）：
+  零失败。
+
+## 已排除
+
+- listener backlog 耗尽：listen 用 SOMAXCONN，且纯顺序 connect 探针 160 次全过。
+- socket 模块 connect 路径本身：无协程竞争时负载下零失败。
+- 修复后守卫的断言力：重试护栏只吸收连接瞬态，close-vs-recv 竞争契约每轮照常行使。
+
+## 根因方向
+
+连接协程与 reader/closer 协程在并行/压力调度下交错时，connect 的 park-唤醒链偶发失败
+（watcher 摘除与唤醒竞争、或 2s 预算被调度拉长）。需要下次在 Linux 主机上以
+`AL_CO_SCHED_STRESS=on AL_CO_MN=2` 插桩 connect 的失败分支（errno/超时分类）定位。
+
+## 复现命令（Linux 构建主机）
+
+```
+cd <checkout>
+AL_CO_SCHED_STRESS=on AL_CO_MN=2 output/bin/al tests/coroutine/test_co_socket_close_wake_race.al
+# 多次运行；守卫现以 5 次有界重试吸收瞬态，仍失败即为真实缺陷窗口
+```
+
+重试护栏（2026-12-23 落库）使该单转为观察项：护栏吸收瞬态后守卫不再因此翻红；若护栏
+内仍出现 5 连败，即为真实连接缺陷窗口，届时按插桩取证升级。
