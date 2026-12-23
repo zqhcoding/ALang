@@ -365,6 +365,7 @@ void VM::EmergencyReleaseAll() {
   // completions) may still be mid-flight: from here on they must not touch
   // the api structs or the event loop.
   MarkModuleShutdownLatch();
+  ReapManagedProcesses();
   // Release cached native module namespace objects and coroutine queues, then
   // run ReleaseAll to free every GC heap object. Mirrors ~VM() cleanup but is
   // safe to call before exit() (no double-cleanup: ~VM() won't run after exit).
@@ -1090,6 +1091,8 @@ void VM::RunExitHandlers() {
         runBudgetDeadline_.store(savedDeadline, std::memory_order_relaxed);
         timeoutHard_ = savedHard;
         if (hf->faulted) {
+          EmitEvent("exit_handler_timeout",
+                    "{\"handler\":\"" + callCode.name + "\",\"limitMs\":" + std::to_string(kExitHandlerBudgetMs) + "}");
           std::cerr << "exit handler '" << callCode.name
                     << "' exceeded the gated-mode wall-clock budget and was cut off" << std::endl;
         }

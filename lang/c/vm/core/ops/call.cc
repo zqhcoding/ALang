@@ -2028,7 +2028,7 @@ void VM::InstCallMethod(ssize_t offset) {
       // path). The gate runs when the policy is on; the fs write-size quota
       // also applies to ungated runs, so the args render whenever either is
       // active. fs.watch expands a list argument so every root authorizes.
-      if (CapabilityGateActive()) {
+      if (CapabilityGateActive() || FaultActive()) {
         const bool isFsWatch = foundAttr.GetNativeFunc()->capModule == std::string("fs") &&
                                foundAttr.GetNativeFunc()->capFunc == std::string("watch");
         std::vector<std::string> gateArgs;
@@ -5028,6 +5028,8 @@ Result VM::Run(const std::vector<Argument> &args) {
         colLen = info->colLen;
       }
     }
+    EmitExceptionEvent("uncaught_exception", className, msg, fn, line, mainCoro != nullptr ? mainCoro->logCoroId : 0,
+                       filename());
     ::ReportException(fn, line, colStart, colLen, className, msg);
     // Full ALang call chain after the throw-point header (default on;
     // AL_STACKTRACE=0 opts out). Captured at the slice fault-record point
@@ -5050,6 +5052,7 @@ Result VM::Run(const std::vector<Argument> &args) {
     // nothing may propagate out of Run into std::terminate. Must stay AFTER
     // the Exception& handler above: lang::vm::Exception derives from
     // std::exception, and SystemExit reaches the designed flow there.
+    EmitExceptionEvent("uncaught_exception", "InternalError", e.what(), GetCurrentFileName(), GetCurrentLineno());
     ::ReportException(GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen(),
                       "InternalError", e.what());
     MnShutdownWorkers(false);

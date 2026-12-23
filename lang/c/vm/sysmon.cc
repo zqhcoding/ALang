@@ -53,6 +53,20 @@ namespace vm {
 // alang_crash dir) with a PID-suffixed name, so a dump never pollutes the
 // caller's CWD and two concurrent processes cannot clobber each other's
 // forensics. Returns "" only if the file cannot be opened.
+static std::string WatchdogDumpWriteToPath(const std::string &dump, const std::string &configuredPath) {
+  if (configuredPath.empty()) {
+    return "";
+  }
+  FILE *f = std::fopen(configuredPath.c_str(), "w");
+  if (f == nullptr) {
+    return "";
+  }
+  std::fputs(dump.c_str(), f);
+  std::fflush(f);
+  std::fclose(f);
+  return configuredPath;
+}
+
 static std::string WatchdogDumpWrite(const std::string &dump) {
   char dir[448];
   ResolveDumpDir(dir, sizeof(dir));
@@ -1377,6 +1391,34 @@ void SysMon::DumpAndAbort(const char *reason, uint64_t staleTimerId, uint64_t st
     stalledSec = stallOverrideMs / 1000;
   }
 
+  {
+    const std::string mode = vm_ != nullptr ? vm_->WatchdogDumpMode() : std::string("full");
+    if (mode == "off" || mode == "metadata") {
+      char details[256];
+      std::snprintf(details, sizeof(details), "{\"reason\":\"%s\",\"stalledSeconds\":%llu,\"mode\":\"%s\"}", reason,
+                    (unsigned long long)stalledSec, mode.c_str());
+      if (vm_ != nullptr) {
+        vm_->EmitEvent("watchdog_termination", details);
+        if (!vm_->WatchdogDumpPath().empty()) {
+          WatchdogDumpWriteToPath(std::string(details) + "\n", vm_->WatchdogDumpPath());
+        }
+      }
+      if (mode != "off") {
+        std::fprintf(stderr, "ALang Watchdog: hang detected (%s, stalled %llu s); full dump disabled by policy\n",
+                     reason, (unsigned long long)stalledSec);
+        std::fflush(stderr);
+      }
+#ifdef _WIN32
+      _set_error_mode(1);
+      SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);
+#endif
+      // The managed child processes die with the run: abort() skips ~VM().
+      if (vm_ != nullptr) {
+        vm_->ReapManagedProcesses();
+      }
+      std::abort();
+    }
+  }
   std::string dump;
   dump += "=== ALang Watchdog: Hang Detected ===\n";
 
@@ -1499,9 +1541,17 @@ void SysMon::DumpAndAbort(const char *reason, uint64_t staleTimerId, uint64_t st
 
   dump += "Aborting. Set AL_VM_WATCHDOG=off to disable.\n";
 
-  // Write dump to file (shared out-of-tree dump dir, PID-suffixed name).
+  if (vm_ != nullptr) {
+    char details[256];
+    std::snprintf(details, sizeof(details), "{\"reason\":\"%s\",\"stalledSeconds\":%llu}", reason,
+                  (unsigned long long)stalledSec);
+    vm_->EmitEvent("watchdog_termination", details);
+  }
+  // Write dump to file (configured path, else the shared out-of-tree dump dir).
   traceStage("dump-write");
-  std::string logPath = WatchdogDumpWrite(dump);
+  std::string logPath = (vm_ != nullptr && !vm_->WatchdogDumpPath().empty())
+                          ? WatchdogDumpWriteToPath(dump, vm_->WatchdogDumpPath())
+                          : WatchdogDumpWrite(dump);
   traceStage("dump-write-done");
 
   // Print summary to stderr so it's visible in the terminal.
@@ -1530,6 +1580,10 @@ void SysMon::DumpAndAbort(const char *reason, uint64_t staleTimerId, uint64_t st
   std::fputs(dump.c_str(), stderr);
   std::fflush(stderr);
 
+  // The managed child processes die with the run: abort() skips ~VM().
+  if (vm_ != nullptr) {
+    vm_->ReapManagedProcesses();
+  }
 #ifdef _WIN32
   // Suppress the Windows crash dialog (WER popup / "Debug, Abort, Retry") so
   // the abort is silent in CI and test runners. The dump is already written.

@@ -854,9 +854,12 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
                 SysMonAbortRunBudget();
               }
               if (runBudgetKind == std::string("heap")) {
+                EmitEvent("budget_exceeded", "{\"kind\":\"heap\",\"limit\":" + std::to_string(MaxHeapBytes()) + "}");
                 throw BudgetExceededError("heap budget exhausted (--max-heap)", GetCurrentFileName(),
                                           GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen(), runBudgetKind);
               }
+              EmitEvent("budget_exceeded",
+                        "{\"kind\":\"time\",\"timeoutMs\":" + std::to_string(TimeoutBudgetMs()) + "}");
               throw BudgetExceededError("wall-clock budget exhausted (--timeout-ms)", GetCurrentFileName(),
                                         GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen(), runBudgetKind);
             }
@@ -1652,6 +1655,7 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
         sysmonActive_ = false;
         MnShutdownWorkers(false);
         RunExitHandlers();
+        ReapManagedProcesses();
         EmergencyReleaseAll();
         std::exit(1);
       }

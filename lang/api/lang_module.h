@@ -485,6 +485,47 @@ typedef struct LangVmApi {
   // the data through out: the explicit-close path takes the pointer back and
   // frees it itself. LANG_TYPE_ERROR when no binding exists under tag.
   LangStatus (*RemoveWrap)(struct LangModuleApi *api, LangSlot obj, uint64_t tag, void **out);
+
+  // ---------- Verification runtime (deterministic execution / governance) ----------
+  // Wall-clock nanoseconds since the Unix epoch from the VM's injected clock.
+  int64_t (*WallNowNs)(struct LangModuleApi *api);
+  // Monotonic nanoseconds from the VM's injected clock.
+  int64_t (*MonotonicNowNs)(struct LangModuleApi *api);
+  // Non-zero when the VM runs under a host-driven virtual clock.
+  int (*IsVirtualClock)(struct LangModuleApi *api);
+  // Next 64-bit random value from the VM-local generator.
+  uint64_t (*NextRandomU64)(struct LangModuleApi *api);
+  // Reseed the VM-local generator (math.seed).
+  void (*SeedRandom)(struct LangModuleApi *api, uint64_t seed);
+  // Configured verification temp/cache roots (empty string when unset);
+  // the pointer stays valid for the VM lifetime.
+  const char *(*GetTempRoot)(struct LangModuleApi *api);
+  const char *(*GetCacheRoot)(struct LangModuleApi *api);
+  // Emit a structured runtime event. detailsJson is a JSON object or null.
+  void (*EmitEvent)(struct LangModuleApi *api, const char *type, const char *detailsJson);
+  // Fault-injection probe: returns an errno-style positive error code when
+  // the configured verification policy injects a failure for this operation
+  // and target, 0 when the call should proceed.
+  int (*FaultCheck)(struct LangModuleApi *api, const char *operation, const char *target);
+  // Synchronous virtual-clock wait (only meaningful under a virtual clock):
+  // blocks the calling thread until the host advances at least delayMs.
+  void (*WaitVirtualMs)(struct LangModuleApi *api, uint64_t delayMs);
+  // Managed child-process registry (spawn/pty supervision + os.kill reach).
+  void (*RegisterManagedProcess)(struct LangModuleApi *api, long pid, long pgid);
+  void (*UnregisterManagedProcess)(struct LangModuleApi *api, long pid);
+  int (*IsManagedProcess)(struct LangModuleApi *api, long pid);
+  // Non-zero when an enforcing capability policy governs the run (enabled,
+  // not allow-all, doors not open). The os.kill target restrictions are
+  // enforced at the native-call boundary; a module uses this flag only to
+  // accept the process-group form for a managed child in that case.
+  int (*IsGovernedRun)(struct LangModuleApi *api);
+  // Whether a child process of this run may inherit the host environment
+  // variable `name`: 1 to hand it down, 0 to withhold it. The verdict is the
+  // env.read decision of an enforcing, denying policy; ungated, allow-all,
+  // doors-open and audit runs hand down everything. Process creation calls
+  // it for each inherited variable. It never audits or emits an event; a
+  // lost permission broker still fails closed.
+  int (*MayInheritEnv)(struct LangModuleApi *api, const char *name);
 } LangVmApi;
 
 // Handle kinds for LangLoopApi::Open. kind selects which option struct opts

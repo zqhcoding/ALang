@@ -1387,6 +1387,9 @@ bool VM::WriteStdoutCooperative(StdoutWriteState *st) {
     const size_t remaining = st->data.size() - st->off;
     const int64_t projected = outputBytesWritten_.load(std::memory_order_relaxed) + static_cast<int64_t>(remaining);
     if (projected > maxOutputBytes_.load(std::memory_order_relaxed)) {
+      EmitEvent("budget_exceeded", "{\"kind\":\"output\",\"limit\":" + std::to_string(MaxOutputBytes()) +
+                                     ",\"observed\":" + std::to_string(projected) + ",\"file\":\"" +
+                                     GetCurrentFileName() + "\",\"line\":" + std::to_string(GetCurrentLineno()) + "}");
       throw BudgetExceededError("output budget exhausted (--max-output-bytes)", GetCurrentFileName(),
                                 GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen(), "output");
     }

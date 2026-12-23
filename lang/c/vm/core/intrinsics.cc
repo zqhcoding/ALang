@@ -3464,6 +3464,8 @@ Slot VM::IntrLifecycle(size_t argsSize, size_t posCount, size_t kwPairCount, con
         }
         code = static_cast<int>(arg.GetInt());
       }
+      EmitEvent("exit_forced", "{\"code\":" + std::to_string(code) + ",\"file\":\"" + GetCurrentFileName() +
+                                 "\",\"line\":" + std::to_string(GetCurrentLineno()) + "}");
       SystemExit err("SystemExit", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
       err.setExtAttr("code", ExceptionAttrValue::FromInt(code));
       // Gated mode: exit() is the host's termination handle and cannot be

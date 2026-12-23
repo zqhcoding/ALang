@@ -64,6 +64,11 @@ std::string RecordedDepPath(const std::string &depFile, const std::string &entry
 // (validation-time lookups must not create directories as a side effect).
 std::string ModuleCacheFilePath(const std::string &moduleId, const std::string &entryDir, bool createDirs = true);
 
+// Verification runtime cache-root override (empty = default entry-local
+// .alc directory). Host/CLI injected before compilation.
+void SetModuleCacheRoot(const std::string &root);
+std::string ModuleCacheRoot();
+
 }  // namespace compiler
 }  // namespace lang
 

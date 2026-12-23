@@ -3372,6 +3372,9 @@ static bool CapabilityCheckGranted(VM *vm, const CapabilityKind kind, const std:
     case CapabilityKind::NativeLoad:
       decision = vm->CheckNativeModuleLoad(resource);
       break;
+    case CapabilityKind::Spawn:
+      decision = vm->CheckSpawn(resource);
+      break;
     default:
       decision = vm->CheckToggle(kind);
       break;
@@ -3447,6 +3450,8 @@ static LangSlot CapabilityRevokeFn(LangModuleApi *api, void *data, const LangSlo
     return api->MakeVoid(api);
   }
   vm->RevokeCapability(kind, resource);
+  vm->EmitEvent("policy_narrowed", std::string("{\"capability\":\"") + cap + "\",\"resource\":\"" + resource +
+                                     "\",\"action\":\"revoke\"}");
   return api->MakeVoid(api);
 }
 
@@ -3498,6 +3503,8 @@ static LangSlot CapabilitySetQuotaFn(LangModuleApi *api, void *data, const LangS
                .c_str());
     return api->MakeVoid(api);
   }
+  vm->EmitEvent("quota_changed", std::string("{\"kind\":\"") + kind + "\",\"limit\":" +
+                                   std::to_string(static_cast<long>(raw)) + ",\"action\":\"narrow\"}");
   return api->MakeVoid(api);
 }
 
@@ -3559,6 +3566,8 @@ static int CheckCapabilityVerdict(VM *vm, const char *capability, const char *re
     if (!policy.enabled || policy.allowAll || policy.doorsOpen) {
       return 0;
     }
+    vm->EmitEvent("signal_protected", std::string("{\"capability\":\"signal\",\"resource\":\"") + res +
+                                        "\",\"errorCode\":\"SIGNAL_PROTECTED\"}");
     if (policy.auditMode) {
       vm->AuditCapability(kind, res);
       return 0;
@@ -3591,11 +3600,24 @@ static int CheckCapabilityVerdict(VM *vm, const char *capability, const char *re
       // for a module the loader would happily load (the reverse too).
       decision = vm->CheckNativeModuleLoad(res);
       break;
+    case CapabilityKind::Spawn:
+      decision = vm->CheckSpawn(res);
+      break;
     default:
       decision = vm->CheckToggle(kind);
       break;
   }
   if (decision == CapabilityDecision::Allow) {
+    if (kind == CapabilityKind::Signal) {
+      const int broker = vm->BrokerDecide("signal", res);
+      if (broker == 1) {
+        return 1;
+      }
+      if (broker == 2) {
+        vm->AuditCapability(kind, res);
+        return 0;
+      }
+    }
     return 0;
   }
   if (decision == CapabilityDecision::Audit) {
@@ -3664,6 +3686,8 @@ static LangSlot CapabilityShortenTimeoutFn(LangModuleApi *api, void *data, const
     return api->MakeVoid(api);
   }
   vm->ShortenRunBudget(static_cast<long>(raw));
+  vm->EmitEvent("quota_changed",
+                std::string("{\"kind\":\"time\",\"limit\":") + std::to_string(raw) + ",\"action\":\"shorten\"}");
   return api->MakeVoid(api);
 }
 
@@ -3682,6 +3706,8 @@ static LangSlot CapabilitySetSliceBudgetFn(LangModuleApi *api, void *data, const
                .c_str());
     return api->MakeVoid(api);
   }
+  vm->EmitEvent("quota_changed",
+                std::string("{\"kind\":\"slice\",\"limit\":") + std::to_string(ms) + ",\"action\":\"narrow\"}");
   return api->MakeVoid(api);
 }
 
@@ -4209,10 +4235,130 @@ static const LangDebugApi kDebugApi = {
   ApiEvalInFrame,        ApiSetDebugStepMode, ApiSetDebugCallback, ApiGetDebugCallback,
 };
 
+static int64_t ApiWallNowNs(LangModuleApi *api) {
+  auto *vm = ApiVm(api);
+  return vm != nullptr ? vm->WallNowNs() : 0;
+}
+
+static int64_t ApiMonotonicNowNs(LangModuleApi *api) {
+  auto *vm = ApiVm(api);
+  return vm != nullptr ? vm->MonotonicNowNs() : 0;
+}
+
+static int ApiIsVirtualClock(LangModuleApi *api) {
+  auto *vm = ApiVm(api);
+  return vm != nullptr && vm->VirtualClockEnabled() ? 1 : 0;
+}
+
+static uint64_t ApiNextRandomU64(LangModuleApi *api) {
+  auto *vm = ApiVm(api);
+  return vm != nullptr ? vm->NextRandomU64() : 0;
+}
+
+static void ApiSeedRandom(LangModuleApi *api, uint64_t seed) {
+  auto *vm = ApiVm(api);
+  if (vm != nullptr) {
+    vm->SetRandomSeed(seed);
+  }
+}
+
+static const char *ApiGetTempRoot(LangModuleApi *api) {
+  auto *vm = ApiVm(api);
+  return vm != nullptr ? vm->TempRootCStr() : "";
+}
+
+static const char *ApiGetCacheRoot(LangModuleApi *api) {
+  auto *vm = ApiVm(api);
+  return vm != nullptr ? vm->CacheRootCStr() : "";
+}
+
+static void ApiEmitEvent(LangModuleApi *api, const char *type, const char *detailsJson) {
+  auto *vm = ApiVm(api);
+  if (vm != nullptr && type != nullptr) {
+    vm->EmitEvent(type, detailsJson != nullptr ? detailsJson : "null");
+  }
+}
+
+static int ApiFaultCheck(LangModuleApi *api, const char *operation, const char *target) {
+  auto *vm = ApiVm(api);
+  if (vm == nullptr || operation == nullptr) {
+    return 0;
+  }
+  return vm->FaultCheck(operation, target != nullptr ? target : "");
+}
+
+static void ApiWaitVirtualMs(LangModuleApi *api, uint64_t delayMs) {
+  auto *vm = ApiVm(api);
+  if (vm != nullptr && vm->VirtualClockEnabled()) {
+    vm->WaitVirtualTime(vm->MonotonicNowNs() + static_cast<int64_t>(delayMs) * 1000000LL);
+  }
+}
+
+static void ApiRegisterManagedProcess(LangModuleApi *api, long pid, long pgid) {
+  auto *vm = ApiVm(api);
+  if (vm != nullptr) {
+    vm->RegisterManagedProcess(pid, pgid);
+  }
+}
+
+static void ApiUnregisterManagedProcess(LangModuleApi *api, long pid) {
+  auto *vm = ApiVm(api);
+  if (vm != nullptr) {
+    vm->UnregisterManagedProcess(pid);
+  }
+}
+
+static int ApiIsManagedProcess(LangModuleApi *api, long pid) {
+  auto *vm = ApiVm(api);
+  return vm != nullptr && vm->IsManagedProcess(pid) ? 1 : 0;
+}
+
+static int ApiMayInheritEnv(LangModuleApi *api, const char *name) {
+  auto *vm = ApiVm(api);
+  if (vm == nullptr || name == nullptr) {
+    return 1;
+  }
+  return vm->MayInheritEnv(name) ? 1 : 0;
+}
+
+static int ApiIsGovernedRun(LangModuleApi *api) {
+  auto *vm = ApiVm(api);
+  if (vm == nullptr) {
+    return 0;
+  }
+  const CapabilityPolicy policy = vm->SnapshotCapabilityPolicy();
+  return policy.enabled && !policy.allowAll && !policy.doorsOpen ? 1 : 0;
+}
+
 static const LangVmApi kVmApi = {
-  sizeof(LangVmApi), ApiGetScriptArgv, ApiGetScriptOpts,   ApiGetEntryDirectory, ApiGetLoadedModules,
-  ApiGetCoroutineId, ApiGetThreadId,   ApiBeginNativeWait, ApiEndNativeWait,     ApiSetWindowResizeHook,
-  ApiWrap,           ApiUnwrap,        ApiRemoveWrap,
+  sizeof(LangVmApi),
+  ApiGetScriptArgv,
+  ApiGetScriptOpts,
+  ApiGetEntryDirectory,
+  ApiGetLoadedModules,
+  ApiGetCoroutineId,
+  ApiGetThreadId,
+  ApiBeginNativeWait,
+  ApiEndNativeWait,
+  ApiSetWindowResizeHook,
+  ApiWrap,
+  ApiUnwrap,
+  ApiRemoveWrap,
+  ApiWallNowNs,
+  ApiMonotonicNowNs,
+  ApiIsVirtualClock,
+  ApiNextRandomU64,
+  ApiSeedRandom,
+  ApiGetTempRoot,
+  ApiGetCacheRoot,
+  ApiEmitEvent,
+  ApiFaultCheck,
+  ApiWaitVirtualMs,
+  ApiRegisterManagedProcess,
+  ApiUnregisterManagedProcess,
+  ApiIsManagedProcess,
+  ApiIsGovernedRun,
+  ApiMayInheritEnv,
 };
 
 static const LangLoopApi kLoopApi = {

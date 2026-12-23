@@ -30,9 +30,11 @@
 #include <dlfcn.h>
 #endif
 #include <iomanip>
+#include <map>
 #include <limits>
 #include <memory>
 #include <mutex>
+#include <random>
 #include <set>
 #include <thread>
 #include <unordered_map>
@@ -1382,6 +1384,52 @@ class VM {
   // other workers check the policy, so every access takes capabilityMutex_.
   CapabilityPolicy capabilityPolicy_;
   mutable std::mutex capabilityMutex_;
+  // Verification runtime state (host-injected; default empty/real).
+  bool virtualClock_{false};
+  std::atomic<int64_t> virtualMonoNs_{0};
+  int64_t virtualWallBaseNs_{0};
+  int64_t virtualMonoBaseNs_{0};
+  mutable std::mutex virtualClockMutex_;
+  std::condition_variable virtualClockCv_;
+  bool randomSeeded_{false};
+  std::mutex randomMutex_;
+  std::mt19937_64 rng_{std::random_device{}()};
+  std::string tempRoot_;
+  std::string cacheRoot_;
+  mutable std::mutex runtimeRootsMutex_;
+  bool policyLocked_{false};
+  std::string policySource_{"default"};
+  // Sandbox state is always an explicit object in the effective policy: a
+  // host doing preflight reads "applied" rather than distinguishing a null
+  // field from a JSON parse of "null".
+  std::string sandboxInfoJson_{"{\"status\":\"disabled\",\"backend\":\"none\"}"};
+  std::string watchdogDumpMode_{"full"};
+  std::string watchdogDumpPath_;
+  int eventFd_{-1};
+  mutable std::mutex eventMutex_;
+  mutable std::mutex sessionMutex_;
+  std::string sessionId_;
+  bool deterministicScheduler_{false};
+  struct FaultRule {
+    std::string operation;
+    std::string target;
+    int err{0};
+    int remaining{-1};  // -1 = unlimited
+    long long windowMs{0};
+    std::chrono::steady_clock::time_point startedAt{};
+  };
+  mutable std::mutex faultMutex_;
+  std::vector<FaultRule> faultRules_;
+  mutable std::mutex managedProcessMutex_;
+  std::map<long, long> managedProcesses_;
+  int brokerFd_{-1};
+#if defined(_WIN32)
+  void *brokerHandle_{nullptr};
+#endif
+  std::string brokerToken_;
+  std::string brokerPolicyDigest_;
+  mutable std::mutex brokerMutex_;
+  bool brokerLost_{false};
   // Wall-clock run budget (0 = none); hard budgets abort, soft budgets throw.
   long timeoutBudgetMs_{0};
   bool timeoutHard_{false};
@@ -1759,6 +1807,70 @@ class VM {
   // into a stderr event line. Every check short-circuits to Allow when the
   // gate is disabled.
   void SetCapabilityPolicy(const CapabilityPolicy &policy);
+
+  // === Verification runtime support (host-injected before Run) ===
+  void SetDeterministicRuntime(bool enabled) { deterministicScheduler_ = enabled; }
+  bool DeterministicRuntime() const { return deterministicScheduler_; }
+  void SetVirtualClock(int64_t wallEpochNs, int64_t monoStartNs = 0);
+  void SetDeterministicClock(int64_t wallEpochNs, int64_t monoStartNs = 0) {
+    SetVirtualClock(wallEpochNs, monoStartNs);
+  }
+  void ClearVirtualClock();
+  bool VirtualClockEnabled() const { return virtualClock_; }
+  int64_t WallNowNs() const;
+  int64_t MonotonicNowNs() const;
+  void AdvanceVirtualTime(int64_t ms);
+  void AdvanceTime(int64_t ms) { AdvanceVirtualTime(ms); }
+  void PumpVirtual();
+  void Pump() { PumpVirtual(); }
+  void RunUntilIdle() { PumpVirtual(); }
+  void WaitVirtualTime(int64_t targetMonoNs);
+  void SetRandomSeed(uint64_t seed);
+  uint64_t NextRandomU64();
+  void SetTempRoot(const std::string &root);
+  std::string TempRoot() const;
+  const char *TempRootCStr() const { return tempRoot_.c_str(); }
+  void SetCacheRoot(const std::string &root);
+  std::string CacheRoot() const;
+  const char *CacheRootCStr() const { return cacheRoot_.c_str(); }
+  void SetPolicyLocked(bool locked) { policyLocked_ = locked; }
+  bool PolicyLocked() const { return policyLocked_; }
+  void SetPolicySource(const std::string &source) { policySource_ = source; }
+  std::string PolicySource() const { return policySource_; }
+  void SetSandboxInfo(const std::string &infoJson) {
+    sandboxInfoJson_ = infoJson.empty() ? "{\"status\":\"disabled\",\"backend\":\"none\"}" : infoJson;
+  }
+  std::string SandboxInfoJson() const { return sandboxInfoJson_; }
+  void SetWatchdogDumpMode(const std::string &mode) { watchdogDumpMode_ = mode; }
+  std::string WatchdogDumpMode() const { return watchdogDumpMode_; }
+  void SetWatchdogDumpPath(const std::string &path) { watchdogDumpPath_ = path; }
+  std::string WatchdogDumpPath() const { return watchdogDumpPath_; }
+  void SetEventFd(int fd) { eventFd_ = fd; }
+  bool HasEventSink() const { return eventFd_ >= 0; }
+  void EmitEvent(const std::string &type, const std::string &detailsJson = "null");
+  void EmitExceptionEvent(const std::string &type, const std::string &className, const std::string &message,
+                          const std::string &file, long line, uint64_t coroId = 0, const std::string &taskSource = "");
+  void AddFaultRule(const std::string &operation, const std::string &target, int err, int count,
+                    long long windowMs = 0);
+  int FaultCheck(const std::string &operation, const std::string &target);
+  bool FaultActive() const {
+    std::lock_guard<std::mutex> lk(faultMutex_);
+    for (const auto &rule : faultRules_) {
+      if (rule.remaining != 0) {
+        return true;
+      }
+    }
+    return false;
+  }
+  void RegisterManagedProcess(long pid, long pgid);
+  void UnregisterManagedProcess(long pid);
+  bool IsManagedProcess(long pid) const;
+  long ManagedProcessGroup(long pid) const;
+  void ReapManagedProcesses();
+  bool ConnectPermissionBroker(const std::string &endpoint, const std::string &policyDigest, std::string *error);
+  int BrokerDecide(const std::string &capability, const std::string &resource);
+  std::string EffectivePolicyJson() const;
+  std::string PolicyDigest() const;
   // Locked copy for readers outside the check paths (capability.query and
   // friends): the reference form would race a concurrent narrowing.
   CapabilityPolicy SnapshotCapabilityPolicy() const;
@@ -1827,9 +1939,17 @@ class VM {
   CapabilityDecision CheckFsPath(const std::string &path, bool write);
   CapabilityDecision CheckNetHost(const std::string &host, bool listen);
   CapabilityDecision CheckEnvName(const std::string &name, bool write);
+  // Whether a child process of this run may inherit the host environment
+  // variable `name`: the env.read decision of an enforcing, denying policy.
+  // Ungated, allow-all, doors-open and audit runs hand down everything.
+  bool MayInheritEnv(const std::string &name);
+  CapabilityDecision CheckSpawn(const std::string &executable);
   CapabilityDecision CheckToggle(CapabilityKind kind);
   CapabilityDecision CheckNativeModuleLoad(const std::string &moduleName);
-  void EnforceCapability(CapabilityDecision decision, CapabilityKind kind, const std::string &resource);
+  // `spawnEvent` false suppresses the process_spawn_denied companion event
+  // for a run.spawn denial that is not a process creation (os.kill targets).
+  void EnforceCapability(CapabilityDecision decision, CapabilityKind kind, const std::string &resource,
+                         bool spawnEvent = true);
   void AuditCapability(CapabilityKind kind, const std::string &resource);
   // Native-call gate: (module, function) -> capability checks over the call
   // args. Two flavors for the two arg representations at the call sites.

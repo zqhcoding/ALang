@@ -92,6 +92,15 @@ void UnwatchFd(EventLoop *loop, int fd);
 void *AddTimer(EventLoop *loop, uint32_t delayMs, EventCallback cb, void *ctx);
 void DelTimer(EventLoop *loop, void *timerHandle);
 
+// Verification virtual-clock mode: timers never use the kernel timer
+// facilities; they expire only when AdvanceEventLoopVirtualTime moves the
+// loop's virtual clock. The loop's blocking waits still service fd watchers
+// and posted callbacks, but the virtual clock never advances on its own.
+void SetEventLoopVirtual(EventLoop *loop, bool enabled);
+void AdvanceEventLoopVirtualTime(EventLoop *loop, uint64_t deltaMs);
+void PumpEventLoopVirtual(EventLoop *loop);
+uint64_t EventLoopVirtualNowMs(EventLoop *loop);
+
 // True when any pending timer's deadline is older than now - staleMs, i.e. a
 // registered timer should have fired long ago and its one-shot wakeup is
 // lost (or the VM thread is wedged and cannot dispatch it). Both cases are

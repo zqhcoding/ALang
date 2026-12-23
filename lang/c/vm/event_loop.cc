@@ -129,7 +129,25 @@ struct TimerEntry {
   bool cancelled{false};
 };
 
+struct VirtualTimerEntry {
+  uint64_t timerId{0};
+  uint64_t deadlineMs{0};
+  uint64_t seq{0};
+  EventCallback callback{nullptr};
+  void *ctx{nullptr};
+  bool cancelled{false};
+};
+
 struct EventLoop {
+  std::atomic<bool> virtualMode{false};
+  std::atomic<uint64_t> virtualNowMs{0};
+  uint64_t virtualSeq{0};
+  uint64_t virtualRequestSeq{0};
+  uint64_t virtualDoneSeq{0};
+  std::vector<VirtualTimerEntry> virtualTimers;
+  std::list<VirtualTimerEntry> virtualFiring;
+  std::mutex virtualCvMutex;
+  std::condition_variable virtualCv;
 #ifdef __linux__
   int epollFd{-1};
   int stopFd{-1};
@@ -838,6 +856,122 @@ static int FireExpiredTimersInLoop(EventLoop *loop) {
   return static_cast<int>(fired);
 }
 
+// --- Virtual-clock timer support (verification mode) ---
+
+static constexpr uint64_t kVirtualTimerTag = 1ULL << 62;
+
+static bool IsVirtualTimerHandle(void *handle) { return (reinterpret_cast<uintptr_t>(handle) & kVirtualTimerTag) != 0; }
+
+void SetEventLoopVirtual(EventLoop *loop, bool enabled) {
+  if (loop == nullptr) {
+    return;
+  }
+  loop->virtualMode.store(enabled, std::memory_order_release);
+}
+
+static void WaitVirtualPump(EventLoop *loop, uint64_t target, bool wait) {
+  if (loop == nullptr || !wait) {
+    return;
+  }
+  std::unique_lock<std::mutex> lock(loop->virtualCvMutex);
+  loop->virtualCv.wait_for(lock, std::chrono::milliseconds(2000),
+                           [loop, target] { return loop->virtualDoneSeq >= target; });
+}
+
+void AdvanceEventLoopVirtualTime(EventLoop *loop, uint64_t deltaMs) {
+  if (loop == nullptr) {
+    return;
+  }
+  loop->virtualNowMs.fetch_add(deltaMs, std::memory_order_acq_rel);
+  uint64_t target = 0;
+  bool running = loop->running.load(std::memory_order_acquire);
+  {
+    std::lock_guard<std::mutex> lock(loop->virtualCvMutex);
+    if (running) {
+      target = ++loop->virtualRequestSeq;
+    }
+  }
+  loop->virtualCv.notify_all();
+  WaitVirtualPump(loop, target, running);
+}
+
+void PumpEventLoopVirtual(EventLoop *loop) {
+  if (loop == nullptr) {
+    return;
+  }
+  uint64_t target = 0;
+  bool running = loop->running.load(std::memory_order_acquire);
+  {
+    std::lock_guard<std::mutex> lock(loop->virtualCvMutex);
+    if (running) {
+      target = ++loop->virtualRequestSeq;
+    }
+  }
+  loop->virtualCv.notify_all();
+  WaitVirtualPump(loop, target, running);
+}
+
+uint64_t EventLoopVirtualNowMs(EventLoop *loop) {
+  if (loop == nullptr) {
+    return 0;
+  }
+  return loop->virtualNowMs.load(std::memory_order_acquire);
+}
+
+static int FireVirtualTimers(EventLoop *loop) {
+  const uint64_t now = loop->virtualNowMs.load(std::memory_order_acquire);
+  {
+    std::lock_guard<std::mutex> lock(loop->timersMutex);
+    if (loop->virtualTimers.empty()) {
+      return 0;
+    }
+    std::sort(loop->virtualTimers.begin(), loop->virtualTimers.end(),
+              [](const VirtualTimerEntry &a, const VirtualTimerEntry &b) {
+                if (a.deadlineMs != b.deadlineMs) {
+                  return a.deadlineMs < b.deadlineMs;
+                }
+                return a.seq < b.seq;
+              });
+    size_t due = 0;
+    while (due < loop->virtualTimers.size() && loop->virtualTimers[due].deadlineMs <= now) {
+      ++due;
+    }
+    for (size_t i = 0; i < due; ++i) {
+      loop->virtualFiring.push_back(loop->virtualTimers[i]);
+    }
+    if (due > 0) {
+      loop->virtualTimers.erase(loop->virtualTimers.begin(), loop->virtualTimers.begin() + static_cast<long>(due));
+    }
+  }
+  int fired = 0;
+  for (;;) {
+    VirtualTimerEntry entry;
+    bool invoke = false;
+    {
+      LoopDispatchGuard guard(loop);
+      {
+        std::lock_guard<std::mutex> lock(loop->timersMutex);
+        if (loop->virtualFiring.empty()) {
+          return fired;
+        }
+        entry = loop->virtualFiring.front();
+        loop->virtualFiring.pop_front();
+        invoke = !entry.cancelled && entry.callback != nullptr;
+      }
+      if (invoke) {
+        gDispatchingTimerCtx.store(entry.ctx, std::memory_order_relaxed);
+        gDispatchingTimerCb.store((void *)entry.callback, std::memory_order_relaxed);
+        gDispatchingTimerId.store(entry.timerId, std::memory_order_relaxed);
+        gDispatchingTimerDeadline.store(entry.deadlineMs, std::memory_order_relaxed);
+        entry.callback(entry.ctx, static_cast<int>(entry.timerId), 0);
+        gDispatchingTimerCb.store(nullptr, std::memory_order_relaxed);
+        gDispatchingTimerCtx.store(nullptr, std::memory_order_relaxed);
+        ++fired;
+      }
+    }
+  }
+}
+
 void RunEventLoop(EventLoop *loop) {
   if (loop == nullptr) {
     return;
@@ -847,6 +981,104 @@ void RunEventLoop(EventLoop *loop) {
   // resolution across nested RunEventLoop calls.
   TimerResolutionGuard timerResolutionGuard;
 #endif
+  if (loop->virtualMode.load(std::memory_order_acquire)) {
+    loop->running.store(true);
+    loop->stopped.store(false);
+    while (!loop->stopped.load()) {
+      ProcessPostedCallbacks(loop);
+      if (FireVirtualTimers(loop) > 0) {
+        loop->stopped.store(true);
+      }
+#ifdef _WIN32
+      PollStdinOnce(loop);
+      std::vector<WSAPOLLFD> pollfds;
+      {
+        std::lock_guard<std::mutex> wlock(loop->watchersMutex);
+        pollfds.reserve(loop->watchers.size());
+        for (const auto &w : loop->watchers) {
+          if (w.fd == STDIN_FILENO) {
+            continue;
+          }
+          WSAPOLLFD p{};
+          p.fd = static_cast<SOCKET>(static_cast<intptr_t>(w.fd));
+          if (w.events & kEventRead) {
+            p.events |= POLLIN;
+          }
+          if (w.events & kEventWrite) {
+            p.events |= POLLOUT;
+          }
+          pollfds.push_back(p);
+        }
+      }
+      if (!pollfds.empty()) {
+        WSAPoll(pollfds.data(), static_cast<ULONG>(pollfds.size()), 0);
+      }
+#else
+      std::vector<pollfd> pollfds;
+      std::vector<WatchEntry> snapshot;
+      {
+        std::lock_guard<std::mutex> wlock(loop->watchersMutex);
+        snapshot = loop->watchers;
+        pollfds.reserve(snapshot.size());
+        for (const auto &w : snapshot) {
+          pollfd p{};
+          p.fd = w.fd;
+          if (w.events & kEventRead) {
+            p.events |= POLLIN;
+          }
+          if (w.events & kEventWrite) {
+            p.events |= POLLOUT;
+          }
+          pollfds.push_back(p);
+        }
+      }
+      if (!pollfds.empty()) {
+        poll(pollfds.data(), pollfds.size(), 0);
+      }
+      for (size_t i = 0; i < pollfds.size(); ++i) {
+        if (pollfds[i].revents == 0) {
+          continue;
+        }
+        uint32_t ev = 0;
+        if (pollfds[i].revents & POLLIN) {
+          ev |= kEventRead;
+        }
+        if (pollfds[i].revents & POLLOUT) {
+          ev |= kEventWrite;
+        }
+        if (pollfds[i].revents & (POLLERR | POLLHUP)) {
+          ev |= kEventError;
+        }
+        EventCallback cb = nullptr;
+        void *ctx = nullptr;
+        {
+          std::lock_guard<std::mutex> wlock(loop->watchersMutex);
+          WatchEntry *w = FindWatcher(loop, snapshot[i].fd);
+          if (w != nullptr && w->callback != nullptr) {
+            cb = w->callback;
+            ctx = w->ctx;
+          }
+        }
+        if (cb != nullptr) {
+          LoopDispatchGuard guard(loop);
+          cb(ctx, snapshot[i].fd, ev);
+        }
+      }
+#endif
+      {
+        std::lock_guard<std::mutex> lock(loop->virtualCvMutex);
+        loop->virtualDoneSeq = loop->virtualRequestSeq;
+      }
+      loop->virtualCv.notify_all();
+      if (loop->stopped.load()) {
+        break;
+      }
+      std::unique_lock<std::mutex> lk(loop->virtualCvMutex);
+      loop->virtualCv.wait_for(lk, std::chrono::milliseconds(1));
+    }
+    loop->running.store(false);
+    return;
+  }
   loop->running.store(true);
   loop->stopped.store(false);
   size_t initialWatchers = 0;
@@ -1746,6 +1978,20 @@ void *AddTimer(EventLoop *loop, uint32_t delayMs, EventCallback cb, void *ctx) {
   if (loop == nullptr) {
     return nullptr;
   }
+  if (loop->virtualMode.load(std::memory_order_acquire)) {
+    const uint64_t rawId = loop->nextTimerId.fetch_add(1);
+    const uint64_t handleId = rawId | kVirtualTimerTag;
+    std::lock_guard<std::mutex> lock(loop->timersMutex);
+    VirtualTimerEntry entry;
+    entry.timerId = handleId;
+    entry.deadlineMs = loop->virtualNowMs.load(std::memory_order_acquire) + delayMs;
+    entry.seq = loop->virtualSeq++;
+    entry.callback = cb;
+    entry.ctx = ctx;
+    loop->virtualTimers.push_back(entry);
+    loop->virtualCv.notify_all();
+    return reinterpret_cast<void *>(static_cast<uintptr_t>(handleId));
+  }
 
 #ifdef __linux__
   int tfd = timerfd_create(CLOCK_MONOTONIC, TFD_NONBLOCK | TFD_CLOEXEC);
@@ -1866,6 +2112,26 @@ void DelTimer(EventLoop *loop, void *timerHandle) {
     return;
   }
   EvRingPush(2, reinterpret_cast<uint64_t>(timerHandle), 0, 0);
+  if (IsVirtualTimerHandle(timerHandle)) {
+    const uint64_t id = reinterpret_cast<uintptr_t>(timerHandle);
+    {
+      std::lock_guard<std::mutex> lock(loop->timersMutex);
+      for (auto it = loop->virtualTimers.begin(); it != loop->virtualTimers.end(); ++it) {
+        if (it->timerId == id) {
+          loop->virtualTimers.erase(it);
+          break;
+        }
+      }
+      for (auto &t : loop->virtualFiring) {
+        if (t.timerId == id) {
+          t.cancelled = true;
+          break;
+        }
+      }
+    }
+    WaitForDispatchIdle(loop);
+    return;
+  }
 
 #ifdef __APPLE__
   // Kernel-side cancel first (harmless ENOENT for an already-fired one-shot
@@ -1980,7 +2246,8 @@ bool HasWatchers(EventLoop *loop) {
   }
   if (!result) {
     std::lock_guard<std::mutex> lock(loop->timersMutex);
-    result = !loop->timers.empty() || !loop->firing.empty();
+    result =
+      !loop->timers.empty() || !loop->firing.empty() || !loop->virtualTimers.empty() || !loop->virtualFiring.empty();
   }
   if (!result) {
     result = loop->hasPendingPosts.load();
@@ -1997,6 +2264,9 @@ bool HasWatchers(EventLoop *loop) {
 
 bool HasStaleTimer(EventLoop *loop, uint64_t staleMs, uint64_t *outTimerId, uint64_t *outDeadlineMs) {
   if (loop == nullptr) {
+    return false;
+  }
+  if (loop->virtualMode.load(std::memory_order_acquire)) {
     return false;
   }
   uint64_t now = NowMsSteady();

@@ -167,7 +167,7 @@ void VM::MnConfigure() {
   // hardware count); under eager it is also the immediate startup size -
   // the two notions coincide when the pool exists from the start.
   const char *mnEnv = std::getenv("AL_CO_MN");
-  const int mnForm = mnEnv == nullptr ? 1 : std::atoi(mnEnv);
+  const int mnForm = deterministicScheduler_ ? 0 : (mnEnv == nullptr ? 1 : std::atoi(mnEnv));
   const char *procsEnv = std::getenv("AL_CO_MAXPROCS");
   int procs;
   if (procsEnv == nullptr || std::atoi(procsEnv) == 0) {
@@ -182,6 +182,9 @@ void VM::MnConfigure() {
   }
   if (procs > 64) {
     procs = 64;
+  }
+  if (deterministicScheduler_) {
+    procs = 1;
   }
   mnCeiling_ = procs;
   mnEnabled_ = mnForm != 0;
@@ -510,6 +513,8 @@ void VM::EnterFatalPanic() {
     }
     std::this_thread::sleep_for(std::chrono::milliseconds(1));
   }
+  // The managed child processes die with the run: exit() skips ~VM().
+  ReapManagedProcesses();
   std::exit(1);
 }
 
@@ -936,6 +941,8 @@ void VM::MarkUnobservedFault(HeapFrame *hf) {
       msg = msg.substr(kCoroPrefix.size());
     }
     unobservedFaultMsg_ = msg;
+    EmitExceptionEvent("coro_fault", unobservedFaultClass_, msg, unobservedFaultFile_, unobservedFaultLine_,
+                       hf->logCoroId);
   }
   // Eager surface: the deferred fatal only fires when Run() completes
   // normally, but a fault that starves its observers wedges the process and

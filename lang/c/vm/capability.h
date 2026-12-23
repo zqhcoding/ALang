@@ -35,6 +35,8 @@ enum class CapabilityKind {
 
 enum class CapabilityDecision { Allow, Deny, Audit };
 
+const char *CapabilityKindName(CapabilityKind kind);
+
 // Script-facing quota ceilings for the runtime narrowing API
 // (capability.setQuota). Each maps to a --max-* startup flag; 0 means
 // unlimited. Ceilings are lower-only at runtime (CAS-monotonic).
@@ -77,6 +79,13 @@ struct CapabilityPolicy {
   std::vector<CapabilityKind> revokedToggles;
 
   bool spawnAllow{false};
+  // Executable rules for restricted process creation: path rules match the
+  // canonical resolved executable, name rules match its basename. Denies win
+  // over allows; the bare --allow-run flag stays the legacy allow-all form.
+  std::vector<std::string> runAllowPaths;
+  std::vector<std::string> runAllowNames;
+  std::vector<std::string> runDenyPaths;
+  std::vector<std::string> runDenyNames;
   bool nativeAll{false};
   std::vector<std::string> nativeModules;  // exact module names (allow)
   bool evalAllow{false};

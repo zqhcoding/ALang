@@ -33,6 +33,11 @@ namespace compiler {
 
 namespace fs = std::filesystem;
 
+static std::string gModuleCacheRoot;
+
+void SetModuleCacheRoot(const std::string &root) { gModuleCacheRoot = root; }
+std::string ModuleCacheRoot() { return gModuleCacheRoot; }
+
 static std::string NormalizeSlashes(std::string s) {
 #ifdef _WIN32
   std::replace(s.begin(), s.end(), '\\', '/');
@@ -210,7 +215,14 @@ std::string RecordedDepPath(const std::string &depFile, const std::string &entry
 
 std::string ModuleCacheFilePath(const std::string &moduleId, const std::string &entryDir, bool createDirs) {
   std::string cacheBase;
-  if (entryDir.empty()) {
+  const bool redirected = !gModuleCacheRoot.empty();
+  if (redirected) {
+    try {
+      cacheBase = NormalizeSlashes(fs::weakly_canonical(fs::path(gModuleCacheRoot)).string());
+    } catch (...) {
+      cacheBase = NormalizeSlashes(gModuleCacheRoot);
+    }
+  } else if (entryDir.empty()) {
     cacheBase = ".";
   } else {
     try {
@@ -241,7 +253,7 @@ std::string ModuleCacheFilePath(const std::string &moduleId, const std::string &
     rel += part;
   }
 
-  std::string cachePath = cacheBase + "/.alc/" + rel + ".alc";
+  std::string cachePath = redirected ? (cacheBase + "/" + rel + ".alc") : (cacheBase + "/.alc/" + rel + ".alc");
   if (!createDirs) {
     return cachePath;
   }

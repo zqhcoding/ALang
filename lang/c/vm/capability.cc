@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <cctype>
 #include <climits>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -332,6 +333,61 @@ CapabilityDecision VM::CheckNetHost(const std::string &host, bool listen) {
   return policy.auditMode ? CapabilityDecision::Audit : CapabilityDecision::Deny;
 }
 
+CapabilityDecision VM::CheckSpawn(const std::string &executable) {
+  // Resolve the rule side to the same canonical spelling the call boundary
+  // supplies: an executable path rule is canonicalized, a bare name rule
+  // compares the basename.
+  std::string resolved = executable;
+  std::string baseName = executable;
+  {
+    std::error_code ec;
+    std::filesystem::path p = std::filesystem::u8path(executable);
+    if (!p.is_absolute()) {
+      // PATH resolution for bare names is best-effort here; the gate caller
+      // resolves the real executable where the OS search is available.
+    }
+    auto canon = std::filesystem::weakly_canonical(p, ec);
+    if (!ec) {
+      resolved = PathU8Bytes(canon);
+    }
+    baseName = p.filename().string();
+  }
+  std::lock_guard<std::mutex> lock(capabilityMutex_);
+  const CapabilityPolicy &policy = capabilityPolicy_;
+  for (const auto &rule : policy.runDenyPaths) {
+    if (PathPrefixMatch(CanonicalizePath(resolved), rule) ||
+        PathU8Bytes(std::filesystem::u8path(resolved)) == PathU8Bytes(std::filesystem::u8path(rule))) {
+      return CapabilityDecision::Deny;
+    }
+  }
+  for (const auto &rule : policy.runDenyNames) {
+    if (baseName == rule || resolved == rule) {
+      return CapabilityDecision::Deny;
+    }
+  }
+  if (IsToggleRevokedUnlocked(CapabilityKind::Spawn)) {
+    return CapabilityDecision::Deny;
+  }
+  if (!policy.enabled || policy.allowAll || policy.doorsOpen) {
+    return CapabilityDecision::Allow;
+  }
+  if (policy.spawnAllow) {
+    return CapabilityDecision::Allow;
+  }
+  const std::string canonicalExe = CanonicalizePath(resolved);
+  for (const auto &rule : policy.runAllowPaths) {
+    if (PathPrefixMatch(canonicalExe, rule)) {
+      return CapabilityDecision::Allow;
+    }
+  }
+  for (const auto &rule : policy.runAllowNames) {
+    if (baseName == rule || resolved == rule || executable == rule) {
+      return CapabilityDecision::Allow;
+    }
+  }
+  return policy.auditMode ? CapabilityDecision::Audit : CapabilityDecision::Deny;
+}
+
 CapabilityDecision VM::CheckEnvName(const std::string &name, bool write) {
   std::lock_guard<std::mutex> lock(capabilityMutex_);
   const CapabilityPolicy &policy = capabilityPolicy_;
@@ -357,6 +413,19 @@ CapabilityDecision VM::CheckEnvName(const std::string &name, bool write) {
     }
   }
   return policy.auditMode ? CapabilityDecision::Audit : CapabilityDecision::Deny;
+}
+
+bool VM::MayInheritEnv(const std::string &name) {
+  const CapabilityPolicy policy = SnapshotCapabilityPolicy();
+  if (!policy.enabled || policy.allowAll || policy.doorsOpen || policy.auditMode) {
+    return true;
+  }
+  if (CheckEnvName(name, false) != CapabilityDecision::Allow) {
+    return false;
+  }
+  // An inherited variable is a value leaving the run, so an attached
+  // broker judges it like an env.read; a lost broker fails closed.
+  return BrokerDecide("env.read", name) != 1;
 }
 
 bool VM::IsToggleRevoked(CapabilityKind kind) const {
@@ -589,22 +658,76 @@ CapabilityDecision VM::CheckNativeModuleLoad(const std::string &moduleName) {
 }
 
 void VM::AuditCapability(CapabilityKind kind, const std::string &resource) {
+  auto escape = [](const std::string &in) {
+    std::string out;
+    for (char ch : in) {
+      if (ch == '"' || ch == '\\') {
+        out += '\\';
+      }
+      if (ch == '\n') {
+        out += "\\n";
+      } else {
+        out += ch;
+      }
+    }
+    return out;
+  };
   // One structured line per violation; agent hosts parse this stream (or the
   // al run --json events array).
   std::fprintf(stderr, "[CAPABILITY-AUDIT] {\"capability\":\"%s\",\"resource\":\"%s\",\"line\":%d}\n",
-               CapabilityKindName(kind), resource.c_str(), GetCurrentLineno());
+               CapabilityKindName(kind), escape(resource).c_str(), GetCurrentLineno());
   std::fflush(stderr);
+  const std::string details = std::string("{\"capability\":\"") + CapabilityKindName(kind) + "\",\"resource\":\"" +
+                              escape(resource) + "\",\"line\":" + std::to_string(GetCurrentLineno()) + ",\"file\":\"" +
+                              escape(GetCurrentFileName()) + "\"}";
+  EmitEvent("capability_audit", details);
 }
 
-void VM::EnforceCapability(CapabilityDecision decision, CapabilityKind kind, const std::string &resource) {
+void VM::EnforceCapability(CapabilityDecision decision, CapabilityKind kind, const std::string &resource,
+                           bool spawnEvent) {
   if (decision == CapabilityDecision::Allow) {
-    return;
+    const std::string capName = CapabilityKindName(kind);
+    const int broker = BrokerDecide(capName, resource);
+    if (broker == 0) {
+      return;
+    }
+    if (broker == 2) {
+      AuditCapability(kind, resource);
+      return;
+    }
+    decision = CapabilityDecision::Deny;
   }
   if (decision == CapabilityDecision::Audit) {
     AuditCapability(kind, resource);
     return;
   }
   const std::string capName = CapabilityKindName(kind);
+  {
+    auto escape = [](const std::string &in) {
+      std::string out;
+      for (char ch : in) {
+        if (ch == '"' || ch == '\\') {
+          out += '\\';
+        }
+        if (ch == '\n') {
+          out += "\\n";
+        } else {
+          out += ch;
+        }
+      }
+      return out;
+    };
+    const std::string details = std::string("{\"capability\":\"") + capName + "\",\"resource\":\"" + escape(resource) +
+                                "\",\"line\":" + std::to_string(GetCurrentLineno()) + ",\"file\":\"" +
+                                escape(GetCurrentFileName()) + "\"}";
+    EmitEvent("capability_denied", details);
+    if (kind == CapabilityKind::Spawn && spawnEvent) {
+      EmitEvent("process_spawn_denied",
+                std::string("{\"capability\":\"run.spawn\",\"resource\":\"") + escape(resource) +
+                  "\",\"errorCode\":\"PROCESS_SPAWN_DENIED\",\"line\":" + std::to_string(GetCurrentLineno()) +
+                  ",\"file\":\"" + escape(GetCurrentFileName()) + "\"}");
+    }
+  }
   throw CapabilityError(
     "capability '" + capName + "' denied for '" + resource + "' (run with the matching --allow flag)",
     GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen(), capName, resource);
@@ -662,7 +785,7 @@ void VM::GateNativeCallStr(const NativeFuncExt *ext, const std::vector<std::stri
   // The gate layer runs only when a decision is possible (gate active,
   // revocation lists active, or the fs write-size quota set); the Check*
   // helpers consult the deny lists before their own enabled early-returns.
-  if (!CapabilityGateActive()) {
+  if (!CapabilityGateActive() && !FaultActive()) {
     return;
   }
   // Re-dispatch of a yielded native call (the async-I/O completion path):
@@ -679,7 +802,59 @@ void VM::GateNativeCallStr(const NativeFuncExt *ext, const std::vector<std::stri
     }
     return args[idx];
   };
-
+  auto faultTargetAndOp = [&](std::string *op) {
+    std::string target = argStr(0);
+    if (mod == "fs") {
+      if (fn == "open") {
+        const std::string mode = argStr(1);
+        const bool writeMode = mode.find('w') != std::string::npos || mode.find('a') != std::string::npos ||
+                               mode.find('x') != std::string::npos || mode.find('+') != std::string::npos;
+        *op = writeMode ? "fs.write" : "fs.read";
+      } else {
+        static const char *const kWriteFns2[] = {"writeFile",  "writeBytes", "appendFile", "removeFile",
+                                                 "removeTree", "rename",     "copyFile",   "copyTree",
+                                                 "mkDir",      "removeDir",  "chmod",      "touch"};
+        const bool isWrite = std::find(std::begin(kWriteFns2), std::end(kWriteFns2), fn) != std::end(kWriteFns2);
+        *op = isWrite ? "fs.write" : "fs.read";
+      }
+    } else if (mod == "socket") {
+      *op = (fn == "tcpListen" || fn == "udpBind") ? "socket.listen" : "socket.connect";
+    } else {
+      *op = fn == "server" ? "http.listen" : "http.request";
+    }
+    return target;
+  };
+  auto injectFault = [&]() {
+    if (!FaultActive()) {
+      return;
+    }
+    if (!(mod == "fs" || mod == "socket" || mod == "http")) {
+      return;
+    }
+    std::string op;
+    const std::string target = faultTargetAndOp(&op);
+    const int err = FaultCheck(op, target);
+    if (err == 0) {
+      return;
+    }
+    RuntimeError ex(std::string("injected fault (") + std::strerror(err) + ") for '" + target + "'",
+                    GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+    const char *className = "OSError";
+    if (err == ENOENT) {
+      className = "FileNotFoundError";
+    } else if (err == EACCES || err == EPERM || err == EROFS) {
+      className = "PermissionError";
+    }
+    ex.setClassName(className);
+    ex.setExtAttr("errno", ExceptionAttrValue::FromInt(err));
+    throw ex;
+  };
+  if (CapabilityGateActive() && HasEventSink()) {
+    const std::string details = "{\"module\":" + std::string("\"") + mod + "\",\"function\":\"" + fn +
+                                "\",\"file\":\"" + GetCurrentFileName() +
+                                "\",\"line\":" + std::to_string(GetCurrentLineno()) + "}";
+    EmitEvent("native_call_resident", details);
+  }
   if (mod == "fs") {
     if (fn == "open") {
       // open is read OR write depending on the mode string: "w"/"a"/"x"
@@ -699,6 +874,7 @@ void VM::GateNativeCallStr(const NativeFuncExt *ext, const std::vector<std::stri
       if (!writeMode || readMode) {
         EnforceCapability(CheckFsPath(path, false), CapabilityKind::FsRead, path);
       }
+      injectFault();
       return;
     }
     // watch authorizes every root it registers (a string argument is one
@@ -713,6 +889,7 @@ void VM::GateNativeCallStr(const NativeFuncExt *ext, const std::vector<std::stri
         }
         EnforceCapability(CheckFsPath(path, false), CapabilityKind::FsRead, path);
       }
+      injectFault();
       return;
     }
     static const char *const kReadFns[] = {"readFile", "readBytes",  "exists", "isDir", "isFile",
@@ -735,40 +912,66 @@ void VM::GateNativeCallStr(const NativeFuncExt *ext, const std::vector<std::stri
         EnforceCapability(CheckFsPath(path, true), CapabilityKind::FsWrite, path);
       }
     }
+    injectFault();
     return;
   }
   if (mod == "os") {
-    if (fn == "system" || fn == "popen" || fn == "popenBytes" || fn == "spawn") {
+    if (fn == "system" || fn == "popen" || fn == "popenBytes") {
       const std::string cmd = argStr(0);
-      EnforceCapability(CheckToggle(CapabilityKind::Spawn), CapabilityKind::Spawn, cmd);
+#ifdef _WIN32
+      const std::string shellExe = "cmd.exe";
+#else
+      const std::string shellExe = "/bin/sh";
+#endif
+      EnforceCapability(CheckSpawn(shellExe), CapabilityKind::Spawn, shellExe);
+      (void)cmd;
+    } else if (fn == "spawn" || fn == "spawnProcess") {
+      const std::string exe = argStr(0);
+      EnforceCapability(CheckSpawn(exe), CapabilityKind::Spawn, exe);
     } else if (fn == "kill") {
       const std::string target = argStr(0);
-      // A gated run may probe processes (signal 0) but never signal the
-      // interpreter itself: a self-targeted real signal kills the VM and
-      // every gate-side defense along with it. The adapter refuses the
-      // process-group spellings (pid <= 0) outright, so only the self pid
-      // needs the structural refusal here.
-      {
-        const std::string sigStr = argStr(1);
-        long long sigVal = 15;
-        if (!sigStr.empty()) {
-          try {
-            sigVal = std::stoll(sigStr);
-          } catch (...) {
-            sigVal = 15;
-          }
-        }
-        long long pidVal = LLONG_MAX;
+      const std::string sigStr = argStr(1);
+      long long sigVal = 15;
+      if (!sigStr.empty()) {
         try {
-          pidVal = std::stoll(target);
+          sigVal = std::stoll(sigStr);
         } catch (...) {
-          pidVal = LLONG_MAX;
-        }
-        if (sigVal != 0 && pidVal == static_cast<long long>(getpid())) {
-          EnforceCapability(CapabilityDecision::Deny, CapabilityKind::Spawn, "kill self");
+          sigVal = 15;
         }
       }
-      EnforceCapability(CheckToggle(CapabilityKind::Spawn), CapabilityKind::Spawn, "kill " + target);
+      long long pidVal = LLONG_MAX;
+      try {
+        pidVal = std::stoll(target);
+      } catch (...) {
+        pidVal = LLONG_MAX;
+      }
+      // A run may probe processes (signal 0) but never signal the interpreter
+      // itself: a self-targeted real signal kills the VM and every gate-side
+      // defense along with it. The refusal is structural and holds under every
+      // grant and in audit mode.
+      if (sigVal != 0 && pidVal == static_cast<long long>(getpid())) {
+        EnforceCapability(CapabilityDecision::Deny, CapabilityKind::Spawn, "kill self", false);
+      }
+      // Under an enforcing capability policy a real signal, and any
+      // process-group form, reaches only the child processes this run created
+      // and still supervises; a pid never matches an executable rule, so the
+      // managed-child check replaces the rules for that case. A signal-0
+      // probe of any other process follows the executable rules like every
+      // other run.spawn use. Without an enforcing policy (ordinary runs,
+      // quota-only runs, doors-open mode) the executable rules alone apply.
+      const CapabilityPolicy policy = SnapshotCapabilityPolicy();
+      const bool enforcing = policy.enabled && !policy.allowAll && !policy.doorsOpen;
+      const long long namedPid = pidVal < 0 ? -pidVal : pidVal;
+      const bool managedChild =
+        enforcing && namedPid > 0 && namedPid <= INT32_MAX && IsManagedProcess(static_cast<long>(namedPid));
+      if (!managedChild) {
+        if (enforcing && (sigVal != 0 || pidVal < 0)) {
+          EnforceCapability(policy.auditMode ? CapabilityDecision::Audit : CapabilityDecision::Deny,
+                            CapabilityKind::Spawn, target, false);
+        } else {
+          EnforceCapability(CheckSpawn(target), CapabilityKind::Spawn, target, false);
+        }
+      }
     } else if (fn == "setEnv" || fn == "unsetEnv") {
       const std::string name = argStr(0);
       EnforceCapability(CheckEnvName(name, true), CapabilityKind::EnvWrite, name);
@@ -804,6 +1007,7 @@ void VM::GateNativeCallStr(const NativeFuncExt *ext, const std::vector<std::stri
       EnforceCapability(CheckNetHost(host.empty() ? "0.0.0.0" : host, true), CapabilityKind::NetListen,
                         host.empty() ? "0.0.0.0" : host);
     }
+    injectFault();
     return;
   }
   if (mod == "http") {
@@ -820,12 +1024,13 @@ void VM::GateNativeCallStr(const NativeFuncExt *ext, const std::vector<std::stri
       EnforceCapability(CheckNetHost(host.empty() ? "0.0.0.0" : host, true), CapabilityKind::NetListen,
                         host.empty() ? "0.0.0.0" : host);
     }
+    injectFault();
     return;
   }
   if (mod == "pty") {
     if (fn == "spawn") {
-      const std::string cmd = argStr(0);
-      EnforceCapability(CheckToggle(CapabilityKind::Spawn), CapabilityKind::Spawn, cmd);
+      const std::string exe = argStr(0);
+      EnforceCapability(CheckSpawn(exe), CapabilityKind::Spawn, exe);
     }
     return;
   }
@@ -883,9 +1088,16 @@ void VM::GateNativeCall(const NativeFuncExt *ext, const Slot *args, size_t argc)
   std::vector<std::string> strs;
   strs.reserve(argc);
   const bool isWatch = ext->capModule == "fs" && ext->capFunc == "watch";
+  const bool isArgvSpawn =
+    (ext->capModule == "pty" && ext->capFunc == "spawn") || (ext->capModule == "os" && ext->capFunc == "spawn");
   for (size_t i = 0; i < argc; ++i) {
     if (isWatch) {
       AppendWatchGateArgs(args[i], strs);
+    } else if (isArgvSpawn && i == 0 && args[i].IsObject() && args[i].GetObject()->listData != nullptr) {
+      Object *obj = args[i].GetObject();
+      ContainerGuard containerGuard(*this);
+      obj->listData->FlushIntElements();
+      strs.push_back(obj->listData->elements.empty() ? std::string() : ToString(obj->listData->elements[0]));
     } else {
       strs.push_back(ToString(args[i]));
     }
@@ -901,8 +1113,28 @@ void VM::GateNativeCall(const NativeFuncExt *ext, const LangSlot *langArgs, int 
   std::vector<std::string> strs;
   strs.reserve(static_cast<size_t>(argc));
   const bool isWatch = ext->capModule == "fs" && ext->capFunc == "watch";
+  const bool isArgvSpawn =
+    (ext->capModule == "pty" && ext->capFunc == "spawn") || (ext->capModule == "os" && ext->capFunc == "spawn");
   for (int i = 0; i < argc; ++i) {
     const LangSlot &s = langArgs[i];
+    if (isArgvSpawn && i == 0 && s.type == LANG_SLOT_OBJECT && s.value.objVal != nullptr) {
+      auto *obj = static_cast<Object *>(s.value.objVal);
+      if (obj->listData != nullptr) {
+        ContainerGuard containerGuard(*this);
+        obj->listData->FlushIntElements();
+        if (!obj->listData->elements.empty()) {
+          const Slot &first = obj->listData->elements[0];
+          if (first.IsString() && first.GetString() != nullptr) {
+            strs.push_back(first.GetString()->c_str());
+          } else {
+            strs.push_back(ToString(first));
+          }
+        } else {
+          strs.push_back("");
+        }
+        continue;
+      }
+    }
     if (isWatch && s.type == LANG_SLOT_OBJECT && s.value.objVal != nullptr) {
       auto *obj = static_cast<Object *>(s.value.objVal);
       if (obj->listData != nullptr) {

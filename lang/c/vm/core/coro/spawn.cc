@@ -94,6 +94,9 @@ HeapFrame *VM::SpawnCoroFromStack(size_t offset) {
   if (maxCoroutines_.load(std::memory_order_relaxed) > 0 &&
       liveAfterAdd > maxCoroutines_.load(std::memory_order_relaxed)) {
     liveCoroCount_.fetch_sub(1, std::memory_order_relaxed);
+    EmitEvent("budget_exceeded", "{\"kind\":\"coroutines\",\"limit\":" + std::to_string(MaxCoroutines()) +
+                                   ",\"observed\":" + std::to_string(liveAfterAdd) + ",\"file\":\"" +
+                                   GetCurrentFileName() + "\",\"line\":" + std::to_string(GetCurrentLineno()) + "}");
     throw BudgetExceededError("coroutine limit exceeded (--max-coroutines)", GetCurrentFileName(), GetCurrentLineno(),
                               GetCurrentColStart(), GetCurrentColLen(), "coroutines");
   }
@@ -384,6 +387,9 @@ Slot VM::SpawnFunctionCoro(size_t codeIndex, Object *moduleObject, Upvalue **upv
   if (maxCoroutines_.load(std::memory_order_relaxed) > 0 &&
       liveAfterAdd > maxCoroutines_.load(std::memory_order_relaxed)) {
     liveCoroCount_.fetch_sub(1, std::memory_order_relaxed);
+    EmitEvent("budget_exceeded", "{\"kind\":\"coroutines\",\"limit\":" + std::to_string(MaxCoroutines()) +
+                                   ",\"observed\":" + std::to_string(liveAfterAdd) + ",\"file\":\"" +
+                                   GetCurrentFileName() + "\",\"line\":" + std::to_string(GetCurrentLineno()) + "}");
     throw BudgetExceededError("coroutine limit exceeded (--max-coroutines)", GetCurrentFileName(), GetCurrentLineno(),
                               GetCurrentColStart(), GetCurrentColLen(), "coroutines");
   }
