@@ -14,7 +14,11 @@ scratch = os.mkTmpDir()
 script = scratch + "/ok.al"
 fs.writeFile(script, "print(\"ok\")\n")
 
-r = os.popen(%"{bin} --permission --allow-fs-read=/tmp --event-fd=1 {script} 2>/dev/null")
+grantPath = sys.platform == "windows" ? scratch : "/tmp"
+stderrDiscard = sys.platform == "windows" ? " 2>NUL" : " 2>/dev/null"
+outputDiscard = sys.platform == "windows" ? " >NUL 2>&1" : " >/dev/null 2>&1"
+
+r = os.popen(%"{bin} --permission --allow-fs-read={grantPath} --event-fd=1 {script}{stderrDiscard}")
 digest = ""
 found = false
 for line : r.split("\n") {
@@ -33,9 +37,9 @@ for line : r.split("\n") {
 }
 assert(found, "policy_effective event missing")
 
-ok = os.system(%"{bin} --permission --allow-fs-read=/tmp --expect-policy-digest={digest} {script} >/dev/null 2>&1")
+ok = os.system(%"{bin} --permission --allow-fs-read={grantPath} --expect-policy-digest={digest} {script}{outputDiscard}")
 assert(ok == 0, "matching expected digest must start")
-bad = os.system(%"{bin} --permission --allow-fs-read=/tmp --expect-policy-digest=deadbeef {script} >/dev/null 2>&1")
+bad = os.system(%"{bin} --permission --allow-fs-read={grantPath} --expect-policy-digest=deadbeef {script}{outputDiscard}")
 assert(bad != 0, "digest mismatch must fail closed")
 
 # policy-locked ignores environment-added grants: the locked child gets no

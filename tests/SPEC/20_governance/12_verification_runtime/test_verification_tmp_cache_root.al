@@ -31,11 +31,12 @@ assert(code == 0, "tmp-root child failed: " + str(code))
 script = scratch + "/cache.al"
 fs.writeFile(script, "print(\"cache\")\n")
 cacheDir = scratch + "/cacheroot"
-code = os.system(%"{bin} --bytecode-cache-dir={cacheDir} {script} >/dev/null 2>&1")
+outputDiscard = sys.platform == "windows" ? " >NUL 2>&1" : " >/dev/null 2>&1"
+code = os.system(%"{bin} --bytecode-cache-dir={cacheDir} {script}{outputDiscard}")
 assert(code == 0, "cache-dir child failed: " + str(code))
 assert(fs.exists(cacheDir), "bytecode cache must land in the configured directory")
 
-code = os.system(%"{bin} --bytecode-cache=disable {script} >/dev/null 2>&1")
+code = os.system(%"{bin} --bytecode-cache=disable {script}{outputDiscard}")
 assert(code == 0, "cache-disable child failed: " + str(code))
 
 fs.removeTree(scratch)
