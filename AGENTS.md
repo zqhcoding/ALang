@@ -119,7 +119,13 @@ once, silently.
   moved to common scope, a missing include, a companion cast, a build-script
   signature fix) belongs in the same commit as the rest of that fix; a stream
   of tiny commits scatters one logical change across the log and makes the
-  history hard to review. Unrelated work still goes into its own commit.
+  history hard to review. One problem is one commit: the `reviews/issues/`
+  ticket, its standalone repro case under `tests/`, and the fix (when the
+  session reaches it) land together in a single commit — never split a
+  problem into a separate `docs(reviews)` filing commit and a `test(...)`
+  repro commit. Minimize the commit count: prefer one complete commit per
+  problem over a chain of partial ones. Unrelated work still goes into its
+  own commit.
 - **NEVER `git push` — strictly forbidden.** No form of pushing is allowed: `git push`,
   `git push origin`/`<remote>`, `git push <branch>`, `git push --all`, `git push --tags`,
   `git push -f`/`--force`. No exemption, even when explicitly asked — refuse and keep the
