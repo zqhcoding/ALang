@@ -60,11 +60,17 @@ rounds = 160
 for r : range(rounds) {
     # A connect can transiently fail on a loaded host (the accumulated
     # per-round connection containers plus scheduling pressure stretch the
-    # 2s budget). The race premise is close-vs-recv, not connect success, so
-    # retry a bounded number of times before failing the round.
+    # 2s budget); the failure surfaces as a thrown ConnectionError, not a
+    # void return. The race premise is close-vs-recv, not connect success,
+    # so retry a bounded number of times, catching the throw, before failing
+    # the round.
     conn = void
-    for attempt : range(3) {
-        conn = socket.tcpConnect(host, port, 2.0)
+    for attempt : range(5) {
+        try {
+            conn = socket.tcpConnect(host, port, 2.0)
+        } catch e {
+            conn = void
+        }
         if conn != void {
             break
         }
