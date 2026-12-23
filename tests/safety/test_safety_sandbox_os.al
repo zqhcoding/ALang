@@ -114,6 +114,52 @@ if sys.platform == "darwin" {
     } else {
         print("SKIP safety sandbox os enforcement: this kernel does not enable the Landlock LSM")
     }
+} else if sys.platform == "windows" {
+    # AppContainer: the launcher grants the sandbox identity the read/write
+    # subtrees and relaunches the interpreter inside the container. The
+    # container model is default-deny, so the secret below must be neither
+    # readable nor writable, and the deny entry makes the exclusion explicit.
+    bin = SysExec()
+    rootReal = fs.realpath(path.dirName(path.dirName(path.dirName(bin)))).replace("\\", "/")
+    scratch = os.mkTmpDir()
+    real = fs.realpath(scratch).replace("\\", "/")
+    writeDir = real + "/write"
+    fs.mkDir(writeDir)
+    secretDir = os.mkTmpDir()
+    secretReal = fs.realpath(secretDir).replace("\\", "/")
+    denyPath = secretReal + "/secret.txt"
+    fs.writeFile(denyPath, "secret")
+    okPath = writeDir + "/ok.txt"
+    roProbePath = dir + "/sandbox_ro_probe.txt"
+    policyPath = real + "/policy.json"
+    fs.writeFile(policyPath,
+                 "{\"version\":1,\"fs\":{\"read\":[\"" + rootReal + "\",\"" + real +
+                 "\"],\"write\":[\"" + writeDir + "\"],\"deny\":[\"" + secretReal + "\"]},\"net\":\"none\"}")
+    rc = os.system("\"" + bin + "\" --sandbox-os=\"" + policyPath + "\" \"" + child + "\" \"" + okPath + "\" \"" +
+                   denyPath + "\" \"" + roProbePath + "\" >NUL 2>&1")
+    assert(rc == 0, "Windows sandbox child failed: " + str(rc))
+    assert(fs.exists(okPath), "allowed path was not writable under sandbox")
+    report = fs.readFile(okPath)
+    assert(report.find("RO-DENIED") >= 0, "application dir must be read-only under sandbox: " + report)
+    assert(report.find("DENY-WRITE-BLOCKED") >= 0, "denied path was writable under sandbox: " + report)
+    assert(report.find("DENY-READ-BLOCKED") >= 0, "denied path was readable under sandbox: " + report)
+    assert(fs.exists(okPath + ".child"), "the sandboxed child could not use the allowed path")
+    assert(fs.readFile(denyPath) == "secret", "the sandboxed child wrote the denied path")
+    assert(!fs.exists(roProbePath), "the application dir was writable under sandbox")
+
+    # An executable allowlist is not expressible in the container model and
+    # must fail closed with the documented diagnostic.
+    execPolicy = real + "/exec.json"
+    fs.writeFile(execPolicy,
+                 "{\"version\":1,\"fs\":{\"read\":[\"" + rootReal + "\",\"" + real +
+                 "\"],\"write\":[\"" + writeDir + "\"]},\"net\":\"none\",\"exec\":[\"cmd.exe\"]}")
+    out = os.popen("\"" + bin + "\" --sandbox-os=\"" + execPolicy + "\" --code \"print(1)\" 2>&1")
+    assert(out.find("cannot express an executable allowlist") >= 0,
+           "exec allowlist must fail closed on Windows: " + out)
+
+    fs.removeTree(scratch)
+    fs.removeTree(secretDir)
+    print("PASS safety sandbox os")
 } else {
     print("SKIP safety sandbox on this platform")
 }

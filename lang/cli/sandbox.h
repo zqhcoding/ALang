@@ -37,6 +37,22 @@ std::string SandboxSummaryJson(const SandboxPolicy &policy, const std::string &b
 // Write one schema-versioned JSONL event before a VM exists.
 void WriteStartupEvent(int fd, const char *type, const std::string &errorCode, const std::string &detailsJson);
 
+#if defined(_WIN32)
+// True when this process runs inside an AppContainer token. The sandboxed
+// child verifies this before running any script code: a --sandbox-os request
+// without the container token is a fail-closed condition, whatever the
+// environment says.
+bool IsAppContainerProcess();
+
+// Grants the policy's paths to the sandbox identity and relaunches this
+// executable inside the AppContainer with the same command line (the event
+// channel is handed over as an inheritable Win32 handle). Returns the child
+// process exit code, or -1 with a diagnostic when the launcher cannot run
+// the policy; the caller exits instead of running unsandboxed.
+int RunSandboxLauncher(const std::string &policyPath, const std::string &scriptPath, int eventFd, int argc, char **argv,
+                       std::string *error);
+#endif
+
 }  // namespace cli
 }  // namespace lang
 

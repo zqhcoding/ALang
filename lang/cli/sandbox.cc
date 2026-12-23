@@ -343,7 +343,7 @@ std::string SandboxBackendName() {
 #elif defined(__linux__)
   return "landlock";
 #elif defined(_WIN32)
-  return "windows-restricted-token";
+  return "windows-appcontainer";
 #else
   return "unsupported";
 #endif

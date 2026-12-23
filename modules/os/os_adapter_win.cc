@@ -19,6 +19,13 @@
 #include <string>
 #include <vector>
 
+// shell32 is delay-loaded: its initialization touches shell folders that an
+// AppContainer process cannot reach, and the DllMain failure would keep the
+// whole os module from loading in a sandbox. openUrl resolves shell32 on
+// demand (see OsOpenUrlWin) and reports a clear error instead.
+#pragma comment(lib, "delayimp.lib")
+#pragma comment(linker, "/DELAYLOAD:shell32.dll")
+
 // RaiseError wrappers: assemble the length-prefixed report on the stack and
 // hand it to the VM's error channel (the report fires as a typed exception
 // at the call boundary; the caller returns right after).
@@ -670,10 +677,16 @@ LangSlot OsSpawnWin(LangModuleApi *api, void *data, const LangSlot *args, int ar
 
 // Windows arm of os.openUrl. The shared entry point (os_adapter.cc) already
 // validated the URL; ShellExecuteW with the "open" verb hands it to the
-// default handler. Values <= 32 are documented failure codes.
+// default handler. Values <= 32 are documented failure codes. shell32 loads
+// on demand: a sandboxed (AppContainer) process cannot initialize it, and
+// that surfaces as a clear openUrl error instead of a module load failure.
 LangSlot OsOpenUrlWin(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   if (argc < 1 || args[0].type != LANG_SLOT_STRING) {
     RaiseErr(api, "TypeError", "openUrl requires (url: str)");
+    return api->MakeVoid(api);
+  }
+  if (LoadLibraryW(L"shell32.dll") == nullptr) {
+    RaiseErr(api, "OSError", "openUrl: shell32 is unavailable in this environment");
     return api->MakeVoid(api);
   }
   std::wstring wurl = U8ToWide(args[0].value.strVal);

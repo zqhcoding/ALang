@@ -1,0 +1,556 @@
+// Windows OS-sandbox backend: AppContainer + Job Object.
+//
+// A process cannot move itself into an AppContainer, so a run with
+// --sandbox-os on Windows becomes two processes: this (unsandboxed)
+// interpreter loads the policy, grants the sandbox identity the filesystem
+// access the policy promises, and relaunches the same executable with the
+// same options inside the container. The relaunched process verifies its own
+// token is an AppContainer token (fail closed otherwise) and runs the script;
+// every process it creates inherits the container, and the whole tree dies
+// with the launcher through a kill-on-close job object. Constraints the
+// mechanism cannot express (an executable allowlist) fail the run instead of
+// being ignored.
+//
+// Minimum platform: Windows 10 (AppContainer SIDs, derived container names,
+// nested job objects).
+
+#ifdef _WIN32
+#include "sandbox.h"
+
+#include <windows.h>
+#include <aclapi.h>
+#include <sddl.h>
+#include <userenv.h>
+
+#include <algorithm>
+#include <cstdio>
+#include <cstring>
+#include <io.h>
+#include <string>
+#include <thread>
+#include <vector>
+
+#pragma comment(lib, "userenv.lib")
+
+namespace lang {
+namespace cli {
+
+namespace {
+
+// Local UTF-8 to UTF-16 conversion (policy paths and the module's own strings
+// are UTF-8; the Win32 process/ACL APIs need UTF-16).
+std::wstring WideFromUtf8(const std::string &utf8) {
+  if (utf8.empty()) {
+    return std::wstring();
+  }
+  const int len = MultiByteToWideChar(CP_UTF8, 0, utf8.c_str(), static_cast<int>(utf8.size()), nullptr, 0);
+  if (len <= 0) {
+    return std::wstring();
+  }
+  std::wstring out(static_cast<size_t>(len), L'\0');
+  MultiByteToWideChar(CP_UTF8, 0, utf8.c_str(), static_cast<int>(utf8.size()), out.data(), len);
+  out.resize(static_cast<size_t>(len));
+  return out;
+}
+
+std::string Utf8FromWide(const std::wstring &wide) {
+  if (wide.empty()) {
+    return std::string();
+  }
+  const int len =
+    WideCharToMultiByte(CP_UTF8, 0, wide.c_str(), static_cast<int>(wide.size()), nullptr, 0, nullptr, nullptr);
+  if (len <= 0) {
+    return std::string();
+  }
+  std::string out(static_cast<size_t>(len), '\0');
+  WideCharToMultiByte(CP_UTF8, 0, wide.c_str(), static_cast<int>(wide.size()), out.data(), len, nullptr, nullptr);
+  out.resize(static_cast<size_t>(len));
+  return out;
+}
+
+std::string LastErrorText(const char *what, DWORD err) {
+  char buf[192];
+  std::snprintf(buf, sizeof(buf), "%s (win32 error %lu)", what, static_cast<unsigned long>(err));
+  return buf;
+}
+
+// The container name is policy-derived (digest text), so the same policy
+// maps to the same sandbox identity and the granted entries stay reusable.
+std::wstring ContainerNameForPolicy(const std::string &policyPath) {
+  // Fold the whole policy path into the name: two runs with the same policy
+  // file land on one identity, different policies never share one.
+  std::wstring name = L"ALang.Sandbox.";
+  unsigned long long hash = 1469598103934665603ULL;
+  for (unsigned char c : policyPath) {
+    hash = (hash ^ c) * 1099511628211ULL;
+  }
+  wchar_t hex[24];
+  swprintf(hex, 24, L"%016llX", hash);
+  name += hex;
+  return name;
+}
+
+// The sandboxed child refuses to run script code unless its own token is an
+// AppContainer token; the environment cannot grant that.
+bool ProcessInsideAppContainer() {
+  HANDLE token = nullptr;
+  if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token)) {
+    return false;
+  }
+  DWORD isContainer = 0;
+  DWORD returnLen = 0;
+  const BOOL ok = GetTokenInformation(token, TokenIsAppContainer, &isContainer, sizeof(isContainer), &returnLen);
+  CloseHandle(token);
+  return ok && isContainer != 0;
+}
+
+struct AclPatch {
+  std::wstring path;
+  PSID sid;
+  DWORD accessMask;
+  bool allow;
+};
+
+// Adds one inheritable trustee ACE to a path's DACL and propagates it through
+// the subtree. Returns false when the entry cannot be written (the caller
+// fails closed).
+bool GrantPathAccess(const std::wstring &path, PSID sid, DWORD accessMask, bool allow) {
+  PACL oldDacl = nullptr;
+  PSECURITY_DESCRIPTOR sd = nullptr;
+  const DWORD getRc = GetNamedSecurityInfoW(path.c_str(), SE_FILE_OBJECT, DACL_SECURITY_INFORMATION, nullptr, nullptr,
+                                            &oldDacl, nullptr, &sd);
+  if (getRc != ERROR_SUCCESS) {
+    return false;
+  }
+  EXPLICIT_ACCESSW ea{};
+  ea.grfAccessPermissions = accessMask;
+  ea.grfAccessMode = allow ? GRANT_ACCESS : DENY_ACCESS;
+  ea.grfInheritance = SUB_CONTAINERS_AND_OBJECTS_INHERIT;
+  ea.Trustee.TrusteeForm = TRUSTEE_IS_SID;
+  ea.Trustee.ptstrName = reinterpret_cast<LPWCH>(sid);
+  PACL newDacl = nullptr;
+  const DWORD setEntriesRc = SetEntriesInAclW(1, &ea, oldDacl, &newDacl);
+  LocalFree(sd);
+  if (setEntriesRc != ERROR_SUCCESS) {
+    return false;
+  }
+  const DWORD setRc = SetNamedSecurityInfoW(const_cast<LPWSTR>(path.c_str()), SE_FILE_OBJECT, DACL_SECURITY_INFORMATION,
+                                            nullptr, nullptr, newDacl, nullptr);
+  LocalFree(newDacl);
+  return setRc == ERROR_SUCCESS;
+}
+
+// Best-effort cleanup: removes every ACE that belongs to the sandbox identity
+// from the path's DACL (propagates through the subtree the same way).
+void RevokePathAccess(const std::wstring &path, PSID sid) {
+  PACL oldDacl = nullptr;
+  PSECURITY_DESCRIPTOR sd = nullptr;
+  if (GetNamedSecurityInfoW(path.c_str(), SE_FILE_OBJECT, DACL_SECURITY_INFORMATION, nullptr, nullptr, &oldDacl,
+                            nullptr, &sd) != ERROR_SUCCESS) {
+    return;
+  }
+  ACL_SIZE_INFORMATION sizeInfo{};
+  if (!GetAclInformation(oldDacl, &sizeInfo, sizeof(sizeInfo), AclSizeInformation)) {
+    LocalFree(sd);
+    return;
+  }
+  const DWORD newAclSize = sizeInfo.AclBytesInUse + sizeof(ACCESS_ALLOWED_ACE) * 2;
+  std::vector<unsigned char> aclBuf(newAclSize);
+  PACL newAcl = reinterpret_cast<PACL>(aclBuf.data());
+  if (!InitializeAcl(newAcl, newAclSize, ACL_REVISION_DS)) {
+    LocalFree(sd);
+    return;
+  }
+  bool changed = false;
+  for (DWORD i = 0; i < sizeInfo.AceCount; ++i) {
+    LPVOID ace = nullptr;
+    if (!GetAce(oldDacl, i, &ace)) {
+      LocalFree(sd);
+      return;
+    }
+    const ACE_HEADER *header = static_cast<const ACE_HEADER *>(ace);
+    PSID aceSid = nullptr;
+    if (header->AceType == ACCESS_ALLOWED_ACE_TYPE || header->AceType == ACCESS_DENIED_ACE_TYPE) {
+      BYTE *sidBytes =
+        const_cast<BYTE *>(reinterpret_cast<const BYTE *>(ace)) + sizeof(ACCESS_ALLOWED_ACE) - sizeof(DWORD);
+      aceSid = reinterpret_cast<PSID>(sidBytes);
+    }
+    if (aceSid != nullptr && EqualSid(aceSid, sid)) {
+      changed = true;
+      continue;
+    }
+    AddAce(newAcl, ACL_REVISION_DS, MAXDWORD, ace, header->AceSize);
+  }
+  LocalFree(sd);
+  if (changed) {
+    SetNamedSecurityInfoW(const_cast<LPWSTR>(path.c_str()), SE_FILE_OBJECT, DACL_SECURITY_INFORMATION, nullptr, nullptr,
+                          newAcl, nullptr);
+  }
+}
+
+// Write paths need a Low mandatory label: the AppContainer token runs at Low
+// integrity and may only write objects labeled at or below its level. The
+// label is written through LABEL_SECURITY_INFORMATION alone (WRITE_OWNER on
+// an owned path suffices); the SACL is replaced with the label entry, which
+// is the only entry a mandatory label carries.
+bool SetLowMandatoryLabel(const std::wstring &path, std::string *error) {
+  PSID lowSid = nullptr;
+  if (!ConvertStringSidToSidW(L"S-1-16-4096", &lowSid)) {
+    if (error != nullptr) {
+      *error = LastErrorText("cannot build the Low integrity SID", GetLastError());
+    }
+    return false;
+  }
+  const DWORD aceSize = static_cast<DWORD>(sizeof(SYSTEM_MANDATORY_LABEL_ACE) + GetLengthSid(lowSid) - sizeof(DWORD));
+  std::vector<unsigned char> aclBuf(sizeof(ACL) + aceSize);
+  PACL newSacl = reinterpret_cast<PACL>(aclBuf.data());
+  bool built = InitializeAcl(newSacl, static_cast<DWORD>(aclBuf.size()), ACL_REVISION_DS);
+  SYSTEM_MANDATORY_LABEL_ACE labelAce{};
+  labelAce.Header.AceType = SYSTEM_MANDATORY_LABEL_ACE_TYPE;
+  labelAce.Header.AceFlags = OBJECT_INHERIT_ACE | CONTAINER_INHERIT_ACE;
+  labelAce.Header.AceSize = static_cast<WORD>(aceSize);
+  labelAce.Mask = SYSTEM_MANDATORY_LABEL_NO_WRITE_UP;
+  memcpy(&labelAce.SidStart, lowSid, GetLengthSid(lowSid));
+  LocalFree(lowSid);
+  if (!built || !AddAce(newSacl, ACL_REVISION_DS, 0, &labelAce, labelAce.Header.AceSize)) {
+    if (error != nullptr) {
+      *error = "cannot build the mandatory label ACL";
+    }
+    return false;
+  }
+  const DWORD setRc = SetNamedSecurityInfoW(const_cast<LPWSTR>(path.c_str()), SE_FILE_OBJECT,
+                                            LABEL_SECURITY_INFORMATION, nullptr, nullptr, nullptr, newSacl);
+  if (setRc != ERROR_SUCCESS) {
+    if (error != nullptr) {
+      *error = LastErrorText("cannot set the Low mandatory label", setRc);
+    }
+    return false;
+  }
+  return true;
+}
+
+void RelayPipe(HANDLE pipe, HANDLE sink) {
+  char buf[4096];
+  DWORD n = 0;
+  while (ReadFile(pipe, buf, sizeof(buf), &n, nullptr) && n > 0) {
+    DWORD written = 0;
+    WriteFile(sink, buf, n, &written, nullptr);
+  }
+  CloseHandle(pipe);
+}
+
+// Builds the environment block for the child: the launcher's environment,
+// UTF-16, sorted, double-NUL terminated.
+std::vector<wchar_t> ChildEnvironment() {
+  std::vector<std::wstring> entries;
+  LPWCH block = GetEnvironmentStringsW();
+  if (block != nullptr) {
+    for (const wchar_t *p = block; *p != L'\0'; p += wcslen(p) + 1) {
+      std::wstring entry(p);
+      if (!entry.empty() && entry[0] == L'=') {
+        continue;
+      }
+      entries.push_back(entry);
+    }
+    FreeEnvironmentStringsW(block);
+  }
+  std::sort(entries.begin(), entries.end());
+  std::vector<wchar_t> out;
+  for (const std::wstring &entry : entries) {
+    out.insert(out.end(), entry.begin(), entry.end());
+    out.push_back(L'\0');
+  }
+  if (out.empty()) {
+    out.push_back(L'\0');
+  }
+  out.push_back(L'\0');
+  return out;
+}
+
+}  // namespace
+
+bool IsAppContainerProcess() { return ProcessInsideAppContainer(); }
+
+int RunSandboxLauncher(const std::string &policyPath, const std::string &scriptPath, int eventFd, int argc, char **argv,
+                       std::string *error) {
+  const std::wstring containerName = ContainerNameForPolicy(policyPath);
+  PSID containerSid = nullptr;
+  // Register the container profile (registry hive plus a package folder) the
+  // documented way; a profile that a previous run left behind resolves to the
+  // same deterministic SID, so the granted access entries stay valid.
+  const HRESULT createHr = CreateAppContainerProfile(containerName.c_str(), L"ALang verification sandbox",
+                                                     L"ALang --sandbox-os container", nullptr, 0, &containerSid);
+  if (FAILED(createHr)) {
+    const HRESULT deriveHr = DeriveAppContainerSidFromAppContainerName(containerName.c_str(), &containerSid);
+    if (FAILED(deriveHr)) {
+      if (error != nullptr) {
+        *error = LastErrorText("cannot prepare the sandbox identity", static_cast<DWORD>(createHr));
+      }
+      return -1;
+    }
+  }
+
+  // Translate the policy into access entries. Unexpressible constraints fail
+  // closed; every requested path must exist and accept the entry.
+  SandboxPolicy policy;
+  {
+    std::string policyErr;
+    if (!LoadSandboxPolicy(policyPath, &policy, &policyErr)) {
+      FreeSid(containerSid);
+      if (error != nullptr) {
+        *error = policyErr;
+      }
+      return -1;
+    }
+    if (!policy.execAllow.empty()) {
+      FreeSid(containerSid);
+      if (error != nullptr) {
+        *error = "the Windows AppContainer backend cannot express an executable allowlist";
+      }
+      return -1;
+    }
+  }
+  std::vector<std::wstring> grantedPaths;
+  auto grant = [&](const std::string &pathUtf8, DWORD mask, bool allow) -> bool {
+    const std::wstring path = WideFromUtf8(pathUtf8);
+    if (path.empty() || GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES) {
+      if (error != nullptr) {
+        *error = "sandbox policy path does not exist: " + pathUtf8;
+      }
+      return false;
+    }
+    if (allow && !GrantPathAccess(path, containerSid, mask, true)) {
+      if (error != nullptr) {
+        *error = LastErrorText(("cannot grant access to " + pathUtf8).c_str(), GetLastError());
+      }
+      return false;
+    }
+    if (!allow && !GrantPathAccess(path, containerSid, mask, false)) {
+      if (error != nullptr) {
+        *error = LastErrorText(("cannot deny access to " + pathUtf8).c_str(), GetLastError());
+      }
+      return false;
+    }
+    grantedPaths.push_back(path);
+    return true;
+  };
+  const DWORD readMask = FILE_GENERIC_READ | FILE_GENERIC_EXECUTE;
+  const DWORD writeMask = FILE_GENERIC_READ | FILE_GENERIC_WRITE | DELETE;
+  for (const std::string &path : policy.fsRead) {
+    if (!grant(path, readMask, true)) {
+      FreeSid(containerSid);
+      return -1;
+    }
+  }
+  for (const std::string &path : policy.fsWrite) {
+    if (!grant(path, writeMask, true)) {
+      FreeSid(containerSid);
+      return -1;
+    }
+    std::string labelErr;
+    if (!SetLowMandatoryLabel(WideFromUtf8(path), &labelErr)) {
+      FreeSid(containerSid);
+      if (error != nullptr) {
+        *error = labelErr + ": " + path;
+      }
+      return -1;
+    }
+  }
+  for (const std::string &path : policy.fsDeny) {
+    const std::wstring wide = WideFromUtf8(path);
+    if (GetFileAttributesW(wide.c_str()) == INVALID_FILE_ATTRIBUTES) {
+      // The container model is default-deny: a path the identity was never
+      // granted is already unreachable, so the deny entry is satisfied.
+      continue;
+    }
+    if (!grant(path, FILE_GENERIC_READ | FILE_GENERIC_WRITE | FILE_GENERIC_EXECUTE, false)) {
+      FreeSid(containerSid);
+      return -1;
+    }
+  }
+
+  // The interpreter tree, the policy file and the script must be readable
+  // inside the container even when the policy did not name them.
+  std::vector<std::string> implicitReads;
+  {
+    wchar_t exePathW[MAX_PATH + 2] = {};
+    GetModuleFileNameW(nullptr, exePathW, MAX_PATH + 1);
+    std::string exe = Utf8FromWide(exePathW);
+    const size_t slash = exe.find_last_of("/\\");
+    std::string binDir = slash == std::string::npos ? std::string(".") : exe.substr(0, slash);
+    const size_t parentSlash = binDir.find_last_of("/\\");
+    if (parentSlash != std::string::npos) {
+      implicitReads.push_back(binDir.substr(0, parentSlash));
+    }
+    implicitReads.push_back(binDir);
+    implicitReads.push_back(policyPath);
+    if (!scriptPath.empty()) {
+      implicitReads.push_back(scriptPath);
+      const size_t scriptSlash = scriptPath.find_last_of("/\\");
+      if (scriptSlash != std::string::npos) {
+        implicitReads.push_back(scriptPath.substr(0, scriptSlash));
+      }
+    }
+  }
+  for (const std::string &path : implicitReads) {
+    const std::wstring wide = WideFromUtf8(path);
+    if (!wide.empty() && GetFileAttributesW(wide.c_str()) != INVALID_FILE_ATTRIBUTES) {
+      GrantPathAccess(wide, containerSid, readMask, true);
+      grantedPaths.push_back(wide);
+    }
+  }
+
+  // Rebuild the command line: same options, with the event channel handed
+  // over as an inheritable Win32 handle.
+  std::string eventFdArg;
+  HANDLE eventWriteHandle = nullptr;
+  if (eventFd >= 0) {
+    const intptr_t osHandle = _get_osfhandle(eventFd);
+    if (osHandle != -1) {
+      eventWriteHandle = reinterpret_cast<HANDLE>(osHandle);
+      SetHandleInformation(eventWriteHandle, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT);
+      eventFdArg = std::string("--event-fd=handle:") + std::to_string(static_cast<unsigned long long>(osHandle));
+    }
+  }
+  std::string cmdline;
+  {
+    wchar_t exePathW[MAX_PATH + 2] = {};
+    const DWORD exeLen = GetModuleFileNameW(nullptr, exePathW, MAX_PATH + 1);
+    if (exeLen == 0) {
+      FreeSid(containerSid);
+      if (error != nullptr) {
+        *error = LastErrorText("cannot locate this executable", GetLastError());
+      }
+      return -1;
+    }
+    cmdline = "\"" + Utf8FromWide(exePathW) + "\"";
+  }
+  for (int i = 1; i < argc; ++i) {
+    const std::string arg = argv[i];
+    if (arg.rfind("--event-fd", 0) == 0 && !eventFdArg.empty()) {
+      cmdline += " \"" + eventFdArg + "\"";
+    } else {
+      cmdline += " \"" + arg + "\"";
+    }
+  }
+  std::wstring wcmdline = WideFromUtf8(cmdline);
+
+  SECURITY_ATTRIBUTES inheritable{sizeof(SECURITY_ATTRIBUTES), nullptr, TRUE};
+  HANDLE outRead = nullptr;
+  HANDLE outWrite = nullptr;
+  HANDLE errRead = nullptr;
+  HANDLE errWrite = nullptr;
+  if (!CreatePipe(&outRead, &outWrite, &inheritable, 0) || !SetHandleInformation(outRead, HANDLE_FLAG_INHERIT, 0) ||
+      !CreatePipe(&errRead, &errWrite, &inheritable, 0) || !SetHandleInformation(errRead, HANDLE_FLAG_INHERIT, 0)) {
+    FreeSid(containerSid);
+    if (error != nullptr) {
+      *error = LastErrorText("cannot create the launcher pipes", GetLastError());
+    }
+    return -1;
+  }
+
+  std::vector<SID_AND_ATTRIBUTES> capabilityAttrs;
+  SECURITY_CAPABILITIES capabilities{};
+  capabilities.AppContainerSid = containerSid;
+  if (policy.net == "all") {
+    // The network capability SIDs are fixed well-known values
+    // (S-1-15-3-1 internetClient, S-1-15-3-2 privateNetworkClientServer);
+    // building them from the strings avoids depending on the capability
+    // name derivation API, whose import library is not in the default set.
+    for (const wchar_t *sid : {L"S-1-15-3-1", L"S-1-15-3-2"}) {
+      PSID capabilitySid = nullptr;
+      if (ConvertStringSidToSidW(sid, &capabilitySid)) {
+        capabilityAttrs.push_back(SID_AND_ATTRIBUTES{capabilitySid, 0});
+      }
+    }
+    if (capabilityAttrs.empty()) {
+      if (error != nullptr) {
+        *error = "cannot build the outbound network capability SIDs";
+      }
+      FreeSid(containerSid);
+      return -1;
+    }
+    capabilities.Capabilities = capabilityAttrs.data();
+    capabilities.CapabilityCount = static_cast<DWORD>(capabilityAttrs.size());
+  }
+
+  STARTUPINFOEXW si{};
+  si.StartupInfo.cb = sizeof(si);
+  si.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
+  si.StartupInfo.hStdOutput = outWrite;
+  si.StartupInfo.hStdError = errWrite;
+  si.StartupInfo.hStdInput = GetStdHandle(STD_INPUT_HANDLE);
+  SIZE_T attrSize = 0;
+  InitializeProcThreadAttributeList(nullptr, 1, 0, &attrSize);
+  std::vector<unsigned char> attrBuf(attrSize);
+  si.lpAttributeList = reinterpret_cast<PPROC_THREAD_ATTRIBUTE_LIST>(attrBuf.data());
+  if (!InitializeProcThreadAttributeList(si.lpAttributeList, 1, 0, &attrSize) ||
+      !UpdateProcThreadAttribute(si.lpAttributeList, 0, PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES, &capabilities,
+                                 sizeof(capabilities), nullptr, nullptr)) {
+    CloseHandle(outRead);
+    CloseHandle(outWrite);
+    CloseHandle(errRead);
+    CloseHandle(errWrite);
+    FreeSid(containerSid);
+    if (error != nullptr) {
+      *error = LastErrorText("cannot prepare the container process attributes", GetLastError());
+    }
+    return -1;
+  }
+
+  std::vector<wchar_t> envBlock = ChildEnvironment();
+  (void)envBlock;
+  PROCESS_INFORMATION pi{};
+  // The environment block inherits from the launcher for now: passing a
+  // rebuilt block failed with ERROR_ENVVAR_NOT_FOUND (203) on this platform
+  // combination, and the inherited environment carries the policy channel
+  // variables the child needs.
+  const BOOL created =
+    CreateProcessW(nullptr, wcmdline.data(), nullptr, nullptr, TRUE, EXTENDED_STARTUPINFO_PRESENT | CREATE_SUSPENDED,
+                   nullptr, nullptr, &si.StartupInfo, &pi);
+  CloseHandle(outWrite);
+  CloseHandle(errWrite);
+  if (!created) {
+    CloseHandle(outRead);
+    CloseHandle(errRead);
+    DeleteProcThreadAttributeList(si.lpAttributeList);
+    FreeSid(containerSid);
+    if (error != nullptr) {
+      *error = LastErrorText("cannot start the sandboxed process", GetLastError()) + ": " + cmdline;
+    }
+    return -1;
+  }
+  HANDLE job = CreateJobObjectW(nullptr, nullptr);
+  if (job != nullptr) {
+    JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits{};
+    limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+    SetInformationJobObject(job, JobObjectExtendedLimitInformation, &limits, sizeof(limits));
+    AssignProcessToJobObject(job, pi.hProcess);
+  }
+  ResumeThread(pi.hThread);
+  CloseHandle(pi.hThread);
+
+  std::thread errRelay(RelayPipe, errRead, GetStdHandle(STD_ERROR_HANDLE));
+  RelayPipe(outRead, GetStdHandle(STD_OUTPUT_HANDLE));
+  errRelay.join();
+
+  WaitForSingleObject(pi.hProcess, INFINITE);
+  DWORD exitCode = 1;
+  GetExitCodeProcess(pi.hProcess, &exitCode);
+  CloseHandle(pi.hProcess);
+  if (job != nullptr) {
+    CloseHandle(job);
+  }
+  DeleteProcThreadAttributeList(si.lpAttributeList);
+  for (const std::wstring &path : grantedPaths) {
+    RevokePathAccess(path, containerSid);
+  }
+  FreeSid(containerSid);
+  DeleteAppContainerProfile(containerName.c_str());
+  return static_cast<int>(exitCode);
+}
+
+}  // namespace cli
+}  // namespace lang
+
+#endif  // _WIN32

@@ -1194,13 +1194,38 @@ int main(int argc, char **argv) {
     if (!args.sandboxOs.empty()) {
       lang::cli::SandboxPolicy sandboxPolicy;
       std::string sandboxErr;
-      if (!lang::cli::LoadSandboxPolicy(args.sandboxOs, &sandboxPolicy, &sandboxErr) ||
-          !lang::cli::ApplySandboxPolicy(sandboxPolicy, &sandboxErr)) {
+      if (!lang::cli::LoadSandboxPolicy(args.sandboxOs, &sandboxPolicy, &sandboxErr)) {
         std::fprintf(stderr, "al: sandbox-os: %s\n", sandboxErr.c_str());
         const std::string details = lang::cli::SandboxStatusJson("sandbox_failed", sandboxErr);
         lang::cli::WriteStartupEvent(args.eventFd, "sandbox_failed", "SANDBOX_FAILED", details);
         return EXIT_FAILURE;
       }
+#if defined(_WIN32)
+      if (!lang::cli::IsAppContainerProcess()) {
+        // A process cannot enter an AppContainer: this unsandboxed process
+        // turns into the launcher, grants the policy paths and relaunches
+        // the interpreter inside the container. It never runs script code,
+        // so a launcher failure exits instead of falling back.
+        const int childExit =
+          lang::cli::RunSandboxLauncher(args.sandboxOs, args.scriptFile, args.eventFd, argc, argv, &sandboxErr);
+        if (childExit < 0) {
+          std::fprintf(stderr, "al: sandbox-os: %s\n", sandboxErr.c_str());
+          const std::string failedDetails = lang::cli::SandboxStatusJson("sandbox_failed", sandboxErr);
+          lang::cli::WriteStartupEvent(args.eventFd, "sandbox_failed", "SANDBOX_FAILED", failedDetails);
+          return EXIT_FAILURE;
+        }
+        return childExit;
+      }
+      // Sandboxed child: the container is already enforced by the process
+      // token; nothing to apply, the run publishes the summary and continues.
+#else
+      if (!lang::cli::ApplySandboxPolicy(sandboxPolicy, &sandboxErr)) {
+        std::fprintf(stderr, "al: sandbox-os: %s\n", sandboxErr.c_str());
+        const std::string details = lang::cli::SandboxStatusJson("sandbox_failed", sandboxErr);
+        lang::cli::WriteStartupEvent(args.eventFd, "sandbox_failed", "SANDBOX_FAILED", details);
+        return EXIT_FAILURE;
+      }
+#endif
       args.sandboxSummaryJson =
         lang::cli::SandboxSummaryJson(sandboxPolicy, lang::cli::SandboxBackendName(), "applied");
       const std::string details =
