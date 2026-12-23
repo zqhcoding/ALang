@@ -3,7 +3,7 @@
 - 类别：字节码缓存（跨进程模块缓存与类身份绑定）
 - 风险：高（下游宿主仓库的测试套件在 AUI 模块源码有任何改动后即确定性失败；单测逐个跑全部通过，套件连续跑必然复现）
 - 日期：2026-12-22
-- 状态：tofix（待开发方定位）
+- 状态：open（2026-12-23 机制核对：原身份编号假设证伪，见文末记录；待下游环境复现）
 
 ## 现象（实测，macOS arm64，部署版 `output/bin/al`；AUI 与下游宿主仓库都停在各自的已提交 HEAD，无任何未提交改动）
 
@@ -61,3 +61,32 @@ cd <宿主 checkout>
 AL_MODULE_PATH="$PWD/../aui:$PWD/../aui/native/lib" <alang checkout>/output/bin/al tests/ut/ut_mdeditor.al   # 通过
 AL_MODULE_PATH="$PWD/../aui:$PWD/../aui/native/lib" <alang checkout>/output/bin/al tests/ut/ut_shell_ctx.al  # 无限递归
 ```
+
+## 2026-12-23 开发方机制核对（假设更正与复现面实测）
+
+对绑定机制逐层核对后，原单"推测方向"一节的身份编号假设不成立，更正如下：
+
+1. 类限定超类调用（`Alias.method()` 惯用法）编译为 `Inst_CallMethodExplicit`，操作数是
+   `this`、**目标类名字符串**（别名映射到的定义名）与方法名字符串（EmitParentClassMethodCall，
+   expr_containers.cc）。运行期按类名解析（FindClassCodeIndex）后查该类的 methodTableFlat。
+   绑定路径上不存在任何"类身份编号"——跨会话缓存不会使编号错位，因为这个机制根本不使用编号。
+2. FindClassCodeIndex 对入口层同名类按"最近编译者胜"向后搜索，跨模块同名类确实存在解析
+   歧义的设计面；但模块类走独立的模块代码数组与模块限定解析路径，实测同名冲突在模块形态下
+   不改变绑定结果（见下）。
+3. 复现面实测（macOS arm64，当前 HEAD，三条形态全部正确绑定）：
+   - 原单的最小化尝试（`tests/cache/cross_session_super_call/`，异名链）：会话 2 输出正确。
+   - 新增同名最小形态：下游子类与被继承的 AUI 类同名（`class FindBar extends AuiFindBar`，
+     AUI 类也叫 FindBar），单会话与跨会话均输出正确。
+   - 新增规模形态（`tests/cache/cross_session_super_call/namemod/`，16 个 AUI 类、两层
+     混入、每级一个类限定调用、双模块根、下游两类与 AUI 同名、入口目录缓存跨会话共享、
+     子类位于模块而非入口脚本）：单会话、两会话、反盐序列全部输出正确。
+4. 结论：#551 报告的下游现象按单内复现命令是确定性的，但触发面在下游宿主环境，本仓库内
+   三个探针形态均不可达；原假设（身份编号错位）被实测证伪，已按上述机制更正。绑定歧义的
+   真实面（入口层同名类的最近者胜）仍是一个待下游复现后核对的候选——若下游的递归发生在
+   入口脚本层的同名类上，歧义即根因；若发生在模块层，则需要按"别名到定义名映射在缓存加载
+   路径上的记录时序"重新下探。
+5. 后续动作：需要下游宿主以环境变量驱动的两 checkout 复现（原单复现命令已符合
+   环境变量取值规范），取得后先抓递归帧的 code.name 与 filename 归属（哪个类的哪个模块）
+   再定位绑定面。
+
+状态维持 open：现象待下游环境复现，机制假设已更正，探针已入库。
