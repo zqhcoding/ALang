@@ -1,8 +1,9 @@
 #!al
-# Guard (macOS Seatbelt): the sandbox policy's network mode is enforced. With
-# net "none" an outbound connection to a loopback listener fails, and with
-# net "all" the same connection succeeds. The listener stays in this process;
-# the kernel completes the child's handshake through the listen backlog.
+# Guard (macOS Seatbelt / Linux Landlock): the sandbox policy's network mode is
+# enforced. With net "none" an outbound connection to a loopback listener
+# fails, and with net "all" the same connection succeeds. The listener stays
+# in this process; the kernel completes the child's handshake through the
+# listen backlog.
 import os
 import sys
 import path
@@ -13,7 +14,7 @@ function SysExec() {
     return sys.executable
 }
 
-if sys.platform != "darwin" {
+if sys.platform != "darwin" && sys.platform != "linux" {
     print("SKIP safety sandbox network on this platform")
 } else {
     bin = SysExec()
@@ -21,6 +22,7 @@ if sys.platform != "darwin" {
     child = dir + "/sandbox_net_child.al"
     scratch = os.mkTmpDir()
     real = fs.realpath(scratch)
+    rootReal = fs.realpath(path.dirName(path.dirName(path.dirName(bin))))
 
     port = 40000 + (os.pid() % 20000)
     listener = void
@@ -37,19 +39,41 @@ if sys.platform != "darwin" {
 
     function PolicyPath(name, netMode) {
         policyPath = scratch + "/" + name
-        fs.writeFile(policyPath, "{\"version\":1,\"fs\":{\"read\":[\"/\"],\"write\":[\"" + real +
-                                 "\"]},\"net\":\"" + netMode + "\",\"exec\":[\"/bin/sh\"]}")
+        if sys.platform == "darwin" {
+            fs.writeFile(policyPath, "{\"version\":1,\"fs\":{\"read\":[\"/\"],\"write\":[\"" + real +
+                                     "\"]},\"net\":\"" + netMode + "\",\"exec\":[\"/bin/sh\"]}")
+        } else {
+            fs.writeFile(policyPath, "{\"version\":1,\"fs\":{\"read\":[\"" + rootReal +
+                                     "\",\"/usr\",\"/etc\",\"/proc\",\"/dev\",\"/sys\"],\"write\":[\"" + real +
+                                     "\"]},\"net\":\"" + netMode + "\"}")
+        }
         return policyPath
     }
 
-    blocked = os.popen("\"" + bin + "\" --sandbox-os=\"" + PolicyPath("none.json", "none") + "\" \"" + child + "\" " +
-                       str(port) + " blocked 2>&1")
-    assert(blocked.find("NET-BLOCKED-OK") >= 0, "net none must block outbound connections: " + blocked)
+    # A host whose kernel does not enable the Landlock LSM fail-closes every
+    # policy (the filesystem rules cannot be enforced), so the network
+    # assertions cannot run there.
+    landlockEnabled = true
+    if sys.platform == "linux" {
+        probe = os.popen("\"" + bin + "\" --sandbox-os=\"" + PolicyPath("probe.json", "none") +
+                         "\" --code \"print(1)\" 2>&1")
+        landlockEnabled = probe.find("Landlock is unavailable") < 0
+    }
 
-    allowed = os.popen("\"" + bin + "\" --sandbox-os=\"" + PolicyPath("all.json", "all") + "\" \"" + child + "\" " +
-                       str(port) + " allowed 2>&1")
-    assert(allowed.find("NET-ALLOWED-OK") >= 0, "net all must allow outbound connections: " + allowed)
-    socket.tcpClose(listener)
-    fs.removeTree(scratch)
-    print("PASS safety sandbox network")
+    if !landlockEnabled {
+        socket.tcpClose(listener)
+        fs.removeTree(scratch)
+        print("SKIP safety sandbox network: this kernel does not enable the Landlock LSM")
+    } else {
+        blocked = os.popen("\"" + bin + "\" --sandbox-os=\"" + PolicyPath("none.json", "none") + "\" \"" + child +
+                           "\" " + str(port) + " blocked 2>&1")
+        assert(blocked.find("NET-BLOCKED-OK") >= 0, "net none must block outbound connections: " + blocked)
+
+        allowed = os.popen("\"" + bin + "\" --sandbox-os=\"" + PolicyPath("all.json", "all") + "\" \"" + child +
+                           "\" " + str(port) + " allowed 2>&1")
+        assert(allowed.find("NET-ALLOWED-OK") >= 0, "net all must allow outbound connections: " + allowed)
+        socket.tcpClose(listener)
+        fs.removeTree(scratch)
+        print("PASS safety sandbox network")
+    }
 }

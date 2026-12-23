@@ -13,9 +13,16 @@
 #include <unistd.h>
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
 #elif defined(__linux__)
+#include <cstddef>
+#include <cstdint>
+#include <errno.h>
 #include <fcntl.h>
+#include <linux/audit.h>
+#include <linux/filter.h>
 #include <linux/landlock.h>
+#include <linux/seccomp.h>
 #include <sys/prctl.h>
+#include <sys/socket.h>
 #include <sys/syscall.h>
 #include <unistd.h>
 #else
@@ -182,6 +189,61 @@ bool ParseQuotedOrArray(const std::string &text, size_t start, size_t end, std::
   }
   return false;
 }
+
+#if defined(__linux__)
+// Denies the creation of any socket outside the Unix domain (AF_UNIX). The
+// kernel returns EACCES from socket(2)/socketpair(2), so every network family
+// (IPv4, IPv6, netlink, packet) becomes unavailable while Unix-socket IPC
+// (the permission broker, the verify control channel) keeps working. Used
+// for net=none wherever Landlock's TCP-only network rules cannot run.
+bool InstallNetDenySeccomp(std::string *error) {
+#if defined(__x86_64__)
+  const uint32_t auditArch = AUDIT_ARCH_X86_64;
+#elif defined(__aarch64__)
+  const uint32_t auditArch = AUDIT_ARCH_AARCH64;
+#else
+  if (error != nullptr) {
+    *error = "Linux network restriction is unavailable on this architecture";
+  }
+  return false;
+#endif
+  struct sock_filter insns[] = {
+    // Unknown architectures must not be killed by the filter; the caller
+    // already rejected unsupported architectures above.
+    BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, arch)),
+    BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, auditArch, 1, 0),
+    BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW),
+    BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, nr)),
+    BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, __NR_socket, 1, 0),
+    BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, __NR_socketpair, 0, 4),
+    BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, args[0])),
+    BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, AF_UNIX, 1, 0),
+    BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ERRNO | (EACCES & SECCOMP_RET_DATA)),
+    BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW),
+    BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW),
+  };
+  struct sock_fprog prog{};
+  prog.len = static_cast<unsigned short>(sizeof(insns) / sizeof(insns[0]));
+  prog.filter = insns;
+  if (prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0) {
+    if (error != nullptr) {
+      *error = "cannot set no_new_privs for the network restriction";
+    }
+    return false;
+  }
+#ifdef SYS_seccomp
+  if (static_cast<int>(syscall(SYS_seccomp, SECCOMP_SET_MODE_FILTER, 0, &prog)) != 0) {
+#else
+  if (prctl(PR_SET_SECCOMP, SECCOMP_MODE_FILTER, &prog) != 0) {
+#endif
+    if (error != nullptr) {
+      *error = "the seccomp network restriction could not be installed";
+    }
+    return false;
+  }
+  return true;
+}
+#endif
 
 }  // namespace
 
@@ -394,29 +456,40 @@ bool ApplySandboxPolicy(const SandboxPolicy &policy, std::string *error) {
     }
     return false;
   }
-  if (policy.net == "none" && abi < 4) {
-    if (error != nullptr) {
-      *error = "Linux Landlock network restriction requires ABI v4 or newer";
-    }
+  // The libc headers can describe ruleset fields that the running kernel
+  // does not know; the syscall rejects a size larger than the kernel's own
+  // struct. Size the attribute down to what this kernel's ABI defines (the
+  // fields are appended at the end, so the size is ABI-ordered).
+  size_t attrSize = sizeof(uint64_t);
+  if (abi >= 4) {
+    attrSize += sizeof(uint64_t);
+  }
+  if (abi >= 6) {
+    attrSize += sizeof(uint64_t);
+  }
+  // Access rights above ABI v1 (REFER: cross-directory rename/link) are only
+  // known to kernels that advertise them; naming them otherwise fails the
+  // ruleset creation, so the handled set is masked per ABI.
+  uint64_t referAccess = 0;
+  if (abi >= 2) {
+    referAccess = LANDLOCK_ACCESS_FS_REFER;
+  }
+  // net=none: deny every non-Unix socket family through seccomp (covers UDP
+  // and everything Landlock's TCP rules miss), and additionally handle the
+  // Landlock TCP rules on kernels that support them.
+  if (policy.net == "none" && !InstallNetDenySeccomp(error)) {
     return false;
   }
   struct landlock_ruleset_attr attr{};
   attr.handled_access_fs = LANDLOCK_ACCESS_FS_READ_FILE | LANDLOCK_ACCESS_FS_READ_DIR | LANDLOCK_ACCESS_FS_EXECUTE |
                            LANDLOCK_ACCESS_FS_WRITE_FILE | LANDLOCK_ACCESS_FS_MAKE_DIR | LANDLOCK_ACCESS_FS_MAKE_REG |
-                           LANDLOCK_ACCESS_FS_REMOVE_FILE | LANDLOCK_ACCESS_FS_REMOVE_DIR | LANDLOCK_ACCESS_FS_REFER;
+                           LANDLOCK_ACCESS_FS_REMOVE_FILE | LANDLOCK_ACCESS_FS_REMOVE_DIR | referAccess;
 #ifdef LANDLOCK_ACCESS_NET_CONNECT_TCP
-  if (policy.net == "none") {
+  if (policy.net == "none" && abi >= 4) {
     attr.handled_access_net = LANDLOCK_ACCESS_NET_BIND_TCP | LANDLOCK_ACCESS_NET_CONNECT_TCP;
   }
-#else
-  if (policy.net == "none") {
-    if (error != nullptr) {
-      *error = "Linux Landlock network restriction is unavailable in this build";
-    }
-    return false;
-  }
 #endif
-  int ruleset = static_cast<int>(syscall(SYS_landlock_create_ruleset, &attr, sizeof(attr), 0));
+  int ruleset = static_cast<int>(syscall(SYS_landlock_create_ruleset, &attr, attrSize, 0));
   if (ruleset < 0) {
     if (error != nullptr) {
       *error = "Landlock create_ruleset failed";
@@ -437,7 +510,7 @@ bool ApplySandboxPolicy(const SandboxPolicy &policy, std::string *error) {
   };
   const uint64_t ro = LANDLOCK_ACCESS_FS_READ_FILE | LANDLOCK_ACCESS_FS_READ_DIR | LANDLOCK_ACCESS_FS_EXECUTE;
   const uint64_t rw = ro | LANDLOCK_ACCESS_FS_WRITE_FILE | LANDLOCK_ACCESS_FS_MAKE_DIR | LANDLOCK_ACCESS_FS_MAKE_REG |
-                      LANDLOCK_ACCESS_FS_REMOVE_FILE | LANDLOCK_ACCESS_FS_REMOVE_DIR | LANDLOCK_ACCESS_FS_REFER;
+                      LANDLOCK_ACCESS_FS_REMOVE_FILE | LANDLOCK_ACCESS_FS_REMOVE_DIR | referAccess;
   for (const auto &p : policy.fsRead) {
     if (!addRule(p, ro)) {
       close(ruleset);

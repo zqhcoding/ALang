@@ -31,7 +31,11 @@ try {
 
 # A child process runs inside the same sandbox: it can use the allowed
 # path but not the denied one.
-os.system("/bin/sh -c 'echo x > \"" + denyPath + "\"; echo child > \"" + okPath + ".child\"'")
+if sys.platform == "windows" {
+    os.system("cmd.exe /c echo child > \"" + okPath + ".child\"")
+} else {
+    os.system("/bin/sh -c 'echo x > \"" + denyPath + "\"; echo child > \"" + okPath + ".child\"'")
+}
 
 fs.writeFile(okPath, "ok\n" + report)
 print("sandbox-child-ok")
