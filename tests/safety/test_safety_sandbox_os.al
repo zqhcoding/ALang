@@ -120,7 +120,6 @@ if sys.platform == "darwin" {
     # container model is default-deny, so the secret below must be neither
     # readable nor writable, and the deny entry makes the exclusion explicit.
     bin = SysExec()
-    rootReal = fs.realpath(path.dirName(path.dirName(path.dirName(bin)))).replace("\\", "/")
     scratch = os.mkTmpDir()
     real = fs.realpath(scratch).replace("\\", "/")
     writeDir = real + "/write"
@@ -133,7 +132,7 @@ if sys.platform == "darwin" {
     roProbePath = dir + "/sandbox_ro_probe.txt"
     policyPath = real + "/policy.json"
     fs.writeFile(policyPath,
-                 "{\"version\":1,\"fs\":{\"read\":[\"" + rootReal + "\",\"" + real +
+                 "{\"version\":1,\"fs\":{\"read\":[\"" + real +
                  "\"],\"write\":[\"" + writeDir + "\"],\"deny\":[\"" + secretReal + "\"]},\"net\":\"none\"}")
     rc = os.system("\"" + bin + "\" --sandbox-os=\"" + policyPath + "\" \"" + child + "\" \"" + okPath + "\" \"" +
                    denyPath + "\" \"" + roProbePath + "\" >NUL 2>&1")
@@ -151,7 +150,7 @@ if sys.platform == "darwin" {
     # must fail closed with the documented diagnostic.
     execPolicy = real + "/exec.json"
     fs.writeFile(execPolicy,
-                 "{\"version\":1,\"fs\":{\"read\":[\"" + rootReal + "\",\"" + real +
+                 "{\"version\":1,\"fs\":{\"read\":[\"" + real +
                  "\"],\"write\":[\"" + writeDir + "\"]},\"net\":\"none\",\"exec\":[\"cmd.exe\"]}")
     out = os.popen("\"" + bin + "\" --sandbox-os=\"" + execPolicy + "\" --code \"print(1)\" 2>&1")
     assert(out.find("cannot express an executable allowlist") >= 0,

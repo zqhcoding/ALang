@@ -775,6 +775,12 @@ function RunTestRound {
         if ($category -eq "gc" -and $script:CategoryTimeoutMs -lt 90000) {
             $script:CategoryTimeoutMs = 90000
         }
+        if ($category -eq "safety" -and $script:CategoryTimeoutMs -lt 90000) {
+            # The OS-sandbox network guard's loopback connects hang for the
+            # Windows TCP timeout inside the AppContainer (~20s per child,
+            # two children), so the category needs more than the 30s default.
+            $script:CategoryTimeoutMs = 90000
+        }
         if ($category -eq "coroutine" -and $script:CategoryTimeoutMs -lt 90000) {
             # The wait-point storm soaks measure ~28s standalone on the Linux
             # build host and cross the 30s/60s ceilings inside a loaded

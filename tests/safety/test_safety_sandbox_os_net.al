@@ -14,15 +14,15 @@ function SysExec() {
     return sys.executable
 }
 
-if sys.platform != "darwin" && sys.platform != "linux" {
+if sys.platform != "darwin" && sys.platform != "linux" && sys.platform != "windows" {
     print("SKIP safety sandbox network on this platform")
 } else {
     bin = SysExec()
     dir = path.dirName(sys.argv[0])
     child = dir + "/sandbox_net_child.al"
     scratch = os.mkTmpDir()
-    real = fs.realpath(scratch)
-    rootReal = fs.realpath(path.dirName(path.dirName(path.dirName(bin))))
+    real = fs.realpath(scratch).replace("\\", "/")
+    rootReal = fs.realpath(path.dirName(path.dirName(path.dirName(bin)))).replace("\\", "/")
 
     port = 40000 + (os.pid() % 20000)
     listener = void
@@ -42,6 +42,9 @@ if sys.platform != "darwin" && sys.platform != "linux" {
         if sys.platform == "darwin" {
             fs.writeFile(policyPath, "{\"version\":1,\"fs\":{\"read\":[\"/\"],\"write\":[\"" + real +
                                      "\"]},\"net\":\"" + netMode + "\",\"exec\":[\"/bin/sh\"]}")
+        } else if sys.platform == "windows" {
+            fs.writeFile(policyPath, "{\"version\":1,\"fs\":{\"read\":[\"" + real +
+                                     "\"],\"write\":[\"" + real + "\"]},\"net\":\"" + netMode + "\"}")
         } else {
             fs.writeFile(policyPath, "{\"version\":1,\"fs\":{\"read\":[\"" + rootReal +
                                      "\",\"/usr\",\"/etc\",\"/proc\",\"/dev\",\"/sys\"],\"write\":[\"" + real +
@@ -64,6 +67,20 @@ if sys.platform != "darwin" && sys.platform != "linux" {
         socket.tcpClose(listener)
         fs.removeTree(scratch)
         print("SKIP safety sandbox network: this kernel does not enable the Landlock LSM")
+    } else if sys.platform == "windows" {
+        # The AppContainer blocks loopback with and without the outbound
+        # network capabilities (the documented platform limitation): net=none
+        # and net=all must both fail the loopback connect, while the sandboxed
+        # child itself runs fine under both policies.
+        blocked = os.popen("\"" + bin + "\" --sandbox-os=\"" + PolicyPath("none.json", "none") + "\" \"" + child +
+                           "\" " + str(port) + " blocked 2>&1")
+        assert(blocked.find("NET-BLOCKED-OK") >= 0, "net none must block loopback in the container: " + blocked)
+        allowed = os.popen("\"" + bin + "\" --sandbox-os=\"" + PolicyPath("all.json", "all") + "\" \"" + child +
+                           "\" " + str(port) + " blocked 2>&1")
+        assert(allowed.find("NET-BLOCKED-OK") >= 0, "net all must still block loopback in the container: " + allowed)
+        socket.tcpClose(listener)
+        fs.removeTree(scratch)
+        print("PASS safety sandbox network")
     } else {
         blocked = os.popen("\"" + bin + "\" --sandbox-os=\"" + PolicyPath("none.json", "none") + "\" \"" + child +
                            "\" " + str(port) + " blocked 2>&1")
