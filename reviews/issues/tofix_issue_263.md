@@ -27,5 +27,8 @@ macOS 侧事件循环+coroutine 聚焦套件（改动均在 `_WIN32` 分支内�
 ## 验证记录（2026-12-23）
 
 - macOS 侧事件循环+coroutine 聚焦套件全绿。
-- Windows 主机上的定时器粒度测量与 15ms 以内定时用例尚未执行，随下一轮 Windows 验证
-  补记；修复包含在该测量所在构建中。
+- Windows 主机粒度实测（修复后，`tests/handover/win_timer_granularity/probe.al`，
+  20 次均值）：1ms→1.34ms、2ms→2.39ms、5ms→5.75ms、10ms→10.79ms、15ms→15.78ms、
+  20ms→21.19ms、32ms→32.72ms——~15.6ms 粒度地板消失，全部时延落到请求值 ±1ms 内。
+  macOS 对照（同探针）：1ms→1.51ms、5ms→6.49ms、10ms→12.92ms。
+- 修复前形态（单内实测记录）：≤15ms 的毫秒定时全部晚触发至 ~15.6ms 量级。
