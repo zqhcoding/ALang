@@ -17,7 +17,9 @@ errPath = ""
 if sys.platform == "windows" {
     # chmod is not supported on Windows, so the read-only destination premise
     # cannot be built there. A file occupying the destination root fails the
-    # same target-side subdirectory create with the same attribution.
+    # same target-side subdirectory create with the same attribution; the
+    # concrete class is FileExistsError (EEXIST, an OSError family member -
+    # SPEC 4.2 error tree).
     fs.writeFile(dst, "occupied")
     try {
         fs.copyTree(src, dst)
@@ -27,7 +29,7 @@ if sys.platform == "windows" {
     } finally {
         fs.removeTree(base)
     }
-    assert(raised == "OSError", "the occupied destination must raise, got " + raised)
+    assert(raised == "FileExistsError", "the occupied destination must raise, got " + raised)
 } else {
     fs.mkDir(dst)
     try {
