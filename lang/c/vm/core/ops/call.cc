@@ -4174,10 +4174,27 @@ void VM::InstCallMethodExplicit(ssize_t offset) {
   const std::string &targetClassName =
     targetClassNameSlot.GetString()->c_str() ? targetClassNameSlot.GetString()->c_str() : "";
 
-  // Find target class code index
-  size_t targetClassIndex = FindClassCodeIndex(targetClassName);
+  // Resolve the target class. The compiler prefixes the defining module
+  // before a unit separator when the import binding knows it (module\x1fclass):
+  // two modules can define classes with one name, and a bare-name scan hands
+  // the call to whichever same-named module loaded last - which recurses when
+  // the subclass carries the parent's name. Scoped lookup first, the bare
+  // name scan second (entry-script classes and other unqualified targets).
+  std::string bareTargetClassName = targetClassName;
+  size_t targetClassIndex = 0;
+  {
+    const size_t sep = targetClassName.find('\x1f');
+    if (sep != std::string::npos) {
+      const std::string definingModule = targetClassName.substr(0, sep);
+      bareTargetClassName = targetClassName.substr(sep + 1);
+      targetClassIndex = FindClassInModuleRange(definingModule, bareTargetClassName);
+    }
+  }
   if (targetClassIndex == 0) {
-    throw NameError("target class '" + targetClassName + "' not found", GetCurrentFileName(), GetCurrentLineno(),
+    targetClassIndex = FindClassCodeIndex(bareTargetClassName);
+  }
+  if (targetClassIndex == 0) {
+    throw NameError("target class '" + bareTargetClassName + "' not found", GetCurrentFileName(), GetCurrentLineno(),
                     GetCurrentColStart(), GetCurrentColLen());
   }
 
@@ -4194,7 +4211,7 @@ void VM::InstCallMethodExplicit(ssize_t offset) {
   }
 
   if (!foundMethod) {
-    throw AttributeError(al::AppendSuggestion("class '" + targetClassName + "' has no method '" + methodName + "'",
+    throw AttributeError(al::AppendSuggestion("class '" + bareTargetClassName + "' has no method '" + methodName + "'",
                                               SuggestAttrName(obj, methodName)),
                          GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }

@@ -124,3 +124,22 @@ rm -rf .alc mods/.alc
 - 2026-12-23 开发方核对绑定机制：类限定调用编译为 `Inst_CallMethodExplicit`，操作数是目标类名与方法名字符串，运行期按类名解析，绑定路径上没有类身份编号。身份编号假设因此不成立。开发方同时提交了同名类探针 `tests/cache/cross_session_super_call/namemod/`，单会话、两会话、反盐序列三种运行都输出正确。
 - 2026-12-23 报告方补充：这些探针输出正确的原因是加载顺序。namemod 的 `victim.al` 只导入子类模块，父类模块经子类模块的 import 才加载。单会话运行与 poison 之后的运行里，子类模块的起始下标都是 1，父类模块都是 4，子类模块先于父类模块加载，按类名取到的是父类。先导入父类模块、并且入口从字节码缓存加载时，顺序反过来，缺陷触发。仓库内的守卫按这个顺序运行，当前失败。
 - 开发方核对记录里“模块类走独立的模块代码数组与模块限定解析路径”的判断与源码不符。`lang/c/vm/core/import.cc:374-454` 的 `LoadModuleCodes` 把每个模块的代码追加进同一个 `codes_` 表，`FindClassCodeIndex` 扫描的就是这张表。守卫里的子类定义在模块中，同样递归。
+
+## 2026-12-23 开发方修复记录
+
+按报告方的根因与修复方向实施：显式父类调用的目标类由定义模块与类名共同确定。
+
+- 编译器：`aliasToClass_` 之外新增 `aliasToClassModule_`（别名 → 定义模块规范名，与运行期
+  模块注册表同键），五个别名登记点全部登记；别名形式（`BasePanel.Alias()`）从别名映射取
+  模块，命名空间形式（`base.Panel.Namespace()`）从 `moduleAliasToName_` 解析的规范名取得。
+  `EmitParentClassMethodCall` 在定义模块已知时把目标类常量写成 `模块名\x1f类名`（单元分隔符
+  不可能出现在类名里）。
+- 虚拟机：`CallMethodExplicit` 拆分限定键——先经新的 `FindClassInModuleRange`（按模块注册表
+  基址到下一个注册模块基址的代码区间向后扫描，eval/exec 追加段只匹配 CodeClass 不干扰）
+  在定义模块内解析；模块未知或类不在区间内时回退现有的裸名向后扫描（入口脚本类、函数内
+  局部类的既有形态不变）。报错文案使用裸类名。
+- 验收：报告方的守卫 `tests/class/cross_module_import/test_class_super_call_same_name_parent.al`
+  由三轮全红转全绿；class + cache 两类目聚焦套件全绿（含 `tests/cache/cross_session_super_call/`
+  的既有夹具）；namemod 探针三形态输出不变。
+
+状态改为 tofix：修复已落库，等待审计方验收。

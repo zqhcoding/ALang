@@ -402,8 +402,13 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
       // to the DEFINING class name, which is what the runtime class lookup
       // (FindClassCodeIndex) knows. Both paths emit CallMethodExplicit with
       // the implicit this receiver -- binding this to the class object would
-      // break this.attr access inside the parent body.
+      // break this.attr access inside the parent body. Imported aliases also
+      // carry their defining module so the runtime scopes the class lookup to
+      // that module's code range: two modules can define classes with one
+      // name, and bare-name resolution would hand the call to whichever
+      // module loaded last.
       std::string parentTargetClassName;
+      std::string parentDefiningModule;
       const bool parentIsImported = declaredClasses_.count(entityName) == 0;
       if (!parentIsImported) {
         parentTargetClassName = entityName;
@@ -411,11 +416,15 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
         auto importedClassIter = aliasToClass_.find(entityName);
         if (importedClassIter != aliasToClass_.end()) {
           parentTargetClassName = importedClassIter->second;
+          auto importedModuleIter = aliasToClassModule_.find(entityName);
+          if (importedModuleIter != aliasToClassModule_.end()) {
+            parentDefiningModule = importedModuleIter->second;
+          }
         }
       }
       if (!parentTargetClassName.empty() &&
           EmitParentClassMethodCall(parentTargetClassName, parentIsImported, entityName, funcName, expr, funcNameExpr,
-                                    attrPosArgs, attrKwPairs, attrHasKw)) {
+                                    attrPosArgs, attrKwPairs, attrHasKw, parentDefiningModule)) {
         return true;
       }
 
@@ -834,8 +843,12 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
       }
       auto nsModInfoIter = sharedModuleData_->infos.find(modName);
       if (nsModInfoIter != sharedModuleData_->infos.end() && nsModInfoIter->second.classNames.count(nsClassName) > 0) {
+        // modName is the canonical module name (moduleAliasToName_ resolves
+        // the namespace alias), the same key the runtime's module registry
+        // keys its code ranges on - the lookup stays scoped to the defining
+        // module regardless of which same-named module loaded later.
         if (EmitParentClassMethodCall(nsClassName, true, nsName + "." + nsClassName, *attr->expr.Name.identifier, expr,
-                                      funcNameExpr, attrPosArgs, attrKwPairs, attrHasKw)) {
+                                      funcNameExpr, attrPosArgs, attrKwPairs, attrHasKw, modName)) {
           return true;
         }
       }

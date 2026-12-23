@@ -672,7 +672,8 @@ class Compiler {
   bool EmitParentClassMethodCall(const std::string &targetClassName, bool importedParent,
                                  const std::string &displayPath, const std::string &funcName, ExprConstPtr expr,
                                  ExprConstPtr funcNameExpr, const std::vector<ExprConstPtr> &posArgs,
-                                 const std::vector<std::pair<std::string, ExprConstPtr>> &kwPairs, bool hasKw);
+                                 const std::vector<std::pair<std::string, ExprConstPtr>> &kwPairs, bool hasKw,
+                                 const std::string &definingModule = std::string());
   // Resolves a method's Code across the class's MRO for kw-arg reordering
   // (mirrors the runtime LinkClassMethods lookup). Same-module bases are
   // already merged into the class's methodTable; cross-module bases are
@@ -1349,6 +1350,13 @@ class Compiler {
   // Track class aliases: aliasName -> className
   // Used to generate NewObject for alias() calls instead of DoCall
   std::map<std::string, std::string> aliasToClass_;
+
+  // Defining module per class alias: aliasName -> canonical module name (the
+  // same key the runtime's module registry uses). An explicit parent call
+  // resolves its target by class name alone, and two modules can define
+  // classes with one name - the defining module disambiguates which one the
+  // alias imports. Empty for aliases registered without a module context.
+  std::map<std::string, std::string> aliasToClassModule_;
 
   // Track nested initializer depth for unique temp variable names
   size_t initializerNestingDepth_{0};

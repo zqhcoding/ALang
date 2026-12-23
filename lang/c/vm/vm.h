@@ -2183,6 +2183,12 @@ class VM {
 
   // Find class code index by class name
   size_t FindClassCodeIndex(const std::string &className);
+  // Scoped variant for explicit parent calls: the compiler prefixes the
+  // defining module on the target class constant (module\x1fclass); this
+  // searches only that module's code range (registry base to the next
+  // registered module's base). 0 when the module is unknown or the class is
+  // not inside its range - the caller falls back to FindClassCodeIndex.
+  size_t FindClassInModuleRange(const std::string &moduleName, const std::string &className);
 
   // Lightweight args view - avoids heap allocation in hot method dispatch paths.
   // Points into the VM stack or a local buffer; does NOT own the slots.

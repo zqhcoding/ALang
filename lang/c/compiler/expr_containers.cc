@@ -490,7 +490,8 @@ const Code *Compiler::FindMethodCodeForKwargs(const Code &cls, const std::vector
 bool Compiler::EmitParentClassMethodCall(const std::string &targetClassName, bool importedParent,
                                          const std::string &displayPath, const std::string &funcName, ExprConstPtr expr,
                                          ExprConstPtr funcNameExpr, const std::vector<ExprConstPtr> &posArgs,
-                                         const std::vector<std::pair<std::string, ExprConstPtr>> &kwPairs, bool hasKw) {
+                                         const std::vector<std::pair<std::string, ExprConstPtr>> &kwPairs, bool hasKw,
+                                         const std::string &definingModule) {
   ssize_t thisIndex = FindSymbolIndex("this");
   if (thisIndex == -1) {
     return false;  // Top-level code: caller falls through to the generic paths
@@ -512,10 +513,21 @@ bool Compiler::EmitParentClassMethodCall(const std::string &targetClassName, boo
   // Load target class name as string constant. InternString copies into the
   // code's string pool: targetClassName is a local std::string (unlike the
   // AST-backed entityName) and a .c_str() pointer would dangle.
+  //
+  // The target alone cannot be the bare class name: two modules can define
+  // classes with one name, and the runtime resolves an explicit parent call
+  // against the loaded class tables. When the defining module is known, the
+  // constant carries it prefixed before a unit separator so the runtime
+  // scopes the lookup to that module's code range instead of letting module
+  // load order decide which same-named class wins.
+  std::string targetClassKey = targetClassName;
+  if (!definingModule.empty()) {
+    targetClassKey = definingModule + "\x1f" + targetClassName;
+  }
   ssize_t targetClassNameIndex = constantPool(CurrentCodeIndex()).size();
   Constant classNameConst;
   classNameConst.type = ConstType_str;
-  classNameConst.value.str = InternString(targetClassName);
+  classNameConst.value.str = InternString(targetClassKey);
   constantPool(CurrentCodeIndex()).emplace_back(classNameConst);
   InstCall loadTargetClass = {.inst = Inst_LoadConst,
                               .offset = targetClassNameIndex,

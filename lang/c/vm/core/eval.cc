@@ -1193,6 +1193,36 @@ size_t VM::FindClassCodeIndex(const std::string &className) {
   return 0;  // Return 0 if not found (invalid class name)
 }
 
+// Scoped class lookup for explicit parent calls: the compiler prefixes the
+// defining module on the target class so a same-named subclass in another
+// module cannot steal the call by load order. The module's code range spans
+// its registry base up to the next registered module's base; entries an
+// eval/exec append slipped between module loads are inert here (only
+// CodeClass entries match) and the caller falls back to the bare-name scan
+// when this returns 0.
+size_t VM::FindClassInModuleRange(const std::string &moduleName, const std::string &className) {
+  const auto it = moduleRegistry_.find(moduleName);
+  if (it == moduleRegistry_.end()) {
+    return 0;
+  }
+  const size_t base = it->second;
+  if (base >= codes_.size()) {
+    return 0;
+  }
+  size_t end = codes_.size();
+  for (const auto &kv : moduleRegistry_) {
+    if (kv.second > base && kv.second < end) {
+      end = kv.second;
+    }
+  }
+  for (size_t i = end; i > base; --i) {
+    if (codes_[i - 1].type == CodeClass && codes_[i - 1].name == className) {
+      return i - 1;
+    }
+  }
+  return 0;
+}
+
 // Resolve a class name to its GC class-counter id (false when the name is not
 // a defined class). Cold path: the AL_GC_WATCH emitter (first round only) and
 // the gc module's per-class liveCount. FindClassCodeIndex's 0-on-not-found

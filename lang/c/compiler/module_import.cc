@@ -393,6 +393,7 @@ bool Compiler::CompileImport(StmtConstPtr stmt) {
       auto infoIter = sharedModuleData_->infos.find(moduleName);
       if (infoIter != sharedModuleData_->infos.end() && infoIter->second.classNames.count(*symbolName) > 0) {
         aliasToClass_[bindName] = *symbolName;
+        aliasToClassModule_[bindName] = moduleName;
         importedClassInits_[bindName] = infoIter->second.classInits[*symbolName];
       }
     }
@@ -431,6 +432,7 @@ bool Compiler::CompileImport(StmtConstPtr stmt) {
         auto infoIter = sharedModuleData_->infos.find(moduleName);
         if (infoIter != sharedModuleData_->infos.end() && infoIter->second.classNames.count(*symbolName) > 0) {
           aliasToClass_[bindName] = *symbolName;
+          aliasToClassModule_[bindName] = moduleName;
           importedClassInits_[bindName] = infoIter->second.classInits[*symbolName];
         }
       }
@@ -618,6 +620,7 @@ bool Compiler::CompileImport(StmtConstPtr stmt) {
         auto infoIter = sharedModuleData_->infos.find(moduleName);
         if (infoIter != sharedModuleData_->infos.end() && infoIter->second.classNames.count(*symbolName) > 0) {
           aliasToClass_[bindName] = *symbolName;
+          aliasToClassModule_[bindName] = moduleName;
           importedClassInits_[bindName] = infoIter->second.classInits[*symbolName];
         }
       }
@@ -799,6 +802,7 @@ bool Compiler::CompileImport(StmtConstPtr stmt) {
       auto infoIter = sharedModuleData_->infos.find(moduleName);
       if (infoIter != sharedModuleData_->infos.end() && infoIter->second.classNames.count(*symbolName) > 0) {
         aliasToClass_[bindName] = *symbolName;
+        aliasToClassModule_[bindName] = moduleName;
         importedClassInits_[bindName] = infoIter->second.classInits[*symbolName];
       }
     }
@@ -835,6 +839,7 @@ bool Compiler::CompileImport(StmtConstPtr stmt) {
     auto infoIter = sharedModuleData_->infos.find(moduleName);
     if (infoIter != sharedModuleData_->infos.end() && infoIter->second.classNames.count(*symbolName) > 0) {
       aliasToClass_[bindName] = *symbolName;
+      aliasToClassModule_[bindName] = moduleName;
       importedClassInits_[bindName] = infoIter->second.classInits[*symbolName];
     }
   }
