@@ -1,0 +1,34 @@
+# tofix_issue_494 — 解析器 AST 池退出顺序 use-after-free（#494）
+
+- **状态**: tofix（2026-12-17 开发方修复完成，待审计方验收）
+- **对应缺陷单**: `reviews/issues/issue_494_parser_pool_exit_order_uaf_20261217.md`
+
+## 根因
+
+AST 池改为 thread_local（并发编译修复的一部分）之后，主线程的 thread_local 对象析构与
+静态 `AstPoolCleaner` 的析构在退出时的先后顺序由平台运行时决定：glibc 的退出序列先跑
+vector 自身析构（释放节点指针数组缓冲），再跑静态清理器的析构——后者再遍历同一个池，
+读到已释放缓冲并在其后的 free 上触发无效指针 abort。正常路径每个解析结束都会清空池，
+只有"致命路径退出时池里仍留有节点"的用例命中；macOS 退出序列顺序相反，同样的代码不崩。
+
+## 修复内容
+
+池的节点释放收归池对象自身：`ExprNodePool`/`StmtNodePool` 两个 thread_local 包装结构，
+析构函数先释放全部节点、再由成员 vector 释放自己的缓冲——顺序由类型自身保证，不再依赖
+任何跨对象清理顺序。静态 `AstPoolCleaner` 删除。附带收益：worker 线程退出时其线程本地
+池的节点此前无人释放，现在随线程退出自动释放。`ClearExprPool`/`ClearStmtPool` 公共入口
+语义不变。
+
+## 守卫
+
+六个拒绝用例（`tests/error/test_nested_capture_chain_cycle.al` 等）的退出码语义。
+
+## 验证记录（2026-12-17）
+
+- Linux x86_64 ASan 构建：六个拒绝用例全部恢复预期退出码 1，退出时无
+  heap-use-after-free、无崩溃转储；剩余 LSan 退出泄漏摘要为致命路径既有行为，与本修复
+  无关。
+- macOS arm64 Release：parser/lexer/error/basic/module 聚焦双轮全部通过；六个拒绝用例
+  退出码 1 不变。
+- 远端 GC 压力轮的运行中 SIGABRT/SIGSEGV（不同测试、逐轮受害者不同）与压力破坏族已知
+  画像一致，不属本票。

@@ -1,0 +1,32 @@
+# tofix_issue_403 — 容器方法语义七形态（六修一复核无缺陷）（#403）
+
+- **状态**: tofix（2026-12-04 开发方修复完成，待审计方验收；2026-12-21 开发方补注）
+- **对应缺陷单**: `reviews/issues/issue_403_container_method_semantics_20261130.md`
+
+## 根因
+
+七形态（详见发现单家族清单）：filter 只认严格布尔真值而 `if` 用全真值表；join 分隔符经
+c_str 构造（NUL 截断）；sort/max/min 对传入参数静默忽略；double 按位哈希与值相等不一致
+（±0.0 分裂，跨标准库行为不同）；同名类 type 键哈希等值与 `==` 不一致（复核为无缺陷）；
+slice/replace 非整数边界静默当缺省；sum 静默跳过非数值元素。
+
+## 修复内容
+
+1. list/dict/set 三处 filter 谓词判定改为 IsTruthy（与 if 同一张真值表）。
+2. 三处 join 分隔符改为长度感知构造（data/size 取代 c_str），往返对称。
+3. sort/min/max 收到任何参数即抛 TypeError（SPEC 记载的是无参固定排名形式）。
+4. SlotHash 对 double 先归一 ±0（值等则哈希等）。
+5. 同名类 type 键复核为无缺陷：`==` 对 TypeType 按名字符串内容比较，SlotHash/SlotEqual
+   同为内容哈希等值，dict 合并与 `==` 一致；原描述与现行代码不符。
+6. list.slice 的 start/end/step 存在即必须为 int（end 仍接受 void 表示缺省），否则
+   TypeError；str.replace 多余参数 TypeError。
+7. list.sum 非 int/float 元素抛 TypeError（与全局 sum() 的元素契约一致）。
+
+## 守卫
+
+`tests/list/test_container_method_semantics.al`（七形态，第 5 项为一致性断言）。
+
+## 验证记录（2026-12-04，macOS arm64）
+
+- 守卫七形态全绿。
+- 聚焦回归 list+dict+set+string+basic+SPEC 93/93 ×2 全绿。
