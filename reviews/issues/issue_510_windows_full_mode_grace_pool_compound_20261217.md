@@ -69,3 +69,31 @@ $env:AL_GC_MODE='full'; $env:AL_GC_STATS='1'
 2. 依画像修 pin 记账或排空节奏（Windows 特有路径）。
 3. 若确认修复面在自适应阈值（池计入 liveCount 的复利），评估把 `AdjustThreshold` 的基数改为
    真实工作负载存活量（扣除收集器自身 pin）对基准套件的影响后再动。
+
+## 第 1 步取证完成（2026-12-23，Windows 主机，MemDebug + SWEEPLIVE 持有者画像）
+
+`AL_GC_MODE=full AL_GC_STATS=1 AL_MEM_DEBUG=1 AL_SWEEPLIVE_ECHO=20 AL_SWEEPLIVE_SCAN=1`
+直跑 `mem_rc_intrinsic_churn.al`（7362c75d3 构建），持有者岛扫描给出决定性画像：
+
+```
+[SWEEPLIVE] obj=... type=0 cls=list count=1
+[SWEEPLIVE-SCAN] level=0 node=...(list) <- holder=000002B420C99D10 type=2 cls=Dict rc=0 marked=0 path=victim edge=entry[7].value
+[SWEEPLIVE-SCAN] level=1 node=000002B420C99D10 (Dict, path=entry[7].value) EXTERNAL: no GC-object holder - the reference lives in C++ memory outside every traced surface
+[SWEEPLIVE-SCAN] slab scan: 2 hit(s) for 000002B420C99D10
+```
+
+- 宽限池对象的持有者是工作负载 `BuildNested` 的字典（`d = {}` + `d["k"+j] = [j, str(j)]`
+  × 8，entry[4..7].value 与 8 键形态吻合）：list 的 rc>0 来自字典槽位。
+- 该字典自身 rc=0、marked=0、无任何被追踪的 GC 持有者——引用活在 GC 追踪面之外的 C++
+  内存里；raw mem 扫描在其地址上命中 2 处 slab 残迹（mem scan 的 /proc/self/maps 段在
+  Windows 不可用，指针级归因到此为止）。
+- live 曲线（GCSTATS）：91669 → 75004 → 73285 → 71620 → 76604 → 127707 → 186985 → 62368
+  （退出塌缩）——中段逐轮翻倍，与"宽限池计入 liveCount 的自适应阈值复利"一致。
+
+结论：Windows 上每轮有一批"字典已被回收视图判死、但其槽位引用的 list 仍 rc>0"的对象
+落入宽限池，且字典指针残迹指向一个未被追踪的 C++ 持有面（候选：裸指针持有未 GcRef 的
+字典——#171/#187/#188 家族的镜像形态；或 freelist 残迹被 raw 扫描误判）。下一步：在
+macOS 上跑同一 SWEEPLIVE 画像对照（若 macOS 同样 EXTERNAL 则差异在数量而非来源；若
+macOS 无 EXTERNAL 则锁 Windows 特有路径），再循裸指针持有面定位。
+
+状态维持 open：第 1 步完成，第 2 步（持有面定位）继续。
