@@ -13,7 +13,9 @@
 #include "blocking_queue.h"
 #include "coro_completion.h"
 #include "utf8_util.h"
+#include "process_options.h"
 
+#include <algorithm>
 #include <atomic>
 #include <cstdlib>
 #include <cstring>
@@ -32,6 +34,26 @@ static LangSlot NewFn(LangModuleApi *api, LangNativeFunc func, void *data, int a
 
 // NUL-terminated literal or buffer to a length-carried string slot.
 static LangSlot MkStr(LangModuleApi *api, const char *s) { return api->MakeString(api, s, strlen(s)); }
+
+static void PtyEmitEventWin(LangModuleApi *api, const char *type, const std::string &details) {
+  const LangVmApi *vmApi = api->Vm(api);
+  if (vmApi != nullptr && vmApi->EmitEvent != nullptr) {
+    vmApi->EmitEvent(api, type, details.c_str());
+  }
+}
+
+static std::string WinProcWideToUtf8(const std::wstring &w) {
+  if (w.empty()) {
+    return "";
+  }
+  int len = WideCharToMultiByte(CP_UTF8, 0, w.data(), static_cast<int>(w.size()), nullptr, 0, nullptr, nullptr);
+  if (len <= 0) {
+    return "";
+  }
+  std::string out(static_cast<size_t>(len), '\0');
+  WideCharToMultiByte(CP_UTF8, 0, w.data(), static_cast<int>(w.size()), out.data(), len, nullptr, nullptr);
+  return out;
+}
 
 using lang::common::U8ToWide;
 
@@ -165,10 +187,30 @@ static void TerminateChild(LangModuleApi *api, void *obj) {
     WriteFile(inWrite, &ctrlC, 1, &written, nullptr);
   }
 
+  HANDLE job = GetHandleAttr(api, obj, "__hJob");
+  if (job != nullptr) {
+    TerminateJobObject(job, 1);
+  }
   DWORD r = WaitForSingleObject(hProcess, 2000);
   if (r != WAIT_OBJECT_0) {
     TerminateProcess(hProcess, 1);
     WaitForSingleObject(hProcess, 1000);
+  }
+  DWORD code = 0;
+  bool reaped = WaitForSingleObject(hProcess, 0) == WAIT_OBJECT_0 && GetExitCodeProcess(hProcess, &code);
+  PtyEmitEventWin(api, "process_signal", "{\"pid\":" + std::to_string(childPid) + ",\"signal\":9,\"pty\":true}");
+  if (reaped) {
+    PtyEmitEventWin(api, "process_exit",
+                    "{\"pid\":" + std::to_string(childPid) +
+                      ",\"exitCode\":" + std::to_string(static_cast<long>(code)) + ",\"source\":\"terminate\"}");
+  } else {
+    PtyEmitEventWin(api, "process_reap_failed", "{\"pid\":" + std::to_string(childPid) + "}");
+  }
+  {
+    const LangVmApi *vmApi = api->Vm(api);
+    if (vmApi != nullptr && vmApi->UnregisterManagedProcess != nullptr) {
+      vmApi->UnregisterManagedProcess(api, childPid);
+    }
   }
   api->Set(api, ObjSlot(obj), api->MakeString(api, "__childPid", strlen("__childPid")), api->MakeInt(api, -1),
            LANG_SET_PUT);
@@ -207,10 +249,35 @@ LangSlot PtySpawn(LangModuleApi *api, void *data, const LangSlot *args, int argc
     return api->MakeVoid(api);
   }
 
+  ProcessLaunchOptions opts;
+  if (argc > nextArg) {
+    if (!ParseProcessOptions(api, args[nextArg], &opts)) {
+      return api->MakeVoid(api);
+    }
+    ++nextArg;
+  }
+  if (argc > nextArg) {
+    RaiseErr(api, "TypeError", "pty.spawn: too many arguments");
+    return api->MakeVoid(api);
+  }
+
   std::vector<std::string> argv;
   if (BuildArgvFromList(api, &args[0], argv) != 0) {
     RaiseErr(api, "TypeError", "pty.spawn: argv must be a non-empty array of strings");
     return api->MakeVoid(api);
+  }
+  if (opts.shell) {
+    std::string command;
+    for (size_t i = 0; i < argv.size(); ++i) {
+      if (i > 0) {
+        command += " ";
+      }
+      command += QuoteArg(argv[i]);
+    }
+    argv.clear();
+    argv.push_back("cmd.exe");
+    argv.push_back("/c");
+    argv.push_back(command);
   }
   std::string cmdline = BuildCommandLine(argv);
 
@@ -290,9 +357,76 @@ LangSlot PtySpawn(LangModuleApi *api, void *data, const LangSlot *args, int argc
     return api->MakeVoid(api);
   }
 
+  // A governed run hands a child only the host variables it may read.
+  const std::function<bool(const std::string &)> inheritFilter = MakeEnvInheritFilter(api);
+  bool envFiltered = false;
+  std::vector<std::wstring> envEntries;
+  if (!opts.clearEnv) {
+    LPWCH block = GetEnvironmentStringsW();
+    if (block != nullptr) {
+      for (const wchar_t *p = block; *p != L'\0'; p += wcslen(p) + 1) {
+        std::wstring entry(p);
+        if (!entry.empty() && entry[0] == L'=') {
+          continue;
+        }
+        size_t eq = entry.find(L'=');
+        std::string name = WinProcWideToUtf8(eq == std::wstring::npos ? entry : entry.substr(0, eq));
+        bool overridden = false;
+        for (const auto &kv : opts.env) {
+          if (kv.first == name) {
+            overridden = true;
+            break;
+          }
+        }
+        if (!overridden && (!inheritFilter || inheritFilter(name))) {
+          envEntries.push_back(entry);
+        } else if (!overridden) {
+          envFiltered = true;
+        }
+      }
+      FreeEnvironmentStringsW(block);
+    }
+  }
+  for (const auto &kv : opts.env) {
+    envEntries.push_back(U8ToWide(kv.first + "=" + kv.second));
+  }
+  // The inherited policy channel survives an explicit environment block.
+  {
+    const char *inherited = std::getenv(kInheritedPolicyEnvName);
+    if (inherited != nullptr && inherited[0] != '\0') {
+      const std::wstring prefix = U8ToWide(std::string(kInheritedPolicyEnvName) + "=");
+      const std::wstring entry = U8ToWide(std::string(kInheritedPolicyEnvName) + "=" + inherited);
+      bool present = false;
+      for (std::wstring &envEntry : envEntries) {
+        if (envEntry.compare(0, prefix.size(), prefix) == 0) {
+          envEntry = entry;
+          present = true;
+        }
+      }
+      if (!present) {
+        envEntries.push_back(entry);
+      }
+    }
+  }
+  std::sort(envEntries.begin(), envEntries.end());
+  std::vector<wchar_t> envBlock;
+  for (const auto &entry : envEntries) {
+    envBlock.insert(envBlock.end(), entry.begin(), entry.end());
+    envBlock.push_back(L'\0');
+  }
+  if (envBlock.empty()) {
+    envBlock.push_back(L'\0');
+  }
+  envBlock.push_back(L'\0');
   std::wstring wcmdline = U8ToWide(cmdline.c_str());
-  BOOL ok = CreateProcessW(nullptr, const_cast<wchar_t *>(wcmdline.c_str()), nullptr, nullptr, FALSE,
-                           EXTENDED_STARTUPINFO_PRESENT, nullptr, nullptr, &si.StartupInfo, &pi);
+  std::wstring wcwd = opts.cwd.empty() ? std::wstring() : U8ToWide(opts.cwd.c_str());
+  DWORD creationFlags = EXTENDED_STARTUPINFO_PRESENT | CREATE_SUSPENDED;
+  if (opts.newProcessGroup) {
+    creationFlags |= CREATE_NEW_PROCESS_GROUP;
+  }
+  BOOL ok = CreateProcessW(nullptr, const_cast<wchar_t *>(wcmdline.c_str()), nullptr, nullptr, FALSE, creationFlags,
+                           (opts.clearEnv || !opts.env.empty() || envFiltered) ? envBlock.data() : nullptr,
+                           opts.cwd.empty() ? nullptr : wcwd.c_str(), &si.StartupInfo, &pi);
   if (!ok) {
     CloseHandle(inRead);
     CloseHandle(inWrite);
@@ -304,6 +438,14 @@ LangSlot PtySpawn(LangModuleApi *api, void *data, const LangSlot *args, int argc
     RaiseErr(api, "RuntimeError", "pty.spawn: CreateProcess failed");
     return api->MakeVoid(api);
   }
+  HANDLE job = CreateJobObjectW(nullptr, nullptr);
+  if (job != nullptr) {
+    JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits{};
+    limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+    SetInformationJobObject(job, JobObjectExtendedLimitInformation, &limits, sizeof(limits));
+    AssignProcessToJobObject(job, pi.hProcess);
+  }
+  ResumeThread(pi.hThread);
 
   CloseHandle(inRead);
   CloseHandle(outWrite);
@@ -342,6 +484,29 @@ LangSlot PtySpawn(LangModuleApi *api, void *data, const LangSlot *args, int argc
   SetHandleAttr(api, obj.value.objVal, "__inWrite", inWrite);
   SetHandleAttr(api, obj.value.objVal, "__outRead", outRead);
   SetHandleAttr(api, obj.value.objVal, "__hProcess", pi.hProcess);
+  SetHandleAttr(api, obj.value.objVal, "__hJob", job);
+  {
+    const LangVmApi *vmApi = api->Vm(api);
+    if (vmApi != nullptr && vmApi->RegisterManagedProcess != nullptr) {
+      vmApi->RegisterManagedProcess(api, static_cast<long>(pi.dwProcessId), 0);
+    }
+    std::string details = "{\"pid\":" + std::to_string(static_cast<long>(pi.dwProcessId)) + ",\"exe\":\"" +
+                          WinProcWideToUtf8(U8ToWide(argv[0])) + "\",\"pty\":true,\"group\":true}";
+    PtyEmitEventWin(api, "process_spawn", details);
+  }
+  if (opts.timeoutMs > 0) {
+    HANDLE dupProc = nullptr;
+    if (DuplicateHandle(GetCurrentProcess(), pi.hProcess, GetCurrentProcess(), &dupProc, 0, FALSE,
+                        DUPLICATE_SAME_ACCESS)) {
+      int timeoutMs = opts.timeoutMs;
+      std::thread([dupProc, timeoutMs]() {
+        if (WaitForSingleObject(dupProc, static_cast<DWORD>(timeoutMs)) == WAIT_TIMEOUT) {
+          TerminateProcess(dupProc, 1);
+        }
+        CloseHandle(dupProc);
+      }).detach();
+    }
+  }
   api->Set(api, ObjSlot(obj.value.objVal), api->MakeString(api, "__childPid", strlen("__childPid")),
            api->MakeInt(api, static_cast<long>(pi.dwProcessId)), LANG_SET_PUT);
   api->Set(api, ObjSlot(obj.value.objVal), api->MakeString(api, "__rows", strlen("__rows")), api->MakeInt(api, rows),
@@ -980,12 +1145,15 @@ static void CloseHandles(LangModuleApi *api, void *obj) {
   if (h != nullptr) CloseHandle(h);
   h = GetHandleAttr(api, obj, "__hProcess");
   if (h != nullptr) CloseHandle(h);
+  h = GetHandleAttr(api, obj, "__hJob");
+  if (h != nullptr) CloseHandle(h);
   HPCON hpc = static_cast<HPCON>(GetHandleAttr(api, obj, "__hpc"));
   if (hpc != nullptr) ClosePseudoConsole(hpc);
 
   SetHandleAttr(api, obj, "__inWrite", nullptr);
   SetHandleAttr(api, obj, "__outRead", nullptr);
   SetHandleAttr(api, obj, "__hProcess", nullptr);
+  SetHandleAttr(api, obj, "__hJob", nullptr);
   SetHandleAttr(api, obj, "__hpc", nullptr);
 }
 

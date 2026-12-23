@@ -569,6 +569,12 @@ static int64_t FsWriteBudget(LangModuleApi *api) {
 // returns right after the call, so an over-budget write never happens.
 static void RaiseFsWriteBudgetExceeded(LangModuleApi *api, const char *what) {
   std::string msg = std::string(what) + ": fs write size exceeds the budget (--max-fs-bytes)";
+  const LangVmApi *vmApi = api->Vm(api);
+  if (vmApi != nullptr && vmApi->EmitEvent != nullptr) {
+    std::string details = std::string("{\"kind\":\"fs\",\"operation\":\"") + (what != nullptr ? what : "") +
+                          "\",\"limit\":" + std::to_string(FsWriteBudget(api)) + "}";
+    vmApi->EmitEvent(api, "budget_exceeded", details.c_str());
+  }
   LangSlot kindVal = MkStr(api, "fs");
   const char *names[] = {"kind"};
   RaiseErrEx(api, "BudgetExceededError", msg.c_str(), names, &kindVal, 1);

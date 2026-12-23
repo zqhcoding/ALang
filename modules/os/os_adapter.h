@@ -12,10 +12,16 @@ LangSlot OsUnsetenv(LangModuleApi *api, void *data, const LangSlot *args, int ar
 LangSlot OsSystem(LangModuleApi *api, void *data, const LangSlot *args, int argc);
 LangSlot OsPopen(LangModuleApi *api, void *data, const LangSlot *args, int argc);
 LangSlot OsSpawn(LangModuleApi *api, void *data, const LangSlot *args, int argc);
+LangSlot OsSpawnProcess(LangModuleApi *api, void *data, const LangSlot *args, int argc);
 
-// Shared spawn argv walk: returns false after throwing
-// TypeError for a non-list, empty, or non-string-element argv.
-bool BuildSpawnArgv(LangModuleApi *api, const LangSlot *args, int argc, std::vector<std::string> &argv);
+// Shared spawn argv walk: returns false after throwing TypeError for a
+// non-list, non-string-element, or embedded-NUL argv. `what` names the
+// entry point in the error text ("spawn" or "spawnProcess"). `allowEmpty`
+// marks the exe-prepended contract (spawnProcess) where the empty list is
+// the no-argument call; legacy os.spawn's list is the full argv and must
+// be non-empty.
+bool BuildSpawnArgv(LangModuleApi *api, const LangSlot *args, int argc, std::vector<std::string> &argv,
+                    const char *what, bool allowEmpty);
 
 // Windows spawn implementation (os_adapter_win.cc); POSIX OsSpawn dispatches
 // here so the primitive's surface stays single-entry.

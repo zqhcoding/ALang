@@ -3,6 +3,7 @@
 #include "blocking_queue.h"
 #include "coro_completion.h"
 #include "utf8_util.h"
+#include "process_options.h"
 
 #ifdef _WIN32
 using lang::common::U8ToWide;
@@ -17,6 +18,10 @@ using lang::common::U8ToWide;
 #include <string>
 #include <vector>
 #include <mutex>
+#include <algorithm>
+#include <map>
+#include <memory>
+#include <atomic>
 #include <chrono>
 #include <thread>
 #include <filesystem>
@@ -70,6 +75,47 @@ static LangSlot NewFn(LangModuleApi *api, LangNativeFunc func, void *data, int a
     return api->MakeVoid(api);
   }
   return out;
+}
+
+static std::string OsProcJsonArray(const std::vector<std::string> &items);
+static std::string OsProcJsonEscape(const std::string &s);
+static void OsProcEmit(LangModuleApi *api, const char *type, const std::string &details);
+
+static void OsShellEmitSpawn(LangModuleApi *api, const std::string &cmd, const char *source) {
+  const char *shell =
+#ifdef _WIN32
+    "cmd.exe";
+#else
+    "/bin/sh";
+#endif
+  std::string details = "{\"exe\":\"" + OsProcJsonEscape(shell) + "\",\"argv\":" + OsProcJsonArray({shell, "-c", cmd}) +
+                        ",\"source\":\"" + std::string(source) + "\"}";
+  OsProcEmit(api, "process_spawn", details);
+}
+
+static void OsShellEmitExit(LangModuleApi *api, long code, const char *source) {
+  OsProcEmit(api, "process_exit",
+             "{\"exitCode\":" + std::to_string(code) + ",\"source\":\"" + std::string(source) + "\"}");
+}
+
+// Exit code of a shell command from the status pclose reports: the low byte
+// for a normal exit, 128 + the signal number for a signal death, -1 when the
+// status itself could not be collected.
+static long OsShellExitCode(int status) {
+#ifdef _WIN32
+  return static_cast<long>(status);
+#else
+  if (status == -1) {
+    return -1;
+  }
+  if (WIFEXITED(status)) {
+    return WEXITSTATUS(status);
+  }
+  if (WIFSIGNALED(status)) {
+    return 128 + WTERMSIG(status);
+  }
+  return -1;
+#endif
 }
 
 // Borrows a raw Object pointer as a container slot for the Get/Set protocol
@@ -282,6 +328,18 @@ static void OsRejectNul(LangModuleApi *api, const char *what) {
   RaiseErr(api, "ValueError", msg.c_str());
 }
 
+// The inherited policy channel is read-only for the running script: a run
+// that received a policy baseline cannot rewrite or drop what its own
+// children will receive. Ordinary runs carry no channel and are unaffected.
+static bool OsRejectPolicyChannelWrite(LangModuleApi *api, const LangSlot &nameSlot) {
+  if (std::getenv(kInheritedPolicyEnvName) == nullptr || nameSlot.type != LANG_SLOT_STRING ||
+      nameSlot.value.strVal == nullptr || strcmp(nameSlot.value.strVal, kInheritedPolicyEnvName) != 0) {
+    return false;
+  }
+  RaiseErr(api, "PermissionError", "the inherited policy options are read-only for this run");
+  return true;
+}
+
 // Expand a leading ~ or ~user prefix to the matching home directory (HOME /
 // USERPROFILE, or the passwd database for ~user). The path gate judges the
 // expanded form, so the os module must hand the syscall the same string:
@@ -344,6 +402,9 @@ LangSlot OsSetenv(LangModuleApi *api, void *data, const LangSlot *args, int argc
     RaiseErr(api, "ValueError", "setEnv: variable name must not be empty");
     return api->MakeVoid(api);
   }
+  if (OsRejectPolicyChannelWrite(api, args[0])) {
+    return api->MakeVoid(api);
+  }
 #ifdef _WIN32
   bool ok = _putenv_s(args[0].value.strVal, args[1].value.strVal) == 0;
   if (ok) {
@@ -381,6 +442,9 @@ LangSlot OsUnsetenv(LangModuleApi *api, void *data, const LangSlot *args, int ar
     RaiseErr(api, "ValueError", "unsetEnv: variable name must not be empty");
     return api->MakeVoid(api);
   }
+  if (OsRejectPolicyChannelWrite(api, args[0])) {
+    return api->MakeVoid(api);
+  }
 #ifdef _WIN32
   bool ok = _putenv_s(args[0].value.strVal, "") == 0;
   if (ok) {
@@ -412,6 +476,7 @@ LangSlot OsSystem(LangModuleApi *api, void *data, const LangSlot *args, int argc
     }
     LangSlot result = api->MakeInt(api, resultInt);
     OsAsyncContextFree(ctx);
+    OsShellEmitExit(api, resultInt, "system");
     return result;
   }
 
@@ -431,6 +496,7 @@ LangSlot OsSystem(LangModuleApi *api, void *data, const LangSlot *args, int argc
   // defensive bracket for executor contexts.
   if (api->Coro(api)->Frame(api) == nullptr) {
     int result;
+    OsShellEmitSpawn(api, args[0].value.strVal, "system");
     api->Vm(api)->BeginNativeWait(api);
 #ifdef _WIN32
     ConsoleModeGuard consoleModeGuard;
@@ -458,10 +524,12 @@ LangSlot OsSystem(LangModuleApi *api, void *data, const LangSlot *args, int argc
     }
 #endif
     api->Vm(api)->EndNativeWait(api);
+    OsShellEmitExit(api, static_cast<long>(result), "system");
     return api->MakeInt(api, static_cast<long>(result));
   }
 
   // First call: create context, dispatch to background thread, yield
+  OsShellEmitSpawn(api, args[0].value.strVal, "system");
   OsAsyncContext *ctx = OsAsyncContextNew();
   ctx->langCoro = api->Coro(api)->Frame(api);
   ctx->langApi = api;
@@ -514,6 +582,11 @@ LangSlot OsPopen(LangModuleApi *api, void *data, const LangSlot *args, int argc)
   // Resume: extract result string and return (strict UTF-8 validated)
   if (api->Coro(api)->ResumeContext(api) != nullptr) {
     OsAsyncContext *ctx = (OsAsyncContext *)api->Coro(api)->ResumeContext(api);
+    // The command has run to completion once its output buffer exists; its
+    // exit is recorded before any output-validation refusal is raised.
+    if (ctx->resultStr != nullptr) {
+      OsShellEmitExit(api, ctx->resultInt, "popen");
+    }
     if (ctx->errorMsg != nullptr) {
       // Typed resume error: ProcessError with .exitCode/.cmd, or
       // ValueError(.position) for invalid UTF-8 output.
@@ -585,6 +658,7 @@ LangSlot OsPopen(LangModuleApi *api, void *data, const LangSlot *args, int argc)
   // full lifetime - native wait point across the syscall span, no module-API
   // calls inside (the error paths End first).
   if (api->Coro(api)->Frame(api) == nullptr) {
+    OsShellEmitSpawn(api, args[0].value.strVal, "popen");
     api->Vm(api)->BeginNativeWait(api);
 #ifdef _WIN32
     ConsoleModeGuard consoleModeGuard;
@@ -611,7 +685,7 @@ LangSlot OsPopen(LangModuleApi *api, void *data, const LangSlot *args, int argc)
       output.append(buf, nread);
     }
 #ifdef _WIN32
-    _pclose(fp);
+    const long exitCode = OsShellExitCode(_pclose(fp));
     // If output is not valid UTF-8, convert from system ANSI code page.
     if (!lang::common::IsValidUtf8(output.data(), output.size())) {
       int wlen = MultiByteToWideChar(CP_ACP, 0, output.data(), static_cast<int>(output.size()), nullptr, 0);
@@ -627,9 +701,10 @@ LangSlot OsPopen(LangModuleApi *api, void *data, const LangSlot *args, int argc)
       }
     }
 #else
-    pclose(fp);
+    const long exitCode = OsShellExitCode(pclose(fp));
 #endif
     api->Vm(api)->EndNativeWait(api);
+    OsShellEmitExit(api, exitCode, "popen");
     if (output.find('\0') != std::string::npos) {
       RaiseErr(api, "ValueError", "popen: command output contains NUL bytes (use popenBytes)");
       return api->MakeString(api, "", 0);
@@ -642,6 +717,7 @@ LangSlot OsPopen(LangModuleApi *api, void *data, const LangSlot *args, int argc)
   }
 
   // First call: create context, dispatch to background thread, yield
+  OsShellEmitSpawn(api, args[0].value.strVal, "popen");
   OsAsyncContext *ctx = OsAsyncContextNew();
   ctx->langCoro = api->Coro(api)->Frame(api);
   ctx->langApi = api;
@@ -680,9 +756,9 @@ LangSlot OsPopen(LangModuleApi *api, void *data, const LangSlot *args, int argc)
           output.append(buf, nread);
         }
 #ifdef _WIN32
-        oc->resultInt = static_cast<long>(_pclose(fp));
+        oc->resultInt = OsShellExitCode(_pclose(fp));
 #else
-        oc->resultInt = static_cast<long>(pclose(fp));
+        oc->resultInt = OsShellExitCode(pclose(fp));
 #endif
         oc->resultStrLen = static_cast<int>(output.size());
         oc->resultStr = (char *)malloc(output.size() + 1);
@@ -721,6 +797,9 @@ LangSlot OsPopenBytes(LangModuleApi *api, void *data, const LangSlot *args, int 
   // Resume: extract raw bytes and return (no decode)
   if (api->Coro(api)->ResumeContext(api) != nullptr) {
     OsAsyncContext *ctx = (OsAsyncContext *)api->Coro(api)->ResumeContext(api);
+    if (ctx->resultStr != nullptr) {
+      OsShellEmitExit(api, ctx->resultInt, "popenBytes");
+    }
     if (ctx->errorMsg != nullptr) {
       // Typed resume error: ProcessError with .exitCode/.cmd. Mirrors
       // OsPopen's resume path.
@@ -772,6 +851,7 @@ LangSlot OsPopenBytes(LangModuleApi *api, void *data, const LangSlot *args, int 
   // across the popen+drain+pclose span, no module-API calls inside; the
   // error path Ends first).
   if (api->Coro(api)->Frame(api) == nullptr) {
+    OsShellEmitSpawn(api, args[0].value.strVal, "popenBytes");
     api->Vm(api)->BeginNativeWait(api);
 #ifdef _WIN32
     ConsoleModeGuard consoleModeGuard;
@@ -798,15 +878,17 @@ LangSlot OsPopenBytes(LangModuleApi *api, void *data, const LangSlot *args, int 
       output.append(buf, nread);
     }
 #ifdef _WIN32
-    _pclose(fp);
+    const long exitCode = OsShellExitCode(_pclose(fp));
 #else
-    pclose(fp);
+    const long exitCode = OsShellExitCode(pclose(fp));
 #endif
     api->Vm(api)->EndNativeWait(api);
+    OsShellEmitExit(api, exitCode, "popenBytes");
     return api->MakeBytes(api, output.data(), output.size());
   }
 
   // First call: create context, dispatch to background thread, yield
+  OsShellEmitSpawn(api, args[0].value.strVal, "popenBytes");
   OsAsyncContext *ctx = OsAsyncContextNew();
   ctx->langCoro = api->Coro(api)->Frame(api);
   ctx->langApi = api;
@@ -844,9 +926,9 @@ LangSlot OsPopenBytes(LangModuleApi *api, void *data, const LangSlot *args, int 
           output.append(buf, nread);
         }
 #ifdef _WIN32
-        oc->resultInt = static_cast<long>(_pclose(fp));
+        oc->resultInt = OsShellExitCode(_pclose(fp));
 #else
-        oc->resultInt = static_cast<long>(pclose(fp));
+        oc->resultInt = OsShellExitCode(pclose(fp));
 #endif
         oc->resultStrLen = static_cast<int>(output.size());
         oc->resultStr = (char *)malloc(output.size() + 1);
@@ -940,7 +1022,26 @@ static LangSlot OsSlotFromPath(LangModuleApi *api, const std::filesystem::path &
 
 static bool OsResolveTempBase(LangModuleApi *api, std::filesystem::path &out) {
   std::error_code ec;
-  std::filesystem::path base = std::filesystem::temp_directory_path(ec);
+  std::filesystem::path base;
+  const LangVmApi *vmApi = api->Vm(api);
+  const char *configuredRoot = nullptr;
+  if (vmApi != nullptr && vmApi->GetTempRoot != nullptr) {
+    configuredRoot = vmApi->GetTempRoot(api);
+  }
+  if (configuredRoot != nullptr && configuredRoot[0] != '\0') {
+    base = std::filesystem::u8path(configuredRoot);
+    if (!std::filesystem::exists(base, ec)) {
+      std::filesystem::create_directories(base, ec);
+    }
+    if (ec || !std::filesystem::is_directory(base, ec) || ec) {
+      RaiseOsErrnoError(api, "OSError", "tmpDir: cannot prepare the configured temporary directory",
+                        ec ? ec.value() : ENOENT);
+      return false;
+    }
+    base = std::filesystem::weakly_canonical(base, ec);
+  } else {
+    base = std::filesystem::temp_directory_path(ec);
+  }
   if (ec || base.empty()) {
     RaiseOsErrnoError(api, "OSError", "tmpDir: cannot resolve the system temporary directory",
                       ec ? ec.value() : ENOENT);
@@ -973,7 +1074,8 @@ static bool OsTmpPrefixArg(LangModuleApi *api, const LangSlot *args, int argc, s
       return false;
     }
     prefix = args[0].value.strVal;
-    if (prefix.find('/') != std::string::npos || prefix.find('\\') != std::string::npos) {
+    if (prefix.find('/') != std::string::npos || prefix.find('\\') != std::string::npos || prefix == "." ||
+        prefix == "..") {
       RaiseErr(api, "ValueError", "mkTmpDir/mkTmpFile prefix must not contain path separators");
       return false;
     }
@@ -981,7 +1083,11 @@ static bool OsTmpPrefixArg(LangModuleApi *api, const LangSlot *args, int argc, s
   return true;
 }
 
-static uint64_t OsTmpRandom64() {
+static uint64_t OsTmpRandom64(LangModuleApi *api) {
+  const LangVmApi *vmApi = api->Vm(api);
+  if (vmApi != nullptr && vmApi->NextRandomU64 != nullptr) {
+    return vmApi->NextRandomU64(api);
+  }
   std::random_device rd;
   return (static_cast<uint64_t>(rd()) << 32) ^ rd();
 }
@@ -1005,7 +1111,7 @@ LangSlot OsMkTmpDir(LangModuleApi *api, void *data, const LangSlot *args, int ar
   if (!OsResolveTempBase(api, base)) {
     return api->MakeVoid(api);
   }
-  std::mt19937_64 gen(OsTmpRandom64());
+  std::mt19937_64 gen(OsTmpRandom64(api));
   for (int attempt = 0; attempt < 64; ++attempt) {
     char suffix[24];
     std::snprintf(suffix, sizeof(suffix), "%016llx", (unsigned long long)(gen() ^ attempt));
@@ -1042,7 +1148,7 @@ LangSlot OsMkTmpFile(LangModuleApi *api, void *data, const LangSlot *args, int a
   if (!OsResolveTempBase(api, base)) {
     return api->MakeVoid(api);
   }
-  std::mt19937_64 gen(OsTmpRandom64());
+  std::mt19937_64 gen(OsTmpRandom64(api));
   for (int attempt = 0; attempt < 64; ++attempt) {
     char suffix[24];
     std::snprintf(suffix, sizeof(suffix), "%016llx", (unsigned long long)(gen() ^ attempt));
@@ -1384,11 +1490,6 @@ LangSlot OsKill(LangModuleApi *api, void *data, const LangSlot *args, int argc) 
   if (argc >= 2) {
     sig = args[1].value.intVal;
   }
-  // The kernel takes pid_t/int (32-bit). An int64 spelling outside that
-  // range would silently narrow to a DIFFERENT target: 2^32-1 truncates to
-  // -1 (the every-process-owned-by-user broadcast), 2^32 truncates to 0
-  // (the caller's whole process group), 2^31 truncates to INT32_MIN. Refuse
-  // out-of-range spellings outright.
   if (pid < INT32_MIN || pid > INT32_MAX) {
     RaiseErr(api, "ValueError", "kill: pid out of range (the kernel takes a 32-bit process id)");
     return api->MakeVoid(api);
@@ -1397,10 +1498,16 @@ LangSlot OsKill(LangModuleApi *api, void *data, const LangSlot *args, int argc) 
     RaiseErr(api, "ValueError", "kill: signal out of range (the kernel takes a 32-bit signal number)");
     return api->MakeVoid(api);
   }
-  if (pid <= 0) {
-    // pid 0 (own process group) and negative pids (interpreted as process
-    // groups, -1 as every signalable process of the user) broadcast beyond
-    // the named target; process-group semantics are not exposed here.
+  // pid 0 (own process group) and negative pids (interpreted as process
+  // groups, -1 as every signalable process of the user) broadcast beyond the
+  // named target; process-group semantics are not exposed here. The one
+  // exception is a governed run signaling the process group of a child it
+  // created: the call boundary has already authorized that target.
+  const LangVmApi *vmApi = api->Vm(api);
+  const bool managedGroup = pid < 0 && pid != -1 && vmApi != nullptr && vmApi->IsGovernedRun != nullptr &&
+                            vmApi->IsGovernedRun(api) != 0 && vmApi->IsManagedProcess != nullptr &&
+                            vmApi->IsManagedProcess(api, static_cast<long>(-pid)) != 0;
+  if (pid <= 0 && !managedGroup) {
     RaiseErr(api, "ValueError", "kill: pid must be a positive process id (process-group forms are not available)");
     return api->MakeVoid(api);
   }
@@ -1414,6 +1521,12 @@ LangSlot OsKill(LangModuleApi *api, void *data, const LangSlot *args, int argc) 
       RaiseOsErrnoError(api, "OSError", "kill: failed to send signal", err);
     }
     return api->MakeVoid(api);
+  }
+  if (sig != 0) {
+    if (vmApi != nullptr && vmApi->EmitEvent != nullptr) {
+      std::string details = "{\"pid\":" + std::to_string(pid) + ",\"signal\":" + std::to_string(sig) + "}";
+      vmApi->EmitEvent(api, "process_signal", details.c_str());
+    }
   }
   return api->MakeVoid(api);
 #endif
@@ -1487,6 +1600,16 @@ LangSlot OsSleep(LangModuleApi *api, void *data, const LangSlot *args, int argc)
   }
 
   if (api->Coro(api)->Frame(api) == nullptr) {
+    const LangVmApi *vmApi = api->Vm(api);
+    if (vmApi != nullptr && vmApi->IsVirtualClock != nullptr && vmApi->IsVirtualClock(api) != 0 &&
+        vmApi->WaitVirtualMs != nullptr) {
+      uint64_t ms = static_cast<uint64_t>(secs * 1000.0 + 0.5);
+      if (ms == 0) {
+        ms = 1;
+      }
+      vmApi->WaitVirtualMs(api, ms);
+      return api->MakeVoid(api);
+    }
     // Finalizer/embedder sleep: a wait-point bracket for executor contexts
     // (no-op inside a running collect and off executors).
     api->Vm(api)->BeginNativeWait(api);
@@ -1576,6 +1699,72 @@ static double OsSpawnNowMs(void) {
     std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count());
 }
 
+static std::string OsProcJsonArray(const std::vector<std::string> &items) {
+  std::string out = "[";
+  for (size_t i = 0; i < items.size(); ++i) {
+    if (i > 0) {
+      out += ",";
+    }
+    out += "\"";
+    for (char c : items[i]) {
+      if (c == '"' || c == '\\') {
+        out += '\\';
+        out += c;
+      } else if (c == '\n') {
+        out += "\\n";
+      } else {
+        out += c;
+      }
+    }
+    out += "\"";
+  }
+  out += "]";
+  return out;
+}
+
+static std::string OsProcJsonEscape(const std::string &s) {
+  std::string out;
+  for (char c : s) {
+    if (c == '"' || c == '\\') {
+      out += '\\';
+      out += c;
+    } else if (c == '\n') {
+      out += "\\n";
+    } else {
+      out += c;
+    }
+  }
+  return out;
+}
+
+static void OsProcEmit(LangModuleApi *api, const char *type, const std::string &details) {
+  const LangVmApi *vmApi = api->Vm(api);
+  if (vmApi != nullptr && vmApi->EmitEvent != nullptr) {
+    vmApi->EmitEvent(api, type, details.c_str());
+  }
+}
+
+static std::mutex g_osProcAliveMutex;
+static std::map<long, std::shared_ptr<std::atomic<bool>>> g_osProcAlive;
+
+static std::shared_ptr<std::atomic<bool>> OsProcTrackAlive(long pid) {
+  auto state = std::make_shared<std::atomic<bool>>(true);
+  std::lock_guard<std::mutex> lock(g_osProcAliveMutex);
+  g_osProcAlive[pid] = state;
+  return state;
+}
+
+static void OsProcMarkDead(long pid, const std::shared_ptr<std::atomic<bool>> &state) {
+  if (state != nullptr) {
+    state->store(false, std::memory_order_release);
+  }
+  std::lock_guard<std::mutex> lock(g_osProcAliveMutex);
+  auto it = g_osProcAlive.find(pid);
+  if (it != g_osProcAlive.end() && (state == nullptr || it->second == state)) {
+    g_osProcAlive.erase(it);
+  }
+}
+
 // ========== os.spawn: bidirectional child pipes (SPIKE-A5 primitive) =======
 // One primitive for protocol IPC over child stdio (LSP JSON-RPC): spawn with
 // stdin/stdout pipes, non-blocking stdout drain, blocking stdin writes and a
@@ -1633,6 +1822,16 @@ static int SpawnProbeExit(LangModuleApi *api, void *obj) {
   api->Set(api, ObjSlot(obj), api->MakeString(api, "__exited", strlen("__exited")), api->MakeInt(api, 1), LANG_SET_PUT);
   api->Set(api, ObjSlot(obj), api->MakeString(api, "__exitCode", strlen("__exitCode")), api->MakeInt(api, code),
            LANG_SET_PUT);
+  OsProcMarkDead(static_cast<long>(childPid), nullptr);
+  {
+    const LangVmApi *vmApi = api->Vm(api);
+    if (vmApi != nullptr && vmApi->UnregisterManagedProcess != nullptr) {
+      vmApi->UnregisterManagedProcess(api, static_cast<long>(childPid));
+    }
+  }
+  OsProcEmit(api, "process_exit",
+             "{\"pid\":" + std::to_string(static_cast<long>(childPid)) + ",\"exitCode\":" + std::to_string(code) +
+               ",\"source\":\"spawn\"}");
   return code;
 }
 
@@ -1776,6 +1975,20 @@ static LangSlot SpawnWritePayload(LangModuleApi *api, void *self, const char *da
   return api->MakeVoid(api);
 }
 
+static void OsSpawnRecordExit(LangModuleApi *api, pid_t childPid, int code) {
+  if (childPid <= 0) {
+    return;
+  }
+  OsProcMarkDead(static_cast<long>(childPid), nullptr);
+  const LangVmApi *vmApi = api->Vm(api);
+  if (vmApi != nullptr && vmApi->UnregisterManagedProcess != nullptr) {
+    vmApi->UnregisterManagedProcess(api, static_cast<long>(childPid));
+  }
+  OsProcEmit(api, "process_exit",
+             "{\"pid\":" + std::to_string(static_cast<long>(childPid)) + ",\"exitCode\":" + std::to_string(code) +
+               ",\"source\":\"spawn\"}");
+}
+
 // The reaper: blocking waitpid with the dual-mode bracket.
 LangSlot OsSpawnWait(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   void *self = api->Receiver(api);
@@ -1788,11 +2001,17 @@ LangSlot OsSpawnWait(LangModuleApi *api, void *data, const LangSlot *args, int a
     OsAsyncContext *ctx = (OsAsyncContext *)api->Coro(api)->ResumeContext(api);
     if (ctx->errorMsg != nullptr) {
       std::string msg(ctx->errorMsg);
+      int reapErr = ctx->errnoVal;
+      pid_t failedPid = static_cast<pid_t>(ctx->fd);
       OsAsyncContextFree(ctx);
+      OsProcEmit(
+        api, "process_reap_failed",
+        "{\"pid\":" + std::to_string(static_cast<long>(failedPid)) + ",\"errno\":" + std::to_string(reapErr) + "}");
       RaiseErr(api, "OSError", msg.c_str());
       return api->MakeInt(api, -1);
     }
     int code = static_cast<int>(ctx->resultInt);
+    pid_t childPid = static_cast<pid_t>(ctx->fd);
     OsAsyncContextFree(ctx);
     api->Set(api, ObjSlot(self), api->MakeString(api, "__childPid", strlen("__childPid")), api->MakeInt(api, -1),
              LANG_SET_PUT);
@@ -1800,6 +2019,7 @@ LangSlot OsSpawnWait(LangModuleApi *api, void *data, const LangSlot *args, int a
              LANG_SET_PUT);
     api->Set(api, ObjSlot(self), api->MakeString(api, "__exitCode", strlen("__exitCode")), api->MakeInt(api, code),
              LANG_SET_PUT);
+    OsSpawnRecordExit(api, childPid, code);
     SpawnCloseFds(api, self);
     return api->MakeInt(api, code);
   }
@@ -1833,6 +2053,7 @@ LangSlot OsSpawnWait(LangModuleApi *api, void *data, const LangSlot *args, int a
              LANG_SET_PUT);
     api->Set(api, ObjSlot(self), api->MakeString(api, "__exitCode", strlen("__exitCode")), api->MakeInt(api, code),
              LANG_SET_PUT);
+    OsSpawnRecordExit(api, childPid, code);
     SpawnCloseFds(api, self);
     return api->MakeInt(api, code);
   }
@@ -1853,6 +2074,7 @@ LangSlot OsSpawnWait(LangModuleApi *api, void *data, const LangSlot *args, int a
         } while (r == -1 && errno == EINTR);
         if (r != static_cast<pid_t>(oc->fd)) {
           oc->errorMsg = strdup("spawn.wait: waitpid failed");
+          oc->errnoVal = errno;
           return;
         }
         oc->resultInt = WIFEXITED(status) ? WEXITSTATUS(status) : (WIFSIGNALED(status) ? 128 + WTERMSIG(status) : -1);
@@ -2028,6 +2250,7 @@ LangSlot OsSpawnFinalize(LangModuleApi *api, void *data, const LangSlot *args, i
   if (childPid > 0) {
     int probed = SpawnProbeExit(api, obj);
     if (probed < 0) {
+      kill(-childPid, SIGTERM);
       kill(childPid, SIGTERM);
       double deadline = OsSpawnNowMs() + 1000.0;
       int status = 0;
@@ -2045,6 +2268,7 @@ LangSlot OsSpawnFinalize(LangModuleApi *api, void *data, const LangSlot *args, i
         nanosleep(&ts, nullptr);
       }
       if (!reaped) {
+        kill(-childPid, SIGKILL);
         kill(childPid, SIGKILL);
         do {
           pid_t r = waitpid(childPid, &status, 0);
@@ -2053,6 +2277,13 @@ LangSlot OsSpawnFinalize(LangModuleApi *api, void *data, const LangSlot *args, i
           }
           break;
         } while (true);
+      }
+      OsProcMarkDead(static_cast<long>(childPid), nullptr);
+      {
+        const LangVmApi *vmApi = api->Vm(api);
+        if (vmApi != nullptr && vmApi->UnregisterManagedProcess != nullptr) {
+          vmApi->UnregisterManagedProcess(api, static_cast<long>(childPid));
+        }
       }
       api->Set(api, ObjSlot(obj), api->MakeString(api, "__childPid", strlen("__childPid")), api->MakeInt(api, -1),
                LANG_SET_PUT);
@@ -2067,9 +2298,742 @@ LangSlot OsSpawnFinalize(LangModuleApi *api, void *data, const LangSlot *args, i
 }
 
 #endif  // _POSIX spawn block
-bool BuildSpawnArgv(LangModuleApi *api, const LangSlot *args, int argc, std::vector<std::string> &argv) {
+#ifndef _WIN32
+static std::string OsProcBuildEnvValue(const ProcessLaunchOptions &opts, const char *name) {
+  for (const auto &kv : opts.env) {
+    if (kv.first == name) {
+      return kv.second;
+    }
+  }
+  if (opts.clearEnv) {
+    return "";
+  }
+  const char *v = getenv(name);
+  return v != nullptr ? v : "";
+}
+
+static std::string OsProcResolveExecutable(const std::string &exe, const ProcessLaunchOptions &opts) {
+  if (exe.find('/') != std::string::npos) {
+    return exe;
+  }
+  std::string path = OsProcBuildEnvValue(opts, "PATH");
+  if (path.empty()) {
+    path = "/usr/bin:/bin";
+  }
+  size_t start = 0;
+  while (start <= path.size()) {
+    size_t end = path.find(':', start);
+    std::string dir = end == std::string::npos ? path.substr(start) : path.substr(start, end - start);
+    if (dir.empty()) {
+      dir = ".";
+    }
+    std::string candidate = dir + "/" + exe;
+    if (access(candidate.c_str(), X_OK) == 0) {
+      return candidate;
+    }
+    if (end == std::string::npos) {
+      break;
+    }
+    start = end + 1;
+  }
+  return exe;
+}
+
+static std::vector<std::string> OsProcBuildEnvStrings(const ProcessLaunchOptions &opts, LangModuleApi *api) {
+  std::vector<std::string> out;
+  if (!opts.clearEnv) {
+    extern char **environ;
+    for (char **e = environ; e != nullptr && *e != nullptr; ++e) {
+      std::string entry(*e);
+      size_t eq = entry.find('=');
+      std::string name = eq == std::string::npos ? entry : entry.substr(0, eq);
+      bool overridden = false;
+      for (const auto &kv : opts.env) {
+        if (kv.first == name) {
+          overridden = true;
+          break;
+        }
+      }
+      if (!overridden) {
+        out.push_back(entry);
+      }
+    }
+    // A governed run hands a child only the host variables it may read.
+    FilterInheritedEnv(out, MakeEnvInheritFilter(api));
+  }
+  for (const auto &kv : opts.env) {
+    out.push_back(kv.first + "=" + kv.second);
+  }
+  KeepInheritedPolicyEnv(out);
+  return out;
+}
+
+static long OsProcGetIntAttr(LangModuleApi *api, void *obj, const char *name, long def) {
+  LangSlot s = api->Get(api, ObjSlot(obj), api->MakeString(api, name, strlen(name)), LANG_READ_HAND_OUT);
+  return s.type == LANG_SLOT_INT ? static_cast<long>(s.value.intVal) : def;
+}
+
+static void OsProcSetIntAttr(LangModuleApi *api, void *obj, const char *name, long val) {
+  api->Set(api, ObjSlot(obj), api->MakeString(api, name, strlen(name)), api->MakeInt(api, val), LANG_SET_PUT);
+}
+
+static LangSlot OsSpawnProcessWait(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
+  (void)argc;
+  (void)data;
+  void *obj = api->Receiver(api);
+  long pid = OsProcGetIntAttr(api, obj, "__childPid", -1);
+  if (pid <= 0) {
+    return api->MakeInt(api, OsProcGetIntAttr(api, obj, "__exitCode", -1));
+  }
+  int status = 0;
+  long code = -1;
+  for (;;) {
+    pid_t r = waitpid(static_cast<pid_t>(pid), &status, 0);
+    if (r == -1 && errno == EINTR) {
+      continue;
+    }
+    if (r == -1) {
+      OsProcEmit(api, "process_reap_failed",
+                 "{\"pid\":" + std::to_string(pid) + ",\"errno\":" + std::to_string(errno) + "}");
+      break;
+    }
+    if (r == static_cast<pid_t>(pid)) {
+      code = WIFEXITED(status) ? WEXITSTATUS(status) : (WIFSIGNALED(status) ? -WTERMSIG(status) : -1);
+    }
+    break;
+  }
+  OsProcSetIntAttr(api, obj, "__childPid", -1);
+  OsProcSetIntAttr(api, obj, "__exitCode", code);
+  OsProcMarkDead(pid, nullptr);
+  const LangVmApi *vmApi = api->Vm(api);
+  if (vmApi != nullptr && vmApi->UnregisterManagedProcess != nullptr) {
+    vmApi->UnregisterManagedProcess(api, pid);
+  }
+  std::string details =
+    "{\"pid\":" + std::to_string(pid) + ",\"exitCode\":" + std::to_string(code) + ",\"source\":\"spawnProcess\"}";
+  OsProcEmit(api, "process_exit", details);
+  return api->MakeInt(api, code);
+}
+
+static LangSlot OsSpawnProcessKill(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
+  (void)data;
+  void *obj = api->Receiver(api);
+  long pid = OsProcGetIntAttr(api, obj, "__childPid", -1);
+  if (pid <= 0) {
+    return api->MakeVoid(api);
+  }
+  long sig = 15;
+  if (argc >= 1 && args[0].type == LANG_SLOT_INT) {
+    sig = static_cast<long>(args[0].value.intVal);
+  }
+  long pgid = OsProcGetIntAttr(api, obj, "__pgid", 0);
+  if (pgid > 0) {
+    kill(static_cast<pid_t>(-pgid), static_cast<int>(sig));
+  }
+  kill(static_cast<pid_t>(pid), static_cast<int>(sig));
+  OsProcEmit(api, "process_signal",
+             "{\"pid\":" + std::to_string(pid) + ",\"signal\":" + std::to_string(sig) + ",\"group\":true}");
+  return api->MakeVoid(api);
+}
+
+static LangSlot OsSpawnProcessPid(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
+  (void)data;
+  (void)args;
+  (void)argc;
+  void *obj = api->Receiver(api);
+  return api->MakeInt(api, OsProcGetIntAttr(api, obj, "__childPid", -1));
+}
+
+static LangSlot OsSpawnProcessClose(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
+  (void)data;
+  void *obj = api->Receiver(api);
+  long pid = OsProcGetIntAttr(api, obj, "__childPid", -1);
+  if (pid > 0) {
+    long pgid = OsProcGetIntAttr(api, obj, "__pgid", 0);
+    if (pgid > 0) {
+      kill(static_cast<pid_t>(-pgid), SIGTERM);
+    }
+    kill(static_cast<pid_t>(pid), SIGTERM);
+    int status = 0;
+    bool reaped = false;
+    for (int attempt = 0; attempt < 50; ++attempt) {
+      pid_t r = waitpid(static_cast<pid_t>(pid), &status, WNOHANG);
+      if (r == static_cast<pid_t>(pid)) {
+        reaped = true;
+        break;
+      }
+      if (r == -1 && errno != EINTR) {
+        OsProcEmit(api, "process_reap_failed",
+                   "{\"pid\":" + std::to_string(pid) + ",\"errno\":" + std::to_string(errno) + "}");
+        break;
+      }
+      std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    }
+    if (!reaped) {
+      if (pgid > 0) {
+        kill(static_cast<pid_t>(-pgid), SIGKILL);
+      }
+      kill(static_cast<pid_t>(pid), SIGKILL);
+      for (;;) {
+        pid_t r = waitpid(static_cast<pid_t>(pid), &status, 0);
+        if (r == -1 && errno == EINTR) {
+          continue;
+        }
+        if (r == static_cast<pid_t>(pid)) {
+          reaped = true;
+        }
+        break;
+      }
+    }
+    long code =
+      reaped && WIFEXITED(status) ? WEXITSTATUS(status) : (reaped && WIFSIGNALED(status) ? -WTERMSIG(status) : -1);
+    OsProcSetIntAttr(api, obj, "__childPid", -1);
+    OsProcSetIntAttr(api, obj, "__exitCode", code);
+    OsProcMarkDead(pid, nullptr);
+    const LangVmApi *vmApi = api->Vm(api);
+    if (vmApi != nullptr && vmApi->UnregisterManagedProcess != nullptr) {
+      vmApi->UnregisterManagedProcess(api, pid);
+    }
+    OsProcEmit(api, "process_signal", "{\"pid\":" + std::to_string(pid) + ",\"signal\":15,\"group\":true}");
+    OsProcEmit(api, "process_exit",
+               "{\"pid\":" + std::to_string(pid) + ",\"exitCode\":" + std::to_string(code) + ",\"source\":\"close\"}");
+  }
+  (void)args;
+  (void)argc;
+  return api->MakeVoid(api);
+}
+
+LangSlot OsSpawnProcess(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
+  (void)data;
+  if (argc < 1 || args[0].type != LANG_SLOT_STRING || args[0].value.strVal == nullptr) {
+    RaiseErr(api, "TypeError", "spawnProcess: executable must be a string");
+    return api->MakeVoid(api);
+  }
+  std::string exe(args[0].value.strVal, args[0].strLen != 0 ? args[0].strLen : strlen(args[0].value.strVal));
+  if (exe.find('\0') != std::string::npos) {
+    OsRejectNul(api, "spawnProcess: executable");
+    return api->MakeVoid(api);
+  }
+  std::vector<std::string> argv;
+  if (argc >= 2 && args[1].type != LANG_SLOT_VOID) {
+    if (!BuildSpawnArgv(api, &args[1], 1, argv, "spawnProcess", true)) {
+      return api->MakeVoid(api);
+    }
+  }
+  ProcessLaunchOptions opts;
+  if (argc >= 3 && args[2].type != LANG_SLOT_VOID) {
+    if (!ParseProcessOptions(api, args[2], &opts)) {
+      return api->MakeVoid(api);
+    }
+  }
+  if (argc > 3) {
+    RaiseErr(api, "TypeError", "spawnProcess takes at most 3 arguments");
+    return api->MakeVoid(api);
+  }
+  std::vector<std::string> childArgvStrings;
+  if (opts.shell) {
+    std::string command = exe;
+    for (const auto &a : argv) {
+      command += " " + a;
+    }
+    childArgvStrings = {"/bin/sh", "-c", command};
+    exe = "/bin/sh";
+  } else {
+    childArgvStrings.push_back(exe);
+    for (const auto &a : argv) {
+      childArgvStrings.push_back(a);
+    }
+  }
+  std::string resolvedExe = OsProcResolveExecutable(exe, opts);
+  std::vector<std::string> envStrings = OsProcBuildEnvStrings(opts, api);
+  std::vector<char *> envp;
+  envp.reserve(envStrings.size() + 1);
+  for (auto &e : envStrings) {
+    envp.push_back(const_cast<char *>(e.c_str()));
+  }
+  envp.push_back(nullptr);
+  std::vector<char *> childArgv;
+  childArgv.reserve(childArgvStrings.size() + 1);
+  for (auto &a : childArgvStrings) {
+    childArgv.push_back(const_cast<char *>(a.c_str()));
+  }
+  childArgv.push_back(nullptr);
+
+  const rlim_t childFsLimit = ChildFsSizeLimit(api);
+  pid_t pid = fork();
+  if (pid == -1) {
+    RaiseErr(api, "OSError", "spawnProcess: fork failed");
+    return api->MakeVoid(api);
+  }
+  if (pid == 0) {
+    if (opts.newProcessGroup) {
+      setsid();
+      setpgid(0, 0);
+    }
+    if (!opts.cwd.empty() && chdir(opts.cwd.c_str()) != 0) {
+      _exit(126);
+    }
+    if (!ApplyChildFsSizeLimit(childFsLimit)) {
+      _exit(126);
+    }
+    execve(resolvedExe.c_str(), childArgv.data(), envp.data());
+    _exit(127);
+  }
+  long pgid = opts.newProcessGroup ? static_cast<long>(pid) : 0;
+  if (opts.newProcessGroup) {
+    setpgid(pid, pid);
+  }
+  auto alive = OsProcTrackAlive(static_cast<long>(pid));
+  const LangVmApi *vmApi = api->Vm(api);
+  if (vmApi != nullptr && vmApi->RegisterManagedProcess != nullptr) {
+    vmApi->RegisterManagedProcess(api, static_cast<long>(pid), pgid);
+  }
+  uint64_t exeDigest = 1469598103934665603ULL;
+  for (unsigned char c : resolvedExe) {
+    exeDigest ^= c;
+    exeDigest *= 1099511628211ULL;
+  }
+  std::string details = "{\"pid\":" + std::to_string(static_cast<long>(pid)) + ",\"exe\":\"" +
+                        OsProcJsonEscape(resolvedExe) + "\",\"exeDigest\":\"" + std::to_string(exeDigest) +
+                        "\",\"argv\":" + OsProcJsonArray(childArgvStrings) +
+                        ",\"pty\":false,\"shell\":" + (opts.shell ? "true" : "false") +
+                        ",\"group\":" + (opts.newProcessGroup ? "true" : "false") + "}";
+  OsProcEmit(api, "process_spawn", details);
+  if (opts.timeoutMs > 0) {
+    // Background timeout supervision: kill the managed group when the
+    // deadline expires; the handle wait reaps it. The alive flag prevents a
+    // late timer from signaling a recycled pid after the child was reaped.
+    int timeoutMs = opts.timeoutMs;
+    std::weak_ptr<std::atomic<bool>> weakAlive = alive;
+    std::thread([pid, pgid, timeoutMs, weakAlive]() {
+      std::this_thread::sleep_for(std::chrono::milliseconds(timeoutMs));
+      auto state = weakAlive.lock();
+      if (state == nullptr || !state->load(std::memory_order_acquire)) {
+        return;
+      }
+      if (pgid > 0) {
+        kill(static_cast<pid_t>(-pgid), SIGKILL);
+      }
+      kill(pid, SIGKILL);
+    }).detach();
+  }
+  LangSlot obj = api->NewContainer(api, LANG_CONTAINER_NONE);
+  if (obj.type != LANG_SLOT_OBJECT) {
+    kill(pid, SIGKILL);
+    waitpid(pid, nullptr, 0);
+    return api->MakeVoid(api);
+  }
+  OsProcSetIntAttr(api, obj.value.objVal, "__childPid", static_cast<long>(pid));
+  OsProcSetIntAttr(api, obj.value.objVal, "__pgid", pgid);
+  OsProcSetIntAttr(api, obj.value.objVal, "__exitCode", -1);
+  api->Set(api, ObjSlot(obj.value.objVal), api->MakeString(api, "wait", strlen("wait")),
+           NewFn(api, OsSpawnProcessWait, nullptr, 0, nullptr), LANG_SET_PUT);
+  api->Set(api, ObjSlot(obj.value.objVal), api->MakeString(api, "kill", strlen("kill")),
+           NewFn(api, OsSpawnProcessKill, nullptr, -1, nullptr), LANG_SET_PUT);
+  api->Set(api, ObjSlot(obj.value.objVal), api->MakeString(api, "pid", strlen("pid")),
+           NewFn(api, OsSpawnProcessPid, nullptr, 0, nullptr), LANG_SET_PUT);
+  api->Set(api, ObjSlot(obj.value.objVal), api->MakeString(api, "close", strlen("close")),
+           NewFn(api, OsSpawnProcessClose, nullptr, 0, nullptr), LANG_SET_PUT);
+  api->Set(api, ObjSlot(obj.value.objVal), api->MakeString(api, "__finalize", strlen("__finalize")),
+           NewFn(api, OsSpawnProcessClose, nullptr, 0, nullptr), LANG_SET_PUT);
+  return obj;
+}
+#else
+static uint64_t OsWinProcTag(const char *name) {
+  static const char tagSpace = 0;
+  uint64_t h = reinterpret_cast<uint64_t>(&tagSpace);
+  for (const char *p = name; *p != '\0'; ++p) {
+    h ^= static_cast<uint64_t>(static_cast<unsigned char>(*p));
+    h *= 0x100000001B3ULL;
+  }
+  return h;
+}
+
+static HANDLE OsWinProcGetHandle(LangModuleApi *api, void *obj, const char *name) {
+  void *ptr = nullptr;
+  if (api->Vm(api)->Unwrap(api, ObjSlot(obj), OsWinProcTag(name), &ptr) != LANG_OK) {
+    return nullptr;
+  }
+  return static_cast<HANDLE>(ptr);
+}
+
+static void OsWinProcSetHandle(LangModuleApi *api, void *obj, const char *name, HANDLE h) {
+  void *dropped = nullptr;
+  api->Vm(api)->RemoveWrap(api, ObjSlot(obj), OsWinProcTag(name), &dropped);
+  if (h == nullptr || h == INVALID_HANDLE_VALUE) {
+    return;
+  }
+  LangWrapOpts opts{};
+  opts.structSize = sizeof(LangWrapOpts);
+  opts.data = h;
+  opts.tag = OsWinProcTag(name);
+  api->Vm(api)->Wrap(api, ObjSlot(obj), &opts);
+}
+
+static long OsWinProcIntAttr(LangModuleApi *api, void *obj, const char *name, long def) {
+  LangSlot v = api->Get(api, ObjSlot(obj), api->MakeString(api, name, strlen(name)), LANG_READ_HAND_OUT);
+  return v.type == LANG_SLOT_INT ? static_cast<long>(v.value.intVal) : def;
+}
+
+static void OsWinProcSetIntAttr(LangModuleApi *api, void *obj, const char *name, long value) {
+  api->Set(api, ObjSlot(obj), api->MakeString(api, name, strlen(name)), api->MakeInt(api, value), LANG_SET_PUT);
+}
+
+static std::string OsWinProcQuoteArg(const std::string &arg) {
+  bool needsQuote = arg.empty() || arg.find_first_of(" \t\"") != std::string::npos;
+  if (!needsQuote) {
+    return arg;
+  }
+  std::string out = "\"";
+  size_t backslashes = 0;
+  for (char c : arg) {
+    if (c == '\\') {
+      ++backslashes;
+      continue;
+    }
+    if (c == '"') {
+      out.append(backslashes * 2 + 1, '\\');
+      out += '"';
+    } else {
+      out.append(backslashes, '\\');
+      out += c;
+    }
+    backslashes = 0;
+  }
+  out.append(backslashes * 2, '\\');
+  out += "\"";
+  return out;
+}
+
+static std::string OsWinProcBuildCommandLine(const std::vector<std::string> &argv) {
+  std::string out;
+  for (size_t i = 0; i < argv.size(); ++i) {
+    if (i > 0) {
+      out += " ";
+    }
+    out += OsWinProcQuoteArg(argv[i]);
+  }
+  return out;
+}
+
+static std::string OsWinProcWideToUtf8(const std::wstring &w) {
+  if (w.empty()) {
+    return "";
+  }
+  int len = WideCharToMultiByte(CP_UTF8, 0, w.data(), static_cast<int>(w.size()), nullptr, 0, nullptr, nullptr);
+  if (len <= 0) {
+    return "";
+  }
+  std::string out(static_cast<size_t>(len), '\0');
+  WideCharToMultiByte(CP_UTF8, 0, w.data(), static_cast<int>(w.size()), out.data(), len, nullptr, nullptr);
+  return out;
+}
+
+static void OsWinProcEmitExit(LangModuleApi *api, long pid, long code, const char *source) {
+  std::string details = "{\"pid\":" + std::to_string(pid) + ",\"exitCode\":" + std::to_string(code) + ",\"source\":\"" +
+                        std::string(source) + "\"}";
+  OsProcEmit(api, "process_exit", details.c_str());
+}
+
+static LangSlot OsSpawnProcessWaitWin(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
+  (void)data;
+  (void)args;
+  (void)argc;
+  void *obj = api->Receiver(api);
+  long pid = OsWinProcIntAttr(api, obj, "__childPid", -1);
+  if (pid <= 0) {
+    return api->MakeInt(api, OsWinProcIntAttr(api, obj, "__exitCode", -1));
+  }
+  HANDLE proc = OsWinProcGetHandle(api, obj, "__hProc");
+  if (proc == nullptr) {
+    OsProcEmit(api, "process_reap_failed", "{\"pid\":" + std::to_string(pid) + ",\"reason\":\"no-handle\"}");
+    return api->MakeInt(api, -1);
+  }
+  DWORD wr = WaitForSingleObject(proc, 2000);
+  if (wr == WAIT_TIMEOUT) {
+    HANDLE job = OsWinProcGetHandle(api, obj, "__hJob");
+    if (job != nullptr) {
+      TerminateJobObject(job, 1);
+    }
+    TerminateProcess(proc, 1);
+    wr = WaitForSingleObject(proc, 2000);
+  }
+  if (wr != WAIT_OBJECT_0) {
+    OsProcEmit(api, "process_reap_failed", "{\"pid\":" + std::to_string(pid) + ",\"errno\":\"timeout\"}");
+    return api->MakeInt(api, -1);
+  }
+  DWORD code = 0;
+  GetExitCodeProcess(proc, &code);
+  long signedCode = static_cast<long>(code);
+  OsWinProcSetIntAttr(api, obj, "__childPid", -1);
+  OsWinProcSetIntAttr(api, obj, "__exitCode", signedCode);
+  OsWinProcSetIntAttr(api, obj, "__exited", 1);
+  OsProcMarkDead(pid, nullptr);
+  const LangVmApi *vmApi = api->Vm(api);
+  if (vmApi != nullptr && vmApi->UnregisterManagedProcess != nullptr) {
+    vmApi->UnregisterManagedProcess(api, pid);
+  }
+  OsWinProcEmitExit(api, pid, signedCode, "wait");
+  HANDLE job = OsWinProcGetHandle(api, obj, "__hJob");
+  if (job != nullptr) {
+    CloseHandle(job);
+    OsWinProcSetHandle(api, obj, "__hJob", nullptr);
+  }
+  CloseHandle(proc);
+  OsWinProcSetHandle(api, obj, "__hProc", nullptr);
+  return api->MakeInt(api, signedCode);
+}
+
+static LangSlot OsSpawnProcessKillWin(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
+  (void)data;
+  (void)args;
+  (void)argc;
+  void *obj = api->Receiver(api);
+  long pid = OsWinProcIntAttr(api, obj, "__childPid", -1);
+  if (pid <= 0) {
+    return api->MakeVoid(api);
+  }
+  HANDLE job = OsWinProcGetHandle(api, obj, "__hJob");
+  if (job != nullptr) {
+    TerminateJobObject(job, 1);
+  }
+  HANDLE proc = OsWinProcGetHandle(api, obj, "__hProc");
+  if (proc != nullptr) {
+    TerminateProcess(proc, 1);
+  }
+  OsProcEmit(api, "process_signal", "{\"pid\":" + std::to_string(pid) + ",\"signal\":9,\"group\":true}");
+  return api->MakeVoid(api);
+}
+
+static LangSlot OsSpawnProcessPidWin(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
+  (void)data;
+  (void)args;
+  (void)argc;
+  return api->MakeInt(api, OsWinProcIntAttr(api, api->Receiver(api), "__childPid", -1));
+}
+
+static LangSlot OsSpawnProcessCloseWin(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
+  (void)data;
+  (void)args;
+  (void)argc;
+  void *obj = api->Receiver(api);
+  long pid = OsWinProcIntAttr(api, obj, "__childPid", -1);
+  if (pid > 0) {
+    HANDLE job = OsWinProcGetHandle(api, obj, "__hJob");
+    if (job != nullptr) {
+      TerminateJobObject(job, 1);
+    }
+    HANDLE proc = OsWinProcGetHandle(api, obj, "__hProc");
+    if (proc != nullptr) {
+      TerminateProcess(proc, 1);
+      WaitForSingleObject(proc, 2000);
+      DWORD code = 0;
+      GetExitCodeProcess(proc, &code);
+      OsProcEmit(api, "process_signal", "{\"pid\":" + std::to_string(pid) + ",\"signal\":9,\"group\":true}");
+      OsWinProcEmitExit(api, pid, static_cast<long>(code), "close");
+      CloseHandle(proc);
+      OsWinProcSetHandle(api, obj, "__hProc", nullptr);
+      OsWinProcSetIntAttr(api, obj, "__childPid", -1);
+      OsWinProcSetIntAttr(api, obj, "__exitCode", static_cast<long>(code));
+      OsWinProcSetIntAttr(api, obj, "__exited", 1);
+      OsProcMarkDead(pid, nullptr);
+      const LangVmApi *vmApi = api->Vm(api);
+      if (vmApi != nullptr && vmApi->UnregisterManagedProcess != nullptr) {
+        vmApi->UnregisterManagedProcess(api, pid);
+      }
+    }
+    if (job != nullptr) {
+      CloseHandle(job);
+      OsWinProcSetHandle(api, obj, "__hJob", nullptr);
+    }
+  }
+  return api->MakeVoid(api);
+}
+
+LangSlot OsSpawnProcess(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
+  (void)data;
+  if (argc < 1 || args[0].type != LANG_SLOT_STRING || args[0].value.strVal == nullptr) {
+    RaiseErr(api, "TypeError", "spawnProcess: executable must be a string");
+    return api->MakeVoid(api);
+  }
+  std::string exe(args[0].value.strVal, args[0].strLen != 0 ? args[0].strLen : strlen(args[0].value.strVal));
+  if (exe.find('\0') != std::string::npos) {
+    OsRejectNul(api, "spawnProcess: executable");
+    return api->MakeVoid(api);
+  }
+  std::vector<std::string> argv;
+  if (argc >= 2 && args[1].type != LANG_SLOT_VOID) {
+    if (!BuildSpawnArgv(api, &args[1], 1, argv, "spawnProcess", true)) {
+      return api->MakeVoid(api);
+    }
+  }
+  ProcessLaunchOptions opts;
+  if (argc >= 3 && args[2].type != LANG_SLOT_VOID) {
+    if (!ParseProcessOptions(api, args[2], &opts)) {
+      return api->MakeVoid(api);
+    }
+  }
+  if (argc > 3) {
+    RaiseErr(api, "TypeError", "spawnProcess takes at most 3 arguments");
+    return api->MakeVoid(api);
+  }
+  std::vector<std::string> childArgv;
+  if (opts.shell) {
+    std::string command = exe;
+    for (const auto &a : argv) {
+      command += " " + a;
+    }
+    childArgv = {"cmd.exe", "/c", command};
+  } else {
+    childArgv.push_back(exe);
+    for (const auto &a : argv) {
+      childArgv.push_back(a);
+    }
+  }
+  std::string cmdline = OsWinProcBuildCommandLine(childArgv);
+  std::wstring wcmd = U8ToWide(cmdline.c_str());
+  std::wstring wcwd = opts.cwd.empty() ? std::wstring() : U8ToWide(opts.cwd.c_str());
+
+  // A governed run hands a child only the host variables it may read.
+  const std::function<bool(const std::string &)> inheritFilter = MakeEnvInheritFilter(api);
+  bool envFiltered = false;
+  std::vector<std::wstring> envEntries;
+  if (!opts.clearEnv) {
+    LPWCH block = GetEnvironmentStringsW();
+    if (block != nullptr) {
+      for (const wchar_t *p = block; *p != L'\0'; p += wcslen(p) + 1) {
+        std::wstring entry(p);
+        if (!entry.empty() && entry[0] == L'=') {
+          continue;
+        }
+        size_t eq = entry.find(L'=');
+        std::string name = OsWinProcWideToUtf8(eq == std::wstring::npos ? entry : entry.substr(0, eq));
+        bool overridden = false;
+        for (const auto &kv : opts.env) {
+          if (kv.first == name) {
+            overridden = true;
+            break;
+          }
+        }
+        if (!overridden && (!inheritFilter || inheritFilter(name))) {
+          envEntries.push_back(entry);
+        } else if (!overridden) {
+          envFiltered = true;
+        }
+      }
+      FreeEnvironmentStringsW(block);
+    }
+  }
+  for (const auto &kv : opts.env) {
+    envEntries.push_back(U8ToWide(kv.first + "=" + kv.second));
+  }
+  // The inherited policy channel survives an explicit environment block.
+  {
+    const char *inherited = std::getenv(kInheritedPolicyEnvName);
+    if (inherited != nullptr && inherited[0] != '\0') {
+      const std::wstring prefix = U8ToWide(std::string(kInheritedPolicyEnvName) + "=");
+      const std::wstring entry = U8ToWide(std::string(kInheritedPolicyEnvName) + "=" + inherited);
+      bool present = false;
+      for (std::wstring &envEntry : envEntries) {
+        if (envEntry.compare(0, prefix.size(), prefix) == 0) {
+          envEntry = entry;
+          present = true;
+        }
+      }
+      if (!present) {
+        envEntries.push_back(entry);
+      }
+    }
+  }
+  std::sort(envEntries.begin(), envEntries.end());
+  std::vector<wchar_t> envBlock;
+  for (const auto &entry : envEntries) {
+    envBlock.insert(envBlock.end(), entry.begin(), entry.end());
+    envBlock.push_back(L'\0');
+  }
+  if (envBlock.empty()) {
+    envBlock.push_back(L'\0');
+  }
+  envBlock.push_back(L'\0');
+
+  STARTUPINFOW si{};
+  si.cb = sizeof(si);
+  PROCESS_INFORMATION pi{};
+  DWORD flags = CREATE_SUSPENDED | (opts.newProcessGroup ? CREATE_NEW_PROCESS_GROUP : 0);
+  BOOL ok = CreateProcessW(nullptr, const_cast<wchar_t *>(wcmd.c_str()), nullptr, nullptr, FALSE, flags,
+                           opts.clearEnv || !opts.env.empty() || envFiltered ? envBlock.data() : nullptr,
+                           opts.cwd.empty() ? nullptr : wcwd.c_str(), &si, &pi);
+  if (!ok) {
+    RaiseErr(api, "OSError", "spawnProcess: CreateProcess failed");
+    return api->MakeVoid(api);
+  }
+  HANDLE job = CreateJobObjectW(nullptr, nullptr);
+  if (job != nullptr) {
+    JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits{};
+    limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+    SetInformationJobObject(job, JobObjectExtendedLimitInformation, &limits, sizeof(limits));
+    AssignProcessToJobObject(job, pi.hProcess);
+  }
+  ResumeThread(pi.hThread);
+  CloseHandle(pi.hThread);
+  long pid = static_cast<long>(pi.dwProcessId);
+  OsProcTrackAlive(pid);
+  const LangVmApi *vmApi = api->Vm(api);
+  if (vmApi != nullptr && vmApi->RegisterManagedProcess != nullptr) {
+    vmApi->RegisterManagedProcess(api, pid, 0);
+  }
+  std::string details = "{\"pid\":" + std::to_string(pid) + ",\"exe\":\"" + OsProcJsonEscape(exe) +
+                        "\",\"pty\":false,\"shell\":" + (opts.shell ? "true" : "false") + "}";
+  OsProcEmit(api, "process_spawn", details);
+
+  LangSlot obj = api->NewContainer(api, LANG_CONTAINER_NONE);
+  if (obj.type != LANG_SLOT_OBJECT) {
+    if (job != nullptr) {
+      TerminateJobObject(job, 1);
+    }
+    TerminateProcess(pi.hProcess, 1);
+    CloseHandle(pi.hProcess);
+    if (job != nullptr) {
+      CloseHandle(job);
+    }
+    return api->MakeVoid(api);
+  }
+  OsWinProcSetHandle(api, obj.value.objVal, "__hProc", pi.hProcess);
+  OsWinProcSetHandle(api, obj.value.objVal, "__hJob", job);
+  OsWinProcSetIntAttr(api, obj.value.objVal, "__childPid", pid);
+  OsWinProcSetIntAttr(api, obj.value.objVal, "__exitCode", -1);
+  OsWinProcSetIntAttr(api, obj.value.objVal, "__exited", 0);
+  api->Set(api, ObjSlot(obj.value.objVal), api->MakeString(api, "wait", strlen("wait")),
+           NewFn(api, OsSpawnProcessWaitWin, nullptr, 0, nullptr), LANG_SET_PUT);
+  api->Set(api, ObjSlot(obj.value.objVal), api->MakeString(api, "kill", strlen("kill")),
+           NewFn(api, OsSpawnProcessKillWin, nullptr, -1, nullptr), LANG_SET_PUT);
+  api->Set(api, ObjSlot(obj.value.objVal), api->MakeString(api, "pid", strlen("pid")),
+           NewFn(api, OsSpawnProcessPidWin, nullptr, 0, nullptr), LANG_SET_PUT);
+  api->Set(api, ObjSlot(obj.value.objVal), api->MakeString(api, "close", strlen("close")),
+           NewFn(api, OsSpawnProcessCloseWin, nullptr, 0, nullptr), LANG_SET_PUT);
+  api->Set(api, ObjSlot(obj.value.objVal), api->MakeString(api, "__finalize", strlen("__finalize")),
+           NewFn(api, OsSpawnProcessCloseWin, nullptr, 0, nullptr), LANG_SET_PUT);
+  if (opts.timeoutMs > 0) {
+    HANDLE dupProc = nullptr;
+    if (DuplicateHandle(GetCurrentProcess(), pi.hProcess, GetCurrentProcess(), &dupProc, 0, FALSE,
+                        DUPLICATE_SAME_ACCESS)) {
+      int timeoutMs = opts.timeoutMs;
+      std::thread([dupProc, timeoutMs]() {
+        if (WaitForSingleObject(dupProc, static_cast<DWORD>(timeoutMs)) == WAIT_TIMEOUT) {
+          TerminateProcess(dupProc, 1);
+        }
+        CloseHandle(dupProc);
+      }).detach();
+    }
+  }
+  return obj;
+}
+#endif
+
+bool BuildSpawnArgv(LangModuleApi *api, const LangSlot *args, int argc, std::vector<std::string> &argv,
+                    const char *what, bool allowEmpty) {
   if (argc < 1 || args[0].type != LANG_SLOT_OBJECT) {
-    RaiseErr(api, "TypeError", "spawn requires (argv: [str])");
+    RaiseErr(api, "TypeError", (std::string(what) + ": argv must be an array of strings").c_str());
     return false;
   }
   struct ArgvCtx {
@@ -2107,11 +3071,11 @@ bool BuildSpawnArgv(LangModuleApi *api, const LangSlot *args, int argc, std::vec
     }
   };
   if (actx.hasNul) {
-    OsRejectNul(api, "spawn: argv element");
+    OsRejectNul(api, (std::string(what) + ": argv element").c_str());
     return false;
   }
-  if (actx.hasError || argv.empty()) {
-    RaiseErr(api, "TypeError", "spawn: argv must be a non-empty array of strings");
+  if (actx.hasError || (!allowEmpty && argv.empty())) {
+    RaiseErr(api, "TypeError", (std::string(what) + ": argv must be a non-empty array of strings").c_str());
     return false;
   }
   return true;
@@ -2122,7 +3086,7 @@ LangSlot OsSpawn(LangModuleApi *api, void *data, const LangSlot *args, int argc)
   return OsSpawnWin(api, data, args, argc);
 #else
   std::vector<std::string> argv;
-  if (!BuildSpawnArgv(api, args, argc, argv)) {
+  if (!BuildSpawnArgv(api, args, argc, argv, "spawn", false)) {
     return api->MakeVoid(api);
   }
 
@@ -2146,6 +3110,7 @@ LangSlot OsSpawn(LangModuleApi *api, void *data, const LangSlot *args, int argc)
   // does not cover plain pipes).
   signal(SIGPIPE, SIG_IGN);
 
+  const rlim_t childFsLimit = ChildFsSizeLimit(api);
   pid_t childPid = fork();
   if (childPid == -1) {
     close(inPipe[0]);
@@ -2156,8 +3121,8 @@ LangSlot OsSpawn(LangModuleApi *api, void *data, const LangSlot *args, int argc)
     return api->MakeVoid(api);
   }
   if (childPid == 0) {
-    // Child: wire the pipes onto stdio and exec. argv holds std::string
-    // copies, so the c_str() pointers stay valid until execvp.
+    // Child: own a process group so host teardown can reclaim the tree.
+    setpgid(0, 0);
     dup2(inPipe[0], 0);
     dup2(outPipe[1], 1);
     close(inPipe[0]);
@@ -2170,8 +3135,25 @@ LangSlot OsSpawn(LangModuleApi *api, void *data, const LangSlot *args, int argc)
       childArgv.push_back(const_cast<char *>(a.c_str()));
     }
     childArgv.push_back(nullptr);
+    if (!ApplyChildFsSizeLimit(childFsLimit)) {
+      _exit(126);
+    }
     execvp(childArgv[0], childArgv.data());
     _exit(127);
+  }
+  setpgid(childPid, childPid);
+  OsProcTrackAlive(static_cast<long>(childPid));
+  {
+    const LangVmApi *vmApi = api->Vm(api);
+    if (vmApi != nullptr && vmApi->RegisterManagedProcess != nullptr) {
+      vmApi->RegisterManagedProcess(api, static_cast<long>(childPid), static_cast<long>(childPid));
+    }
+  }
+  {
+    std::string details = "{\"pid\":" + std::to_string(static_cast<long>(childPid)) + ",\"exe\":\"" +
+                          OsProcJsonEscape(argv[0]) + "\",\"argv\":" + OsProcJsonArray(argv) +
+                          ",\"pty\":false,\"group\":true}";
+    OsProcEmit(api, "process_spawn", details);
   }
   // Parent: keep the write end of stdin and the read end of stdout.
   close(inPipe[0]);

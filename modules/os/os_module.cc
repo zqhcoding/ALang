@@ -11,6 +11,7 @@ static const LangFunctionReg kOsFunctions[] = {
   {"system", OsSystem, nullptr, 1, nullptr},
   {"popen", OsPopen, nullptr, 2, nullptr},
   {"spawn", OsSpawn, nullptr, 1, nullptr},
+  {"spawnProcess", OsSpawnProcess, nullptr, -1, nullptr},
   {"popenBytes", OsPopenBytes, nullptr, 2, nullptr},
   {"getCwd", OsGetcwd, nullptr, 0, nullptr},
   {"chDir", OsChdir, nullptr, 1, nullptr},

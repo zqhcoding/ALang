@@ -5,6 +5,7 @@
 #include "pty_util.h"
 #include "blocking_queue.h"
 #include "coro_completion.h"
+#include "process_options.h"
 
 #ifdef __APPLE__
 #include <util.h>
@@ -21,8 +22,12 @@
 #include <ctime>
 #include <cerrno>
 
+#include <atomic>
 #include <cstdlib>
 #include <cstring>
+#include <map>
+#include <memory>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -36,6 +41,34 @@ static LangSlot NewFn(LangModuleApi *api, LangNativeFunc func, void *data, int a
 
 // NUL-terminated literal or buffer to a length-carried string slot.
 static LangSlot MkStr(LangModuleApi *api, const char *s) { return api->MakeString(api, s, strlen(s)); }
+
+static void PtyEmitEvent(LangModuleApi *api, const char *type, const std::string &details) {
+  const LangVmApi *vmApi = api->Vm(api);
+  if (vmApi != nullptr && vmApi->EmitEvent != nullptr) {
+    vmApi->EmitEvent(api, type, details.c_str());
+  }
+}
+
+static std::mutex g_ptyAliveMutex;
+static std::map<pid_t, std::weak_ptr<std::atomic<bool>>> g_ptyAlive;
+
+static std::shared_ptr<std::atomic<bool>> PtyTrackAlive(pid_t pid) {
+  auto state = std::make_shared<std::atomic<bool>>(true);
+  std::lock_guard<std::mutex> lock(g_ptyAliveMutex);
+  g_ptyAlive[pid] = state;
+  return state;
+}
+
+static void PtyMarkDead(pid_t pid) {
+  std::lock_guard<std::mutex> lock(g_ptyAliveMutex);
+  auto it = g_ptyAlive.find(pid);
+  if (it != g_ptyAlive.end()) {
+    if (auto state = it->second.lock()) {
+      state->store(false, std::memory_order_release);
+    }
+    g_ptyAlive.erase(it);
+  }
+}
 
 static LangSlot PtyFinalize(LangModuleApi *api, void *data, const LangSlot *args, int argc);
 
@@ -309,8 +342,22 @@ static void TerminateChild(LangModuleApi *api, void *obj) {
   if (childPid <= 0) {
     return;
   }
+  PtyMarkDead(childPid);
 
+  long pgid = 0;
+  {
+    LangSlot pgidSlot =
+      api->Get(api, ObjSlot(obj), api->MakeString(api, "__pgid", strlen("__pgid")), LANG_READ_HAND_OUT);
+    if (pgidSlot.type == LANG_SLOT_INT) {
+      pgid = static_cast<long>(pgidSlot.value.intVal);
+    }
+  }
+  if (pgid > 0) {
+    kill(static_cast<pid_t>(-pgid), SIGTERM);
+  }
   kill(childPid, SIGTERM);
+  PtyEmitEvent(api, "process_signal",
+               "{\"pid\":" + std::to_string(static_cast<long>(childPid)) + ",\"signal\":15,\"pty\":true}");
   // Fetch the attribute before entering the wait region: the wrapped span
   // must stay free of module-API calls (pure syscalls only). An in-flight
   // pool write on this pty is cancelled here, before any close below.
@@ -341,7 +388,12 @@ static void TerminateChild(LangModuleApi *api, void *obj) {
   }
   api->Vm(api)->EndNativeWait(api);
   if (!reaped) {
+    if (pgid > 0) {
+      kill(static_cast<pid_t>(-pgid), SIGKILL);
+    }
     kill(childPid, SIGKILL);
+    PtyEmitEvent(api, "process_signal",
+                 "{\"pid\":" + std::to_string(static_cast<long>(childPid)) + ",\"signal\":9,\"pty\":true}");
     // A child stuck writing to a full pty slave cannot finish exiting (the
     // kernel holds it in the exit path until the write completes), so a
     // blocking reap below would wait forever. Two unblock levers, in
@@ -396,12 +448,104 @@ static void TerminateChild(LangModuleApi *api, void *obj) {
       reaped = true;
     }
   }
+  if (reaped) {
+    int code = WIFEXITED(status) ? WEXITSTATUS(status) : (WIFSIGNALED(status) ? -WTERMSIG(status) : -1);
+    PtyEmitEvent(api, "process_exit",
+                 "{\"pid\":" + std::to_string(static_cast<long>(childPid)) + ",\"exitCode\":" + std::to_string(code) +
+                   ",\"source\":\"terminate\"}");
+  } else {
+    PtyEmitEvent(api, "process_reap_failed", "{\"pid\":" + std::to_string(static_cast<long>(childPid)) + "}");
+  }
   if (closedMaster) {
     api->Set(api, ObjSlot(obj), api->MakeString(api, "__masterFd", strlen("__masterFd")), api->MakeInt(api, -1),
              LANG_SET_PUT);
   }
   api->Set(api, ObjSlot(obj), api->MakeString(api, "__childPid", strlen("__childPid")), api->MakeInt(api, -1),
            LANG_SET_PUT);
+  {
+    const LangVmApi *vmApi = api->Vm(api);
+    if (vmApi != nullptr && vmApi->UnregisterManagedProcess != nullptr) {
+      vmApi->UnregisterManagedProcess(api, static_cast<long>(childPid));
+    }
+  }
+}
+
+// ========== Process options helpers ==========
+
+static std::string PtyBuildEnvValue(const ProcessLaunchOptions &opts, const char *name) {
+  for (const auto &kv : opts.env) {
+    if (kv.first == name) {
+      return kv.second;
+    }
+  }
+  if (opts.clearEnv) {
+    return "";
+  }
+  const char *v = getenv(name);
+  return v != nullptr ? v : "";
+}
+
+static std::string PtyResolveExecutable(const std::string &exe, const ProcessLaunchOptions &opts) {
+  if (exe.find('/') != std::string::npos) {
+    return exe;
+  }
+  std::string path = PtyBuildEnvValue(opts, "PATH");
+  if (path.empty()) {
+    path = "/usr/bin:/bin";
+  }
+  size_t start = 0;
+  while (start <= path.size()) {
+    size_t end = path.find(':', start);
+    std::string dir = end == std::string::npos ? path.substr(start) : path.substr(start, end - start);
+    if (dir.empty()) {
+      dir = ".";
+    }
+    std::string candidate = dir + "/" + exe;
+    if (access(candidate.c_str(), X_OK) == 0) {
+      return candidate;
+    }
+    if (end == std::string::npos) {
+      break;
+    }
+    start = end + 1;
+  }
+  return exe;
+}
+
+static std::vector<std::string> PtyBuildEnvStrings(const ProcessLaunchOptions &opts, LangModuleApi *api) {
+  std::vector<std::string> out;
+  if (!opts.clearEnv) {
+    extern char **environ;
+    for (char **e = environ; e != nullptr && *e != nullptr; ++e) {
+      std::string entry(*e);
+      size_t eq = entry.find('=');
+      if (eq == std::string::npos) {
+        out.push_back(entry);
+        continue;
+      }
+      const std::string name = entry.substr(0, eq);
+      bool overridden = false;
+      for (const auto &kv : opts.env) {
+        if (kv.first == name) {
+          overridden = true;
+          break;
+        }
+      }
+      if (!overridden) {
+        out.push_back(entry);
+      }
+    }
+    // A governed run hands a child only the host variables it may read.
+    FilterInheritedEnv(out, MakeEnvInheritFilter(api));
+  }
+  for (const auto &kv : opts.env) {
+    if (kv.second.empty() && opts.clearEnv) {
+      // Empty values are still valid explicit entries.
+    }
+    out.push_back(kv.first + "=" + kv.second);
+  }
+  KeepInheritedPolicyEnv(out);
+  return out;
 }
 
 // ========== PtySpawn ==========
@@ -444,6 +588,40 @@ LangSlot PtySpawn(LangModuleApi *api, void *data, const LangSlot *args, int argc
     return api->MakeVoid(api);
   }
 
+  ProcessLaunchOptions opts;
+  if (argc > nextArg) {
+    if (!ParseProcessOptions(api, args[nextArg], &opts)) {
+      return api->MakeVoid(api);
+    }
+    ++nextArg;
+  }
+  if (argc > nextArg) {
+    RaiseErr(api, "TypeError", "pty.spawn: too many arguments");
+    return api->MakeVoid(api);
+  }
+  if (opts.shell) {
+    std::string command;
+    for (size_t i = 0; i < argv.size(); ++i) {
+      if (i > 0) {
+        command += " ";
+      }
+      command += argv[i];
+    }
+    argv.clear();
+    argv.push_back("/bin/sh");
+    argv.push_back("-c");
+    argv.push_back(command);
+  }
+
+  std::vector<std::string> envStrings = PtyBuildEnvStrings(opts, api);
+  std::vector<char *> envp;
+  envp.reserve(envStrings.size() + 1);
+  for (auto &e : envStrings) {
+    envp.push_back(const_cast<char *>(e.c_str()));
+  }
+  envp.push_back(nullptr);
+  std::string resolvedExe = PtyResolveExecutable(argv[0], opts);
+
   struct winsize ws;
   ws.ws_row = static_cast<unsigned short>(rows);
   ws.ws_col = static_cast<unsigned short>(cols);
@@ -451,6 +629,7 @@ LangSlot PtySpawn(LangModuleApi *api, void *data, const LangSlot *args, int argc
   ws.ws_ypixel = 0;
 
   int masterFd;
+  const rlim_t childFsLimit = ChildFsSizeLimit(api);
   pid_t childPid = forkpty(&masterFd, nullptr, nullptr, &ws);
   if (childPid == -1) {
     RaisePtyErrnoError(api, "pty.spawn: forkpty failed", errno);
@@ -458,16 +637,22 @@ LangSlot PtySpawn(LangModuleApi *api, void *data, const LangSlot *args, int argc
   }
 
   if (childPid == 0) {
-    // Child process - argv holds std::string copies, so the c_str() pointers
-    // remain valid in the forked child until execvp replaces the process image.
+    if (!opts.cwd.empty() && chdir(opts.cwd.c_str()) != 0) {
+      _exit(126);
+    }
+    if (opts.newProcessGroup) {
+      setpgid(0, 0);
+    }
     std::vector<char *> childArgv;
     childArgv.reserve(argv.size() + 1);
     for (auto &s : argv) {
       childArgv.push_back(const_cast<char *>(s.c_str()));
     }
     childArgv.push_back(nullptr);
-
-    execvp(childArgv[0], childArgv.data());
+    if (!ApplyChildFsSizeLimit(childFsLimit)) {
+      _exit(126);
+    }
+    execve(resolvedExe.c_str(), childArgv.data(), envp.data());
     _exit(127);
   }
 
@@ -482,6 +667,50 @@ LangSlot PtySpawn(LangModuleApi *api, void *data, const LangSlot *args, int argc
            api->MakeInt(api, static_cast<long>(masterFd)), LANG_SET_PUT);
   api->Set(api, ObjSlot(obj.value.objVal), api->MakeString(api, "__childPid", strlen("__childPid")),
            api->MakeInt(api, static_cast<long>(childPid)), LANG_SET_PUT);
+  api->Set(api, ObjSlot(obj.value.objVal), api->MakeString(api, "__pgid", strlen("__pgid")),
+           api->MakeInt(api, opts.newProcessGroup ? static_cast<long>(childPid) : 0), LANG_SET_PUT);
+  {
+    const LangVmApi *vmApi = api->Vm(api);
+    if (vmApi != nullptr && vmApi->RegisterManagedProcess != nullptr) {
+      vmApi->RegisterManagedProcess(api, static_cast<long>(childPid),
+                                    opts.newProcessGroup ? static_cast<long>(childPid) : 0);
+    }
+    auto jsonArray = [](const std::vector<std::string> &items) {
+      std::string out = "[";
+      for (size_t i = 0; i < items.size(); ++i) {
+        if (i > 0) {
+          out += ",";
+        }
+        out += "\"";
+        for (char c : items[i]) {
+          if (c == '"' || c == '\\') {
+            out += '\\';
+          }
+          out += c;
+        }
+        out += "\"";
+      }
+      out += "]";
+      return out;
+    };
+    std::string details = "{\"pid\":" + std::to_string(static_cast<long>(childPid)) + ",\"exe\":\"" + resolvedExe +
+                          "\",\"argv\":" + jsonArray(argv) + ",\"pty\":true}";
+    PtyEmitEvent(api, "process_spawn", details);
+  }
+  auto alive = PtyTrackAlive(childPid);
+  if (opts.timeoutMs > 0) {
+    int timeoutMs = opts.timeoutMs;
+    std::weak_ptr<std::atomic<bool>> weakAlive = alive;
+    std::thread([childPid, timeoutMs, weakAlive]() {
+      std::this_thread::sleep_for(std::chrono::milliseconds(timeoutMs));
+      auto state = weakAlive.lock();
+      if (state == nullptr || !state->load(std::memory_order_acquire)) {
+        return;
+      }
+      kill(-childPid, SIGKILL);
+      kill(childPid, SIGKILL);
+    }).detach();
+  }
 
   api->Set(api, ObjSlot(obj.value.objVal), api->MakeString(api, "write", strlen("write")),
            NewFn(api, PtyWrite, nullptr, 1, nullptr), LANG_SET_PUT);
@@ -1119,6 +1348,19 @@ static void PtyWaitWorker(PtyAsyncContext *ctx) {
 // pty.read(), run the hangup fallback for a child still alive after the drain
 // window, reset the one-shot attributes, and decode the final exit status.
 static int PtyWaitApplyResult(LangModuleApi *api, void *obj, PtyAsyncContext *ctx) {
+  if (ctx->waitChildPid > 0) {
+    PtyMarkDead(static_cast<pid_t>(ctx->waitChildPid));
+  }
+  {
+    const LangVmApi *vmApi = api->Vm(api);
+    if (vmApi != nullptr && vmApi->UnregisterManagedProcess != nullptr && ctx->waitChildPid > 0) {
+      vmApi->UnregisterManagedProcess(api, static_cast<long>(ctx->waitChildPid));
+    }
+  }
+  if (ctx->waitState == 2) {
+    PtyEmitEvent(api, "process_reap_failed",
+                 "{\"pid\":" + std::to_string(ctx->waitChildPid) + ",\"reason\":\"ECHILD\"}");
+  }
   if (ctx->drainedOutput != nullptr) {
     // Bytes form when the drained output carries NULs (a string slot cannot
     // preserve them): pty.read refuses the NUL-bearing form with a pointer
@@ -1210,13 +1452,16 @@ static int PtyWaitApplyResult(LangModuleApi *api, void *obj, PtyAsyncContext *ct
   api->Set(api, ObjSlot(obj), api->MakeString(api, "__childPid", strlen("__childPid")), api->MakeInt(api, -1),
            LANG_SET_PUT);
 
+  int exitCode = -1;
   if (WIFEXITED(status)) {
-    return WEXITSTATUS(status);
+    exitCode = WEXITSTATUS(status);
+  } else if (WIFSIGNALED(status)) {
+    exitCode = 128 + WTERMSIG(status);
   }
-  if (WIFSIGNALED(status)) {
-    return 128 + WTERMSIG(status);
-  }
-  return -1;
+  PtyEmitEvent(api, "process_exit",
+               "{\"pid\":" + std::to_string(ctx->waitChildPid) + ",\"exitCode\":" + std::to_string(exitCode) +
+                 ",\"source\":\"wait\"}");
+  return exitCode;
 }
 
 LangSlot PtyWait(LangModuleApi *api, void *data, const LangSlot *args, int argc) {

@@ -393,6 +393,11 @@ static std::mt19937 &Rng() {
 }
 
 LangSlot MathRandom(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
+  const LangVmApi *vmApi = api->Vm(api);
+  if (vmApi != nullptr && vmApi->NextRandomU64 != nullptr) {
+    const uint64_t r = vmApi->NextRandomU64(api);
+    return api->MakeFloat(api, static_cast<double>(r >> 11) * (1.0 / 9007199254740992.0));
+  }
   static thread_local std::uniform_real_distribution<double> dist(0.0, 1.0);
   return api->MakeFloat(api, dist(Rng()));
 }
@@ -402,6 +407,10 @@ LangSlot MathSeed(LangModuleApi *api, void *data, const LangSlot *args, int argc
   if (argc != 1 || args[0].type != LANG_SLOT_INT) {
     RaiseErr(api, "TypeError", "seed requires exactly 1 int argument");
     return api->MakeVoid(api);
+  }
+  const LangVmApi *vmApi = api->Vm(api);
+  if (vmApi != nullptr && vmApi->SeedRandom != nullptr) {
+    vmApi->SeedRandom(api, static_cast<uint64_t>(args[0].value.intVal));
   }
   Rng().seed(static_cast<unsigned>(args[0].value.intVal));
   return api->MakeVoid(api);

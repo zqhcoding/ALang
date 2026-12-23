@@ -28,6 +28,29 @@ static void RaiseErr(LangModuleApi *api, const char *typeName, const char *msg) 
 // NUL-terminated literal or buffer to a length-carried string slot.
 static LangSlot MkStr(LangModuleApi *api, const char *s) { return api->MakeString(api, s, strlen(s)); }
 
+static int64_t WallNowNsApi(LangModuleApi *api) {
+  const LangVmApi *vmApi = api->Vm(api);
+  if (vmApi != nullptr && vmApi->WallNowNs != nullptr) {
+    return vmApi->WallNowNs(api);
+  }
+  return static_cast<int64_t>(
+    std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::system_clock::now().time_since_epoch()).count());
+}
+
+static int64_t MonoNowNsApi(LangModuleApi *api) {
+  const LangVmApi *vmApi = api->Vm(api);
+  if (vmApi != nullptr && vmApi->MonotonicNowNs != nullptr) {
+    return vmApi->MonotonicNowNs(api);
+  }
+  return static_cast<int64_t>(
+    std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count());
+}
+
+static bool VirtualClockOn(LangModuleApi *api) {
+  const LangVmApi *vmApi = api->Vm(api);
+  return vmApi != nullptr && vmApi->IsVirtualClock != nullptr && vmApi->IsVirtualClock(api) != 0;
+}
+
 // Free a TimeAsyncContext held in a HeapFrame's coroNativeContext. The park
 // release callback (LangParkOpts::cleanup) - VM shutdown frees timer contexts
 // from coroutines abandoned in CORO_WAITING state (otherwise leaked at
@@ -75,8 +98,7 @@ LangSlot TimeTime(LangModuleApi *api, void *data, const LangSlot *args, int argc
   if (!CheckNoArgs(api, args, argc, "time.time")) {
     return api->MakeFloat(api, 0);
   }
-  auto now = std::chrono::system_clock::now();
-  double secs = std::chrono::duration<double>(now.time_since_epoch()).count();
+  double secs = static_cast<double>(WallNowNsApi(api)) / 1e9;
   return api->MakeFloat(api, secs);
 }
 
@@ -84,8 +106,7 @@ LangSlot TimeTimeMs(LangModuleApi *api, void *data, const LangSlot *args, int ar
   if (!CheckNoArgs(api, args, argc, "time.timeMs")) {
     return api->MakeInt(api, 0);
   }
-  auto now = std::chrono::system_clock::now();
-  auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(now.time_since_epoch()).count();
+  const int64_t ms = WallNowNsApi(api) / 1000000LL;
   return api->MakeInt(api, static_cast<long long>(ms));
 }
 
@@ -96,10 +117,7 @@ LangSlot TimeTimeNs(LangModuleApi *api, void *data, const LangSlot *args, int ar
   if (!CheckNoArgs(api, args, argc, "time.timeNs")) {
     return api->MakeInt(api, 0);
   }
-  auto now = std::chrono::system_clock::now();
-  long long ns =
-    static_cast<long long>(std::chrono::duration_cast<std::chrono::nanoseconds>(now.time_since_epoch()).count());
-  return api->MakeInt(api, ns);
+  return api->MakeInt(api, static_cast<long long>(WallNowNsApi(api)));
 }
 
 // Timer callback for lang::EventLoop mode — called when timer expires, resumes coroutine
@@ -160,6 +178,19 @@ LangSlot TimeSleep(LangModuleApi *api, void *data, const LangSlot *args, int arg
   // block forever (AddTimer(0) never fires / event loop already stopped), so
   // short-circuit before CoroBlock in both main and coroutine contexts.
   if (secs == 0.0) {
+    return api->MakeVoid(api);
+  }
+
+  // Virtual clock mode: synchronous wait is host-driven; never real sleep.
+  if (VirtualClockOn(api) && api->Coro(api)->Frame(api) == nullptr) {
+    const LangVmApi *vmApi = api->Vm(api);
+    if (vmApi != nullptr && vmApi->WaitVirtualMs != nullptr) {
+      uint64_t ms = static_cast<uint64_t>(secs * 1000.0 + 0.5);
+      if (ms == 0) {
+        ms = 1;
+      }
+      vmApi->WaitVirtualMs(api, ms);
+    }
     return api->MakeVoid(api);
   }
 
@@ -531,8 +562,7 @@ LangSlot TimeClock(LangModuleApi *api, void *data, const LangSlot *args, int arg
   if (!CheckNoArgs(api, args, argc, "time.clock")) {
     return api->MakeFloat(api, 0);
   }
-  auto now = std::chrono::steady_clock::now();
-  double secs = std::chrono::duration<double>(now.time_since_epoch()).count();
+  double secs = static_cast<double>(MonoNowNsApi(api)) / 1e9;
   return api->MakeFloat(api, secs);
 }
 
@@ -550,9 +580,7 @@ LangSlot TimeMonotonicMs(LangModuleApi *api, void *data, const LangSlot *args, i
   if (!CheckNoArgs(api, args, argc, "time.monotonicMs")) {
     return api->MakeInt(api, 0);
   }
-  auto now = std::chrono::steady_clock::now();
-  auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(now.time_since_epoch()).count();
-  return api->MakeInt(api, static_cast<long long>(ms));
+  return api->MakeInt(api, static_cast<long long>(MonoNowNsApi(api) / 1000000LL));
 }
 
 // monotonicNs() — steady clock nanoseconds as int64. Uptime nanoseconds
@@ -562,10 +590,7 @@ LangSlot TimeMonotonicNs(LangModuleApi *api, void *data, const LangSlot *args, i
   if (!CheckNoArgs(api, args, argc, "time.monotonicNs")) {
     return api->MakeInt(api, 0);
   }
-  auto now = std::chrono::steady_clock::now();
-  long long ns =
-    static_cast<long long>(std::chrono::duration_cast<std::chrono::nanoseconds>(now.time_since_epoch()).count());
-  return api->MakeInt(api, ns);
+  return api->MakeInt(api, static_cast<long long>(MonoNowNsApi(api)));
 }
 
 // now() — wall-clock split into {sec: int, nsec: int}
@@ -573,8 +598,7 @@ LangSlot TimeNow(LangModuleApi *api, void *data, const LangSlot *args, int argc)
   if (!CheckNoArgs(api, args, argc, "time.now")) {
     return api->NewContainer(api, LANG_CONTAINER_DICT);
   }
-  auto now = std::chrono::system_clock::now().time_since_epoch();
-  auto total = std::chrono::duration_cast<std::chrono::nanoseconds>(now).count();
+  const int64_t total = WallNowNsApi(api);
   int64_t sec = total / 1000000000LL;
   int64_t nsec = total % 1000000000LL;
   LangSlot dict = api->NewContainer(api, LANG_CONTAINER_DICT);
