@@ -2,11 +2,19 @@
 # Safepoint thread-cache walk + FA teardown morphology, VM-level carrier:
 # two coroutines channelSelect-poll on separate channels (the dual 5ms-poller
 # shape the downstream app runs), object payloads flow through the channels,
-# and reader coroutines are cancelled mid-park in cycles (the teardown
-# window where the FreeAccess crash surfaced). Every GC round now also walks
-# each arriving thread's own cache chains (the residency the shared-freelist
+# and reader coroutines are cancelled while parked inside channelSelect (the
+# teardown window where the FreeAccess crash surfaced). Every GC round now also
+# walks each arriving thread's own cache chains (the residency the shared-freelist
 # walk and canary window cannot see), so this churn exercises the new guard
 # under maximum GC pressure.
+#
+# Ordering note: the producer starts only after the cancel round. With both
+# channels empty the readers sit inside their select park for the whole window,
+# so every cancel lands mid-park deterministically; cancelling readers that run
+# alongside a fed channel instead races their quick poll loop and may complete
+# them first (observed once on a worker-pool scheduling mode where all six
+# readers finished between spawn and cancel, leaving zero interrupts to
+# observe).
 #
 # Signal: a [SLABCACHE] bust (corrupt thread-cache chain) aborts the process;
 # payload-integrity asserts catch a corrupted handoff value.
@@ -47,18 +55,20 @@ function CancellableReader(id, cycles) {
     return id
 }
 
-# ---- spawn: producers + ticker + readers, then cancel readers mid-park -----
-pids = []
-pids.append(co Producer(400))
-co Ticker(20)
+# ---- spawn readers, then cancel them while parked inside channelSelect -----
+# Both channels are empty until the producer starts, so after the main sleep
+# every reader is inside a select park. Measured interrupt delivery to a
+# parked select runs about 33ms per cancelled reader (six readers, about
+# 200ms), so the park budget must cover the whole cancel round: 20 cycles
+# of 50ms each is 1s against a ~220ms round. The observed fault must be the
+# CancelledError - the select park was interrupted.
 readers = []
 for k : range(6) {
-    readers.append(co CancellableReader(k, 3))
+    readers.append(co CancellableReader(k, 20))
 }
+time.sleep(0.02)
+
 observedFaults = 0
-# Cancel + observe each reader: an unobserved coroutine fault would kill the
-# process at the next scheduling point (fault-visibility contract). The
-# observed fault must be the CancelledError - the select park was interrupted.
 for r : readers {
     r.cancel()
     interrupted = false
@@ -73,13 +83,20 @@ for r : readers {
         observedFaults += 1
     }
 }
-assert(observedFaults >= 1, "at least one reader must be interrupted mid-park by the cancel")
+assert(observedFaults == 6,
+       %"every parked reader must be interrupted by the cancel, got {observedFaults}/6")
 
 # ---- dispatcher: the bounded channelSelect poll loop ------------------------
+pids = []
+pids.append(co Producer(400))
+co Ticker(20)
+
 # Cancel semantics note: a reader cancelled mid-select keeps any value that
 # was already delivered to its waiter entry - the value is re-queued into
 # the channel's delivery-ordered orphan queue and stays receivable (a landed
-# handoff is irrevocable). What must hold: received payloads are intact,
+# handoff is irrevocable). The readers here are already cancelled and done
+# while the payload flow runs, so the drain below sees a plain producer-to-
+# dispatcher handoff; what must hold: received payloads are intact,
 # per-channel FIFO is monotonic without duplicates, and the stream makes
 # progress (streaks of empty polls are bounded - the ticker emits one per
 # second, so a long streak means a wedged producer).
