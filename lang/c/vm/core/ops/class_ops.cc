@@ -327,6 +327,7 @@ bool VM::CallCode(size_t codeIndex, size_t argsSize, Object *moduleObject, Upval
   const size_t callerStackSize = CurrentStack().Size();
   // Capture the caller's call-site position before the frame switch:
   // after PushFrame the position helpers read the callee frame.
+  const std::string callerFileName = GetCurrentFileName();
   const int callerLineno = GetCurrentLineno();
   const int callerColStart = GetCurrentColStart();
   const int callerColLen = GetCurrentColLen();
@@ -352,7 +353,7 @@ bool VM::CallCode(size_t codeIndex, size_t argsSize, Object *moduleObject, Upval
     std::stringstream ss;
     ss << (callCode.type == CodeGraph ? "graph" : "function");
     ss << " arguments size(" << argsSize << ") should not exceed parameters size(" << paramsSize << ").";
-    throw TypeError(ss.str(), GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+    throw TypeError(ss.str(), callerFileName, callerLineno, callerColStart, callerColLen);
   }
 
   if (argsSize > 0) {  // Has arguments.
@@ -394,7 +395,7 @@ bool VM::CallCode(size_t codeIndex, size_t argsSize, Object *moduleObject, Upval
     // Check if default value exists - for pre-converted, check union value based on type
     if (!HasArgDefault(defaultValue)) {
       throw TypeError("missing required argument '" + callCode.argNames[i] + "' for " + callCode.name + ".",
-                      GetCurrentFileName(), callerLineno, callerColStart, callerColLen);
+                      callerFileName, callerLineno, callerColStart, callerColLen);
     }
     E().frame_->vars[i] = ConvertConstType(defaultValue);
     LOG_D << "default arg offset: " << i << ", name: " << callCode.symbols[i]

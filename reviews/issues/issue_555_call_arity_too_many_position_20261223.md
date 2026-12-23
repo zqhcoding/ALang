@@ -3,7 +3,7 @@
 - **分类**: VM（Virtual Machine，虚拟机）运行时——函数调用序列的参数个数校验与调用点位置（call-site position）报告
 - **风险**: 中（不崩溃、不影响执行语义，只影响诊断质量：报错完全没有行号列号，排障时只能靠栈帧回猜调用点；同族的"缺少必需参数"错误带有正确位置，行为不一致）
 - **日期**: 2026-12-23
-- **状态**: open（开发方取证立案；未修复）
+- **状态**: tofix（2026-12-23 修复已落库，等待审计方验收）
 
 ## 现象（实测）
 
@@ -93,3 +93,17 @@
 修复后的回归标准：`tests/error/test_call_arity_too_many_position.al` 在测试套件的三种运行模式下全部通过
 （退出码 1，且输出包含 `:9:1: TypeError: function arguments size(1) should not exceed parameters size(0).` 与指向
 调用表达式的指示符行）。
+
+## 修复记录（2026-12-23，开发方）
+
+`VM::CallCode`（`lang/c/vm/core/ops/class_ops.cc`）在切换帧之前除 `callerLineno`、`callerColStart`、
+`callerColLen` 外同时按值捕获调用者文件名 `callerFileName`（原实现在帧切换后取 `GetCurrentFileName()`，
+读到的是被调帧的源文件，跨模块调用时报头文件与行号列号会分属两个文件）。"实参数超过形参数"分支的抛出
+改用这四个捕获值；同函数内"缺少必需参数"分支原来也是被调帧文件配调用者行列，同样改为捕获值，两支的报头
+位置统一为完整调用点。报错文案与栈帧形态不变。共享辅助函数 `ValidateParamTypes` 的参数类型分支由
+spawn/generator/尾调用等多条路径复用、无调用者文件上下文，本次不改。
+
+验收：`tests/error/test_call_arity_too_many_position.al` 的 `.expected` 两个模式（`:9:1: TypeError: ...`
+与指示符行）均命中，退出码 1；error 类目聚焦套件三种运行模式 96/96 全绿。
+
+状态改为 tofix：修复已落库，等待审计方验收。
