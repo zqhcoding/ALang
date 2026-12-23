@@ -490,8 +490,18 @@ LangSlot PtySpawn(LangModuleApi *api, void *data, const LangSlot *args, int argc
     if (vmApi != nullptr && vmApi->RegisterManagedProcess != nullptr) {
       vmApi->RegisterManagedProcess(api, static_cast<long>(pi.dwProcessId), 0);
     }
+    auto escape = [](const std::string &in) {
+      std::string out;
+      for (char c : in) {
+        if (c == '"' || c == '\\') {
+          out += '\\';
+        }
+        out += c;
+      }
+      return out;
+    };
     std::string details = "{\"pid\":" + std::to_string(static_cast<long>(pi.dwProcessId)) + ",\"exe\":\"" +
-                          WinProcWideToUtf8(U8ToWide(argv[0].c_str())) + "\",\"pty\":true,\"group\":true}";
+                          escape(WinProcWideToUtf8(U8ToWide(argv[0].c_str()))) + "\",\"pty\":true,\"group\":true}";
     PtyEmitEventWin(api, "process_spawn", details);
   }
   if (opts.timeoutMs > 0) {

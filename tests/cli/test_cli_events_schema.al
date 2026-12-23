@@ -42,6 +42,16 @@ assert(HasEvent(deny, "capability_denied"), "capability_denied missing: " + deny
 assert(deny.find("\"capability\":\"fs.read\"") >= 0, "capability field missing: " + deny)
 assert(deny.find("\"file\":") >= 0 && deny.find("\"line\":") >= 0, "source location missing: " + deny)
 
+# The file field must round-trip the real script path: on Windows the
+# backslash separators have to survive the JSON escaping uncorrupted.
+realChild = fs.realpath(child)
+for line : deny.split("\n") {
+    if line.find("\"type\":\"native_call_resident\"") >= 0 || line.find("\"type\":\"capability_denied\"") >= 0 {
+        ev = json.parse(line)
+        assert(ev.file == realChild, "event file field corrupted: " + ev.file)
+    }
+}
+
 budget = Run("fsbudget", "--max-fs-bytes=2")
 assert(HasEvent(budget, "budget_exceeded"), "budget_exceeded missing: " + budget)
 assert(budget.find("\"kind\":\"fs\"") >= 0, "budget kind missing: " + budget)

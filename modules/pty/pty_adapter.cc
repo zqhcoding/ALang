@@ -693,8 +693,18 @@ LangSlot PtySpawn(LangModuleApi *api, void *data, const LangSlot *args, int argc
       out += "]";
       return out;
     };
-    std::string details = "{\"pid\":" + std::to_string(static_cast<long>(childPid)) + ",\"exe\":\"" + resolvedExe +
-                          "\",\"argv\":" + jsonArray(argv) + ",\"pty\":true}";
+    auto escape = [](const std::string &in) {
+      std::string out;
+      for (char c : in) {
+        if (c == '"' || c == '\\') {
+          out += '\\';
+        }
+        out += c;
+      }
+      return out;
+    };
+    std::string details = "{\"pid\":" + std::to_string(static_cast<long>(childPid)) + ",\"exe\":\"" +
+                          escape(resolvedExe) + "\",\"argv\":" + jsonArray(argv) + ",\"pty\":true}";
     PtyEmitEvent(api, "process_spawn", details);
   }
   auto alive = PtyTrackAlive(childPid);

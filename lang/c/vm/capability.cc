@@ -850,9 +850,23 @@ void VM::GateNativeCallStr(const NativeFuncExt *ext, const std::vector<std::stri
     throw ex;
   };
   if (CapabilityGateActive() && HasEventSink()) {
-    const std::string details = "{\"module\":" + std::string("\"") + mod + "\",\"function\":\"" + fn +
-                                "\",\"file\":\"" + GetCurrentFileName() +
-                                "\",\"line\":" + std::to_string(GetCurrentLineno()) + "}";
+    auto escape = [](const std::string &in) {
+      std::string out;
+      for (char ch : in) {
+        if (ch == '"' || ch == '\\') {
+          out += '\\';
+        }
+        if (ch == '\n') {
+          out += "\\n";
+        } else {
+          out += ch;
+        }
+      }
+      return out;
+    };
+    const std::string details = "{\"module\":\"" + escape(mod) + "\",\"function\":\"" + escape(fn) + "\",\"file\":\"" +
+                                escape(GetCurrentFileName()) + "\",\"line\":" + std::to_string(GetCurrentLineno()) +
+                                "}";
     EmitEvent("native_call_resident", details);
   }
   if (mod == "fs") {
