@@ -586,7 +586,7 @@ static LangSlot OsSpawnWinFinalize(LangModuleApi *api, void *data, const LangSlo
 
 LangSlot OsSpawnWin(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   std::vector<std::string> argv;
-  if (!BuildSpawnArgv(api, args, argc, argv)) {
+  if (!BuildSpawnArgv(api, args, argc, argv, "spawn", false)) {
     return api->MakeVoid(api);
   }
 

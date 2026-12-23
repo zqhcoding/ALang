@@ -2925,14 +2925,14 @@ LangSlot OsSpawnProcess(LangModuleApi *api, void *data, const LangSlot *args, in
     }
   }
   for (const auto &kv : opts.env) {
-    envEntries.push_back(U8ToWide(kv.first + "=" + kv.second));
+    envEntries.push_back(U8ToWide((kv.first + "=" + kv.second).c_str()));
   }
   // The inherited policy channel survives an explicit environment block.
   {
     const char *inherited = std::getenv(kInheritedPolicyEnvName);
     if (inherited != nullptr && inherited[0] != '\0') {
-      const std::wstring prefix = U8ToWide(std::string(kInheritedPolicyEnvName) + "=");
-      const std::wstring entry = U8ToWide(std::string(kInheritedPolicyEnvName) + "=" + inherited);
+      const std::wstring prefix = U8ToWide((std::string(kInheritedPolicyEnvName) + "=").c_str());
+      const std::wstring entry = U8ToWide((std::string(kInheritedPolicyEnvName) + "=" + inherited).c_str());
       bool present = false;
       for (std::wstring &envEntry : envEntries) {
         if (envEntry.compare(0, prefix.size(), prefix) == 0) {
