@@ -2182,3 +2182,68 @@ pre-fix baseline); they do not gate the release suite.
 
 Linux and Windows verification rounds for this batch were launched at
 5aa07f2ab; results land in the next baseline entry.
+
+## Verification Runtime: Linux and Windows platform records (2026-12-23)
+
+**Date:** 2026-12-23 | **Binary:** output/bin/al (Linux x86_64 Deepin 23.1 host
+gcc 12.3 Release with OPENSSL_ROOT_DIR at the conda OpenSSL and
+BUNDLE_OPENSSL=1; Windows 11 host MSVC 2022 Release) | **Head:** c80102207
+(the verification runtime batch plus the platform fixes below)
+
+The verification runtime batch (VM/module/CLI/spec/handover through
+152343211) was compiled and driven on the Linux and Windows verification
+hosts for the first time. Platform fixes landed during the rounds:
+
+- 6627a8e3-era content, reworked upstream as 1589bde2e/718d51f82/2edb765d8:
+  the MSVC build breaks of the batch (BuildSpawnArgv arity, U8ToWide string
+  conversions, the argp duplicate case 66/'B').
+- 67d3b0b61 feat(cli): the Windows AppContainer sandbox backend (launcher
+  grants + container relaunch + kill-on-close job), with shell32
+  delay-loaded for the os module (CMake /DELAYLOAD) so the module loads
+  inside the container.
+- 81c8426f9 fix(cli): verify-control's argp key 65 collided with the 'A'
+  capability key in the kCapabilityKeys pre-dispatch loop; the control
+  server never started on argp platforms and the deterministic tests hung.
+  Moved to 78. Ticket 559.
+- bd4acb74b fix(vm): the wait-chain guard's floor must belong to the thread
+  that runs the drive; the embed virtual-sleep scenario now constructs and
+  runs the VM on one thread and the error names the breached branch and
+  depth. Ticket-scoped record in the commit.
+- 0363a6871/152343211-era content: the hand-built event JSON escapes
+  (native_call_resident, pty/os process_spawn exe, exit_forced, output
+  budget, policy_narrowed/signal_protected), ticket 557.
+- test routes: the guards that redirected to /dev/null or granted /tmp now
+  use platform-conditional forms (events schema, policy digest, run json,
+  effective policy, capability scan schema, tmp cache roots, SPEC
+  effective-policy and tmp-cache-root); run.ps1's safety category budget
+  widened to 90s for the sandbox network guard's AppContainer loopback
+  timeout latency.
+
+Linux (Deepin 23.1, kernel 6.6.84, Landlock LSM not enabled):
+focused suite os,pty,safety,cli,time,signal,coroutine,error - Overall PASS
+across the mode rounds (735+ executions); the deterministic clock tests went
+from hanging (ticket 559) to green. SPEC suite 473/473. Heavy UTs
+verification_clock, embedder_policy, permission_broker all pass. The sandbox
+runtime tests skip with the documented reason on this host (Landlock is
+unavailable: the kernel's lsm= list lacks landlock); the fail-closed paths
+(fs.deny and exec-allowlist rejection, missing-policy rejection) are asserted
+and green, and the ABI-sized ruleset logic is exercised only structurally
+here.
+
+Windows (Win11, MSVC): focused suite os,pty,safety,cli,time,signal -
+Overall PASS (423 executions per round shape). The AppContainer sandbox is
+exercised end to end: allowed path writable, denied path read/write blocked,
+application dir read-only, sandboxed child process, exec-allowlist fail
+closed, loopback blocked under both net modes (the documented limitation).
+al run --json carries the event channel through the handle form; the events
+schema, policy digest and run-json guards are green. The heavy UTs are
+POSIX-only (fork-based scenarios) and stay macOS/Linux coverage. SPEC:
+the verification-runtime chapter runs green standalone
+(sandbox fail closed, effective policy, tmp/cache roots) with the remaining
+chapter tests carrying deliberate Windows skips; a full Windows SPEC round
+was attempted and stalled in the pre-existing 14_coroutine wait_all area
+(the chunkCb family, ticket 553) before reaching chapter 20 - not a
+regression of this batch.
+
+Full-suite and benchmark runs stay as recorded in the previous entry; the
+platform rounds above are focused by design per the session constraints.
