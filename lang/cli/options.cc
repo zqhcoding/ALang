@@ -38,7 +38,11 @@ static bool LongOptionTakesArg(const char *name) {
          strcmp(name, "allow-fs-write") == 0 || strcmp(name, "allow-net-connect") == 0 ||
          strcmp(name, "allow-net-listen") == 0 || strcmp(name, "allow-env-read") == 0 ||
          strcmp(name, "allow-env-write") == 0 || strcmp(name, "deny-net") == 0 || strcmp(name, "deny-env") == 0 ||
-         strcmp(name, "deny-native") == 0;
+         strcmp(name, "deny-native") == 0 || strcmp(name, "tmp-root") == 0 || strcmp(name, "bytecode-cache-dir") == 0 ||
+         strcmp(name, "verify-control") == 0 || strcmp(name, "sandbox-os") == 0 || strcmp(name, "fault-inject") == 0 ||
+         strcmp(name, "watchdog-dump") == 0 || strcmp(name, "event-fd") == 0 || strcmp(name, "verify-seed") == 0 ||
+         strcmp(name, "verify-epoch-ms") == 0 || strcmp(name, "permission-broker") == 0 ||
+         strcmp(name, "watchdog-dump-path") == 0 || strcmp(name, "expect-policy-digest") == 0;
 }
 
 // A value-taking option binds the next argv unconditionally (both this hand
@@ -290,7 +294,16 @@ static bool ApplyCapabilityFlag(struct arguments *arguments, const char *key, co
     arguments->denyEnv.push_back(bare ? "" : arg);
     arguments->capabilityEnabled = true;
   } else if (strcmp(key, "allow-run") == 0) {
-    arguments->allowRun = true;
+    if (arg != nullptr && arg[0] != '\0') {
+      arguments->allowRunRules.push_back(arg);
+    } else {
+      arguments->allowRun = true;
+    }
+    arguments->capabilityEnabled = true;
+  } else if (strcmp(key, "deny-run") == 0) {
+    if (!bare) {
+      arguments->denyRunRules.push_back(arg);
+    }
     arguments->capabilityEnabled = true;
   } else if (strcmp(key, "no-run") == 0) {
     arguments->noRun = true;
@@ -393,13 +406,22 @@ static bool ApplyCapabilityFlag(struct arguments *arguments, const char *key, co
 // accepted here - anything else exits with an error instead of being
 // ignored, and packed apps never read the variable (their argument surface
 // is verbatim forwarding).
-static void ApplyEnvironmentOptions(struct arguments *arguments) {
-  const char *raw = std::getenv("AL_OPTIONS");
-  if (raw == nullptr || raw[0] == '\0') {
-    return;
+static bool ArgvIgnoresEnv(int argc, char **argv) {
+  for (int i = 1; i < argc; ++i) {
+    const char *a = argv[i];
+    if (strcmp(a, "--") == 0) {
+      break;
+    }
+    if (strcmp(a, "--policy-locked") == 0 || strcmp(a, "--ignore-options-env") == 0) {
+      return true;
+    }
   }
-  const std::string value = raw;
-  std::cerr << "Picked up AL_OPTIONS=" << value << std::endl;
+  return false;
+}
+
+// Shared tokenizer of the two environment channels: a whitespace-separated
+// list of control options, each bound through the capability flag binding.
+static void ApplyControlOptionTokens(struct arguments *arguments, const std::string &value, const char *channel) {
   size_t pos = 0;
   while (pos < value.size()) {
     while (pos < value.size() && (value[pos] == ' ' || value[pos] == '\t')) {
@@ -433,19 +455,182 @@ static void ApplyEnvironmentOptions(struct arguments *arguments) {
       key = token.c_str();
     }
     if (key == nullptr || !IsControlOptionName(key)) {
-      std::cerr << "AL_OPTIONS only accepts control options (--permission, --allow-*, --deny-*, --no-*, "
-                   "--max-*, --timeout-*, -A); got '"
-                << token << "'" << std::endl;
+      std::cerr << channel << " only accepts control options (--permission, --allow-*, --deny-*, --no-*, "
+                << "--max-*, --timeout-*, -A); got '" << token << "'" << std::endl;
       exit(1);
     }
     if (strncmp(key, "max-", 4) == 0 && arg == nullptr) {
-      std::cerr << "AL_OPTIONS budget option needs a value: '" << token << "'" << std::endl;
+      std::cerr << channel << " budget option needs a value: '" << token << "'" << std::endl;
       exit(1);
     }
     if (!ApplyCapabilityFlag(arguments, key, arg)) {
-      std::cerr << "AL_OPTIONS only accepts control options; got '" << token << "'" << std::endl;
+      std::cerr << channel << " only accepts control options; got '" << token << "'" << std::endl;
       exit(1);
     }
+  }
+}
+
+static void ApplyEnvironmentOptions(struct arguments *arguments) {
+  const char *raw = std::getenv("AL_OPTIONS");
+  if (raw == nullptr || raw[0] == '\0') {
+    return;
+  }
+  const std::string value = raw;
+  std::cerr << "Picked up AL_OPTIONS=" << value << std::endl;
+  arguments->envOptions = value;
+  ApplyControlOptionTokens(arguments, value, "AL_OPTIONS");
+}
+
+// The inherited policy channel. A run under an enforcing capability policy
+// publishes its control options here (the AL_OPTIONS token grammar), and
+// every interpreter it starts reads them as a locked baseline: a nested run
+// cannot widen the policy of the run that started it, and its own command
+// line may only narrow that baseline. The variable is applied regardless of
+// --ignore-options-env and --policy-locked, because a nested run must not be
+// able to drop its baseline. A packed app reads the variable as well: it is
+// an interpreter started by the governed run, and the baseline only denies.
+static const char kInheritedOptionsEnv[] = "AL_INHERITED_OPTIONS";
+
+// Denials narrow a policy; every other control option can widen one.
+static bool IsNarrowingControlName(const char *name) {
+  return strncmp(name, "deny-", 5) == 0 || strncmp(name, "no-", 3) == 0;
+}
+
+static bool ControlOptionTakesValue(const char *name) {
+  return strncmp(name, "max-", 4) == 0 || strcmp(name, "timeout-ms") == 0;
+}
+
+// Key of one command-line token when it spells a control option, else "".
+static std::string CommandLineControlKey(const char *token) {
+  if (strncmp(token, "--", 2) == 0 && token[2] != '\0') {
+    const char *eq = strchr(token, '=');
+    return eq != nullptr ? std::string(token + 2, static_cast<size_t>(eq - (token + 2))) : std::string(token + 2);
+  }
+  if (token[0] == '-' && token[1] != '\0') {
+    return std::string(token + 1);
+  }
+  return std::string();
+}
+
+static void ApplyInheritedPolicy(struct arguments *arguments) {
+  const char *raw = std::getenv(kInheritedOptionsEnv);
+  if (raw == nullptr || raw[0] == '\0') {
+    return;
+  }
+  const std::string value = raw;
+  std::cerr << "Picked up " << kInheritedOptionsEnv << "=" << value << std::endl;
+  ApplyControlOptionTokens(arguments, value, kInheritedOptionsEnv);
+  arguments->inheritedPolicy = true;
+  arguments->inheritedOptions = value;
+}
+
+// Under an inherited policy the command line may only narrow the baseline:
+// its denials (--deny-*, --no-*) apply, while grants, audit mode and budgets
+// stay as inherited. Every ignored command-line token is reported, so a
+// widening attempt is never silent.
+static void EnforceInheritedPolicy(struct arguments *arguments, const struct arguments &baseline, int argc,
+                                   char **argv) {
+  if (!arguments->inheritedPolicy) {
+    return;
+  }
+  const int boundary = FindArgBoundary(argc, argv);
+  for (int i = 1; i < boundary; ++i) {
+    const std::string key = CommandLineControlKey(argv[i]);
+    if (!key.empty() && IsControlOptionName(key.c_str()) && !IsNarrowingControlName(key.c_str())) {
+      std::cerr << "al: ignoring '" << argv[i] << "': the capability policy is inherited from the parent run"
+                << std::endl;
+    }
+  }
+  arguments->capabilityEnabled = baseline.capabilityEnabled;
+  arguments->capabilityAudit = baseline.capabilityAudit;
+  arguments->capabilityGateRequested = baseline.capabilityGateRequested;
+  arguments->allowAll = baseline.allowAll;
+  arguments->allowFs = baseline.allowFs;
+  arguments->allowFsRead = baseline.allowFsRead;
+  arguments->allowFsWrite = baseline.allowFsWrite;
+  arguments->allowNet = baseline.allowNet;
+  arguments->allowNetConnect = baseline.allowNetConnect;
+  arguments->allowNetListen = baseline.allowNetListen;
+  arguments->allowEnv = baseline.allowEnv;
+  arguments->allowEnvRead = baseline.allowEnvRead;
+  arguments->allowEnvWrite = baseline.allowEnvWrite;
+  arguments->allowRun = baseline.allowRun;
+  arguments->allowRunRules = baseline.allowRunRules;
+  arguments->allowNativeAll = baseline.allowNativeAll;
+  arguments->allowNative = baseline.allowNative;
+  arguments->allowEval = baseline.allowEval;
+  arguments->signalAllow = baseline.signalAllow;
+  arguments->allowExitHandler = baseline.allowExitHandler;
+  arguments->allowTerminal = baseline.allowTerminal;
+  arguments->allowGcCollect = baseline.allowGcCollect;
+  arguments->maxHeapBytes = baseline.maxHeapBytes;
+  arguments->maxOutputBytes = baseline.maxOutputBytes;
+  arguments->maxFsBytes = baseline.maxFsBytes;
+  arguments->maxCoroutines = baseline.maxCoroutines;
+  arguments->timeoutMs = baseline.timeoutMs;
+  arguments->timeoutHard = baseline.timeoutHard;
+}
+
+// The control options this run applies, in application order. A run under an
+// enforcing policy publishes the text to the interpreters it starts.
+static std::string CollectPolicyOptions(const struct arguments &arguments, int argc, char **argv) {
+  std::string out;
+  auto append = [&out](const std::string &token) {
+    if (token.empty()) {
+      return;
+    }
+    if (!out.empty()) {
+      out += ' ';
+    }
+    out += token;
+  };
+  append(arguments.inheritedOptions);
+  append(arguments.envOptions);
+  const int boundary = FindArgBoundary(argc, argv);
+  for (int i = 1; i < boundary; ++i) {
+    const std::string key = CommandLineControlKey(argv[i]);
+    if (key.empty() || !IsControlOptionName(key.c_str())) {
+      continue;
+    }
+    std::string token = argv[i];
+    if (strchr(argv[i], '=') == nullptr && ControlOptionTakesValue(key.c_str()) && i + 1 < boundary) {
+      token += '=';
+      token += argv[i + 1];
+      ++i;
+    }
+    if (arguments.inheritedPolicy && !IsNarrowingControlName(key.c_str())) {
+      continue;
+    }
+    append(token);
+  }
+  return out;
+}
+
+// Environment channels applied before the command line by both option
+// parsers. Returns the inherited baseline the command line may only narrow.
+static struct arguments ApplyPolicyChannels(struct arguments *arguments, int argc, char **argv) {
+  ApplyInheritedPolicy(arguments);
+  const struct arguments baseline = *arguments;
+  if (!ArgvIgnoresEnv(argc, argv) && !arguments->inheritedPolicy) {
+    ApplyEnvironmentOptions(arguments);
+  }
+  return baseline;
+}
+
+// Post-parse steps shared by both option parsers.
+static void FinishPolicyChannels(struct arguments *arguments, const struct arguments &baseline, int argc, char **argv) {
+  EnforceInheritedPolicy(arguments, baseline, argc, argv);
+  arguments->policyOptions = CollectPolicyOptions(*arguments, argc, argv);
+}
+
+void SetInheritedPolicyOptions(const std::string &options) {
+#ifdef _WIN32
+  if (_putenv_s(kInheritedOptionsEnv, options.c_str()) != 0) {
+#else
+  if (setenv(kInheritedOptionsEnv, options.c_str(), 1) != 0) {
+#endif
+    std::cerr << "al: cannot publish the inherited policy options" << std::endl;
+    exit(1);
   }
 }
 
@@ -523,6 +708,21 @@ static void PrintUsage() {
   std::cerr << "  --max-output-bytes BYTES  stdout byte ceiling (stderr not counted)" << std::endl;
   std::cerr << "  --max-fs-bytes BYTES  per-call fs write-size ceiling" << std::endl;
   std::cerr << "  --max-coroutines N  live-coroutine ceiling" << std::endl;
+  std::cerr << "  --verify-mode     Enable deterministic verification runtime" << std::endl;
+  std::cerr << "  --verify-control CHANNEL  Verification control channel (unix:PATH|tcp:PORT|stdio)" << std::endl;
+  std::cerr << "  --verify-seed N   Initial deterministic random seed" << std::endl;
+  std::cerr << "  --verify-epoch-ms MS  Virtual wall-clock epoch in milliseconds" << std::endl;
+  std::cerr << "  --tmp-root DIR    Verification temporary root" << std::endl;
+  std::cerr << "  --bytecode-cache-dir DIR  Redirect bytecode cache root" << std::endl;
+  std::cerr << "  --policy-locked   Lock the host-injected policy and ignore AL_OPTIONS" << std::endl;
+  std::cerr << "  --ignore-options-env  Ignore AL_OPTIONS environment preload" << std::endl;
+  std::cerr << "  --sandbox-os POLICY  Apply OS sandbox policy file (fail-closed)" << std::endl;
+  std::cerr << "  --permission-broker PATH  Local permission broker socket (fail-closed)" << std::endl;
+  std::cerr << "  --fault-inject RULE  Deterministic fault injection rules" << std::endl;
+  std::cerr << "  --event-fd FD     Write structured JSONL events to FD" << std::endl;
+  std::cerr << "  --watchdog-dump MODE  Watchdog dump mode: full|metadata|off" << std::endl;
+  std::cerr << "  --watchdog-dump-path FILE  Watchdog dump output path" << std::endl;
+  std::cerr << "  --expect-policy-digest HEX  Fail startup unless the effective digest matches" << std::endl;
   std::cerr << "  --stdout-diagnostics  Print diagnostics to stdout instead of stderr (transition valve)" << std::endl;
   std::cerr << "  --install         Copy this executable into the user-local bin dir" << std::endl;
   std::cerr << "  --uninstall       Remove the installed copy and this app's extraction cache (config kept)"
@@ -589,6 +789,37 @@ static bool ParseOptionWin(struct arguments *arguments, const char *key, const c
     arguments->appVersion = arg;
   } else if (strcmp(key, "stdout-diagnostics") == 0) {
     arguments->stdoutDiagnostics = true;
+  } else if (strcmp(key, "verify-mode") == 0) {
+    arguments->verifyMode = true;
+  } else if (strcmp(key, "verify-control") == 0) {
+    arguments->verifyControl = arg ? arg : "";
+  } else if (strcmp(key, "ignore-options-env") == 0) {
+    arguments->ignoreOptionsEnv = true;
+  } else if (strcmp(key, "policy-locked") == 0) {
+    arguments->policyLocked = true;
+  } else if (strcmp(key, "tmp-root") == 0) {
+    arguments->tmpRoot = arg ? arg : "";
+  } else if (strcmp(key, "bytecode-cache-dir") == 0) {
+    arguments->cacheRoot = arg ? arg : "";
+  } else if (strcmp(key, "sandbox-os") == 0) {
+    arguments->sandboxOs = arg ? arg : "";
+  } else if (strcmp(key, "fault-inject") == 0) {
+    arguments->faultInject = arg ? arg : "";
+  } else if (strcmp(key, "watchdog-dump") == 0) {
+    arguments->watchdogDump = arg ? arg : "";
+  } else if (strcmp(key, "watchdog-dump-path") == 0) {
+    arguments->watchdogDumpPath = arg ? arg : "";
+  } else if (strcmp(key, "expect-policy-digest") == 0) {
+    arguments->expectPolicyDigest = arg ? arg : "";
+  } else if (strcmp(key, "event-fd") == 0) {
+    arguments->eventFd = arg ? std::atoi(arg) : -1;
+  } else if (strcmp(key, "verify-seed") == 0) {
+    arguments->hasVerifySeed = true;
+    arguments->verifySeed = arg ? std::strtoull(arg, nullptr, 10) : 0;
+  } else if (strcmp(key, "verify-epoch-ms") == 0) {
+    arguments->verifyEpochMs = arg ? std::strtoll(arg, nullptr, 10) : 0;
+  } else if (strcmp(key, "permission-broker") == 0) {
+    arguments->permissionBroker = arg ? arg : "";
   } else if (strcmp(key, "install") == 0) {
     arguments->installApp = true;
   } else if (strcmp(key, "uninstall") == 0) {
@@ -625,8 +856,8 @@ static struct arguments GetOptionsWin(int argc, char **argv, bool noScriptOk) {
   arguments.jitEnabled = true;
   arguments.jitDump = false;
   arguments.noScriptOk = noScriptOk;
-
-  ApplyEnvironmentOptions(&arguments);
+  arguments.eventFd = -1;
+  const struct arguments policyBaseline = ApplyPolicyChannels(&arguments, argc, argv);
 
   int boundary = FindArgBoundary(argc, argv);
   WarnMisplacedControlOptions(argc, argv, boundary);
@@ -705,6 +936,7 @@ static struct arguments GetOptionsWin(int argc, char **argv, bool noScriptOk) {
     }
   }
 
+  FinishPolicyChannels(&arguments, policyBaseline, argc, argv);
   return arguments;
 }
 
@@ -746,7 +978,24 @@ static struct argp_option options[] = {
   {"deny-fs", 15, "<PATH>", 0, "Deny filesystem access under PATH (repeatable; wins over every fs allow)"},
   {"allow-net", 16, "<HOST>", 0, "Allow network CONNECT+LISTEN for HOST (repeatable; empty value = all)"},
   {"allow-env", 17, "<VAR>", 0, "Allow environment variable VAR (repeatable; empty value = all)"},
-  {"allow-run", 18, 0, 0, "Allow spawning subprocesses (os.system/popen/spawn/pty.spawn/kill)"},
+  {"allow-run", 18, "<EXE>", OPTION_ARG_OPTIONAL,
+   "Allow spawning subprocesses; bare grants all, --allow-run=<path|name> adds a rule"},
+  {"deny-run", 61, "<EXE>", 0, "Deny spawning executable EXE (path or name; repeatable)"},
+  {"tmp-root", 62, "<DIR>", 0, "Verification temporary root directory"},
+  {"bytecode-cache-dir", 63, "<DIR>", 0, "Redirect bytecode cache root directory"},
+  {"verify-mode", 64, 0, 0, "Enable deterministic verification runtime"},
+  {"verify-control", 65, "<CHANNEL>", 0, "Verification control channel (unix-socket path, named pipe, or stdio)"},
+  {"ignore-options-env", 66, 0, 0, "Ignore AL_OPTIONS environment preload"},
+  {"policy-locked", 67, 0, 0, "Lock the host-injected policy and ignore AL_OPTIONS"},
+  {"sandbox-os", 68, "<POLICY>", 0, "Enable OS sandbox from policy file"},
+  {"fault-inject", 69, "<POLICY>", 0, "Enable deterministic fault injection policy"},
+  {"watchdog-dump", 70, "<MODE>", 0, "Watchdog dump mode: full|metadata|off"},
+  {"event-fd", 71, "<FD>", 0, "Write structured JSONL events to file descriptor FD"},
+  {"verify-seed", 72, "<N>", 0, "Initial random seed for the verification runtime"},
+  {"verify-epoch-ms", 73, "<MS>", 0, "Initial wall-clock epoch in milliseconds for the virtual clock"},
+  {"permission-broker", 74, "<PATH>", 0, "Local permission broker socket path (fail-closed)"},
+  {"watchdog-dump-path", 75, "<FILE>", 0, "Watchdog dump output file path"},
+  {"expect-policy-digest", 76, "<HEX>", 0, "Fail startup unless the effective policy digest matches"},
   {"allow-native", 19, "<MOD>", 0, "Allow loading native module MOD (repeatable; empty value = all)"},
   {"no-native", 20, 0, 0, "Forbid loading any native module (implies the permission gate)"},
   {"allow-eval", 21, 0, 0, "Allow eval/exec in gated mode"},
@@ -808,48 +1057,17 @@ static error_t ParseOption(int key, char *arg, struct argp_state *state) {
     int key;
     const char *name;
   } kCapabilityKeys[] = {
-    {11, "permission"},
-    {13, "permission-audit"},
-    {'A', "allow-all"},
-    {14, "allow-fs"},
-    {32, "allow-fs-read"},
-    {33, "allow-fs-write"},
-    {15, "deny-fs"},
-    {16, "allow-net"},
-    {34, "allow-net-connect"},
-    {35, "allow-net-listen"},
-    {36, "deny-net"},
-    {17, "allow-env"},
-    {37, "allow-env-read"},
-    {38, "allow-env-write"},
-    {39, "deny-env"},
-    {18, "allow-run"},
-    {41, "no-run"},
-    {45, "no-fs-read"},
-    {46, "no-fs-write"},
-    {47, "no-net-connect"},
-    {48, "no-net-listen"},
-    {49, "no-env-read"},
-    {50, "no-env-write"},
-    {19, "allow-native"},
-    {40, "deny-native"},
-    {20, "no-native"},
-    {21, "allow-eval"},
-    {25, "no-eval"},
-    {24, "allow-signal"},
-    {51, "no-signal"},
-    {42, "allow-exit-handler"},
-    {52, "no-exit-handler"},
-    {43, "allow-terminal"},
-    {53, "no-terminal"},
-    {44, "allow-gc-collect"},
-    {54, "no-gc-collect"},
-    {22, "timeout-ms"},
-    {23, "timeout-hard"},
-    {26, "max-heap"},
-    {27, "max-output-bytes"},
-    {28, "max-fs-bytes"},
-    {29, "max-coroutines"},
+    {11, "permission"},        {13, "permission-audit"}, {'A', "allow-all"},     {14, "allow-fs"},
+    {32, "allow-fs-read"},     {33, "allow-fs-write"},   {15, "deny-fs"},        {16, "allow-net"},
+    {34, "allow-net-connect"}, {35, "allow-net-listen"}, {36, "deny-net"},       {17, "allow-env"},
+    {37, "allow-env-read"},    {38, "allow-env-write"},  {39, "deny-env"},       {18, "allow-run"},
+    {61, "deny-run"},          {41, "no-run"},           {45, "no-fs-read"},     {46, "no-fs-write"},
+    {47, "no-net-connect"},    {48, "no-net-listen"},    {49, "no-env-read"},    {50, "no-env-write"},
+    {19, "allow-native"},      {40, "deny-native"},      {20, "no-native"},      {21, "allow-eval"},
+    {25, "no-eval"},           {24, "allow-signal"},     {51, "no-signal"},      {42, "allow-exit-handler"},
+    {52, "no-exit-handler"},   {43, "allow-terminal"},   {53, "no-terminal"},    {44, "allow-gc-collect"},
+    {54, "no-gc-collect"},     {22, "timeout-ms"},       {23, "timeout-hard"},   {26, "max-heap"},
+    {27, "max-output-bytes"},  {28, "max-fs-bytes"},     {29, "max-coroutines"},
   };
   for (const auto &entry : kCapabilityKeys) {
     if (entry.key == key) {
@@ -947,6 +1165,53 @@ static error_t ParseOption(int key, char *arg, struct argp_state *state) {
       arguments->stdoutDiagnostics = true;
       break;
 
+    case 62:
+      arguments->tmpRoot = arg ? arg : "";
+      break;
+    case 63:
+      arguments->cacheRoot = arg ? arg : "";
+      break;
+    case 64:
+      arguments->verifyMode = true;
+      break;
+    case 65:
+      arguments->verifyControl = arg ? arg : "";
+      break;
+    case 66:
+      arguments->ignoreOptionsEnv = true;
+      break;
+    case 67:
+      arguments->policyLocked = true;
+      break;
+    case 68:
+      arguments->sandboxOs = arg ? arg : "";
+      break;
+    case 69:
+      arguments->faultInject = arg ? arg : "";
+      break;
+    case 70:
+      arguments->watchdogDump = arg ? arg : "";
+      break;
+    case 71:
+      arguments->eventFd = arg ? std::atoi(arg) : -1;
+      break;
+    case 72:
+      arguments->hasVerifySeed = true;
+      arguments->verifySeed = arg ? std::strtoull(arg, nullptr, 10) : 0;
+      break;
+    case 73:
+      arguments->verifyEpochMs = arg ? std::strtoll(arg, nullptr, 10) : 0;
+      break;
+    case 74:
+      arguments->permissionBroker = arg ? arg : "";
+      break;
+    case 75:
+      arguments->watchdogDumpPath = arg ? arg : "";
+      break;
+    case 76:
+      arguments->expectPolicyDigest = arg ? arg : "";
+      break;
+
     case 'V':
       std::cout << argp_program_version << std::endl;
       exit(0);
@@ -1025,6 +1290,18 @@ static struct arguments GetOptionsSfx(int argc, char **argv) {
     std::cerr << "--install/--uninstall/--version take no other arguments" << std::endl;
     exit(1);
   }
+  if (terminalActions == 0) {
+    // The inherited policy channel is the one control input a packed app
+    // takes: a run under an enforcing capability policy publishes it, and the
+    // embedded program applies it as a locked baseline, like every other
+    // interpreter that run starts. The baseline only denies, so an inherited
+    // value never widens what the artifact does by default, and the pick-up
+    // notice on stderr tells the host the policy arrived. AL_OPTIONS stays
+    // unread: a shipped artifact keeps its own defaults. App arguments are
+    // never control options here, so the command line is not consulted.
+    ApplyInheritedPolicy(&arguments);
+    arguments.policyOptions = CollectPolicyOptions(arguments, 0, nullptr);
+  }
   return arguments;
 }
 
@@ -1061,8 +1338,8 @@ struct arguments GetOptions(int argc, char **argv, bool noScriptOk) {
   arguments.jitEnabled = true;
   arguments.jitDump = false;
   arguments.noScriptOk = noScriptOk;
-
-  ApplyEnvironmentOptions(&arguments);
+  arguments.eventFd = -1;
+  const struct arguments policyBaseline = ApplyPolicyChannels(&arguments, argc, argv);
 
   int boundary = FindArgBoundary(argc, argv);
   WarnMisplacedControlOptions(argc, argv, boundary);
@@ -1082,6 +1359,7 @@ struct arguments GetOptions(int argc, char **argv, bool noScriptOk) {
   interpArgv.push_back(nullptr);
 
   argp_parse(&argp, static_cast<int>(interpArgv.size()) - 1, interpArgv.data(), 0, 0, &arguments);
+  FinishPolicyChannels(&arguments, policyBaseline, argc, argv);
   return arguments;
 #endif
 }

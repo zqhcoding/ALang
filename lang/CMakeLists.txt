@@ -74,7 +74,7 @@ if(NOT WIN32)
 endif()
 
 # Create al execution file
-add_executable(al cli/main.cc cli/options.cc cli/self_extract.cc cli/pack.cc cli/run_cmd.cc cli/capability_scan.cc)
+add_executable(al cli/main.cc cli/options.cc cli/self_extract.cc cli/pack.cc cli/run_cmd.cc cli/capability_scan.cc cli/verify_cmd.cc cli/sandbox.cc)
 target_link_libraries(al ${ALANG_OBJ})
 if(ALANG_LIBATOMIC)
   target_link_libraries(al ${ALANG_LIBATOMIC})

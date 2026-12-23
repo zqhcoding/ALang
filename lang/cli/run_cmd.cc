@@ -104,21 +104,28 @@ std::string CollectAuditEvents(const std::string &stderrText) {
 
 // Capture a child process's stdout; returns the exit code.
 int CaptureChild(const std::string &exePath, const std::vector<std::string> &args, std::string *outText,
-                 std::string *errText) {
+                 std::string *errText, std::string *eventText = nullptr) {
+  (void)eventText;
 #ifndef _WIN32
   int outPipe[2];
   int errPipe[2];
-  if (pipe(outPipe) != 0 || pipe(errPipe) != 0) {
+  int eventPipe[2] = {-1, -1};
+  if (pipe(outPipe) != 0 || pipe(errPipe) != 0 || (eventText != nullptr && pipe(eventPipe) != 0)) {
     return -1;
   }
   pid_t pid = fork();
   if (pid == 0) {
     ::dup2(outPipe[1], STDOUT_FILENO);
     ::dup2(errPipe[1], STDERR_FILENO);
-    ::close(outPipe[0]);
-    ::close(outPipe[1]);
-    ::close(errPipe[0]);
-    ::close(errPipe[1]);
+    if (eventText != nullptr) {
+      ::dup2(eventPipe[1], 3);
+    }
+    for (int fd : {outPipe[0], outPipe[1], errPipe[0], errPipe[1], eventText != nullptr ? eventPipe[0] : -1,
+                   eventText != nullptr ? eventPipe[1] : -1}) {
+      if (fd >= 0 && fd != 0 && fd != 1 && fd != 2 && fd != 3) {
+        ::close(fd);
+      }
+    }
     std::vector<char *> childArgv;
     childArgv.push_back(const_cast<char *>(exePath.c_str()));
     for (const auto &a : args) {
@@ -130,11 +137,13 @@ int CaptureChild(const std::string &exePath, const std::vector<std::string> &arg
   }
   ::close(outPipe[1]);
   ::close(errPipe[1]);
-  // Drain both pipes concurrently to avoid a full-pipe deadlock: read in
-  // an interleaved loop until both hit EOF.
+  if (eventText != nullptr) {
+    ::close(eventPipe[1]);
+  }
   int openOut = outPipe[0];
   int openErr = errPipe[0];
-  while (openOut >= 0 || openErr >= 0) {
+  int openEvent = eventText != nullptr ? eventPipe[0] : -1;
+  while (openOut >= 0 || openErr >= 0 || openEvent >= 0) {
     if (openOut >= 0) {
       char buf[4096];
       ssize_t n = ::read(openOut, buf, sizeof(buf));
@@ -153,6 +162,16 @@ int CaptureChild(const std::string &exePath, const std::vector<std::string> &arg
       } else {
         ::close(openErr);
         openErr = -1;
+      }
+    }
+    if (openEvent >= 0) {
+      char buf[4096];
+      ssize_t n = ::read(openEvent, buf, sizeof(buf));
+      if (n > 0) {
+        eventText->append(buf, static_cast<size_t>(n));
+      } else {
+        ::close(openEvent);
+        openEvent = -1;
       }
     }
   }
@@ -218,15 +237,59 @@ int CaptureChild(const std::string &exePath, const std::vector<std::string> &arg
 // `al run --json --agent script.al` carries the child's audit events in the
 // envelope. Matches the CLI option names (options.cc).
 bool IsForwardedFlag(const std::string &arg) {
-  static const char *const kPrefixes[] = {
-    "--permission",        "--permission-audit", "--allow-fs",          "--deny-fs",         "--allow-net",
-    "--allow-env",         "--allow-run",        "--allow-native",      "--no-native",       "--allow-eval",
-    "--no-eval",           "--allow-signal",     "--timeout-ms",        "--timeout-hard",    "--no-run",
-    "--deny-net",          "--deny-env",         "--deny-native",       "--allow-fs-read",   "--allow-fs-write",
-    "--allow-net-connect", "--allow-net-listen", "--allow-env-read",    "--allow-env-write", "--allow-exit-handler",
-    "--allow-terminal",    "--allow-gc-collect", "--no-fs-read",        "--no-fs-write",     "--no-net-connect",
-    "--no-net-listen",     "--no-env-read",      "--no-env-write",      "--no-signal",       "--no-exit-handler",
-    "--no-terminal",       "--no-gc-collect",    "--stdout-diagnostics"};
+  static const char *const kPrefixes[] = {"--permission",
+                                          "--permission-audit",
+                                          "--allow-fs",
+                                          "--deny-fs",
+                                          "--allow-net",
+                                          "--allow-env",
+                                          "--allow-run",
+                                          "--allow-native",
+                                          "--no-native",
+                                          "--allow-eval",
+                                          "--no-eval",
+                                          "--allow-signal",
+                                          "--timeout-ms",
+                                          "--timeout-hard",
+                                          "--no-run",
+                                          "--deny-net",
+                                          "--deny-env",
+                                          "--deny-native",
+                                          "--allow-fs-read",
+                                          "--allow-fs-write",
+                                          "--allow-net-connect",
+                                          "--allow-net-listen",
+                                          "--allow-env-read",
+                                          "--allow-env-write",
+                                          "--allow-exit-handler",
+                                          "--allow-terminal",
+                                          "--allow-gc-collect",
+                                          "--no-fs-read",
+                                          "--no-fs-write",
+                                          "--no-net-connect",
+                                          "--no-net-listen",
+                                          "--no-env-read",
+                                          "--no-env-write",
+                                          "--no-signal",
+                                          "--no-exit-handler",
+                                          "--no-terminal",
+                                          "--no-gc-collect",
+                                          "--stdout-diagnostics",
+                                          "--tmp-root",
+                                          "--bytecode-cache-dir",
+                                          "--policy-locked",
+                                          "--ignore-options-env",
+                                          "--sandbox-os",
+                                          "--fault-inject",
+                                          "--watchdog-dump",
+                                          "--deny-run",
+                                          "--watchdog-dump-path",
+                                          "--expect-policy-digest",
+                                          "--permission-broker",
+                                          "--verify-mode",
+                                          "--verify-control",
+                                          "--verify-seed",
+                                          "--verify-epoch-ms"};
   for (const char *p : kPrefixes) {
     const size_t n = std::strlen(p);
     if (arg.compare(0, n, p) == 0 && (arg.size() == n || arg[n] == '=')) {
@@ -261,10 +324,33 @@ int RunRunCommand(int argc, char **argv) {
       childFlags.push_back(arg);
       // Space-separated value forms take the next argument too (--allow-fs
       // PATH, --timeout-ms MS).
-      static const char *const kValued[] = {
-        "--allow-fs",       "--deny-fs",         "--allow-net",      "--allow-env",         "--allow-native",
-        "--timeout-ms",     "--allow-fs-read",   "--allow-fs-write", "--allow-net-connect", "--allow-net-listen",
-        "--allow-env-read", "--allow-env-write", "--deny-net",       "--deny-env",          "--deny-native"};
+      static const char *const kValued[] = {"--allow-fs",
+                                            "--deny-fs",
+                                            "--allow-net",
+                                            "--allow-env",
+                                            "--allow-native",
+                                            "--timeout-ms",
+                                            "--allow-fs-read",
+                                            "--allow-fs-write",
+                                            "--allow-net-connect",
+                                            "--allow-net-listen",
+                                            "--allow-env-read",
+                                            "--allow-env-write",
+                                            "--deny-net",
+                                            "--deny-env",
+                                            "--deny-native",
+                                            "--deny-run",
+                                            "--tmp-root",
+                                            "--bytecode-cache-dir",
+                                            "--sandbox-os",
+                                            "--fault-inject",
+                                            "--watchdog-dump",
+                                            "--watchdog-dump-path",
+                                            "--expect-policy-digest",
+                                            "--permission-broker",
+                                            "--verify-control",
+                                            "--verify-seed",
+                                            "--verify-epoch-ms"};
       bool valued = false;
       for (const char *p : kValued) {
         if (arg == p) {
@@ -334,12 +420,42 @@ int RunRunCommand(int argc, char **argv) {
     for (const auto &f : childFlags) {
       runArgs.push_back(f);
     }
+#ifndef _WIN32
+    runArgs.push_back("--event-fd=3");
+#endif
     runArgs.push_back(script);
     for (const auto &a : scriptArgs) {
       runArgs.push_back(a);
     }
+    std::string eventText;
+#ifndef _WIN32
+    exitCode = CaptureChild(sfx::SelfExePath(), runArgs, &stdoutText, &stderrText, &eventText);
+#else
     exitCode = CaptureChild(sfx::SelfExePath(), runArgs, &stdoutText, &stderrText);
-    eventsJson = CollectAuditEvents(stderrText);
+#endif
+    if (!eventText.empty()) {
+      eventsJson = "[";
+      bool firstEvent = true;
+      size_t pos = 0;
+      while (pos < eventText.size()) {
+        size_t nl = eventText.find('\n', pos);
+        std::string line = nl == std::string::npos ? eventText.substr(pos) : eventText.substr(pos, nl - pos);
+        pos = nl == std::string::npos ? eventText.size() : nl + 1;
+        while (!line.empty() && line.back() == '\r') {
+          line.pop_back();
+        }
+        if (!line.empty()) {
+          if (!firstEvent) {
+            eventsJson += ",";
+          }
+          eventsJson += line;
+          firstEvent = false;
+        }
+      }
+      eventsJson += "]";
+    } else {
+      eventsJson = CollectAuditEvents(stderrText);
+    }
   }
 
   const auto durationMs =
@@ -351,6 +467,7 @@ int RunRunCommand(int argc, char **argv) {
   out += ",\"stdout\":" + JsonString(stdoutText);
   out += ",\"stderr\":" + JsonString(stderrText);
   out += ",\"durationMs\":" + std::to_string(durationMs);
+  out += ",\"eventSchemaVersion\":1";
   out += ",\"events\":" + eventsJson;
   out += "}";
   std::fputs(out.c_str(), stdout);

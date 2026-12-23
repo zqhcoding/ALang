@@ -28,6 +28,7 @@
 #include <execinfo.h>
 #include <pthread.h>
 #include <unistd.h>
+#include <sys/resource.h>
 #endif
 #include "compiler/compiler.h"
 #include "common/crash_stack.h"
@@ -43,6 +44,8 @@
 #include "parser/module_loader.h"
 #include "capability_scan.h"
 #include "run_cmd.h"
+#include "verify_cmd.h"
+#include "sandbox.h"
 #include "self_extract.h"
 #include "vm/vm.h"
 #include "vm/crash_dump.h"
@@ -51,6 +54,9 @@
 #include "native/exception.h"
 
 #include <chrono>
+#ifndef _WIN32
+#include <unistd.h>
+#endif
 #include <ctime>
 #include <filesystem>
 namespace fs = std::filesystem;
@@ -384,6 +390,20 @@ static void ApplyPolicyGrants(vm::CapabilityPolicy &policy, const struct argumen
   // forbids every dlopen, and an explicit --allow-native=<mod> list turns
   // into a whitelist.
   policy.spawnAllow = args.allowRun;
+  auto classifyRunRule = [](const std::string &rule, std::vector<std::string> &paths, std::vector<std::string> &names) {
+    if (rule.find('/') != std::string::npos || rule.find('\\') != std::string::npos ||
+        rule.find(':') != std::string::npos) {
+      paths.push_back(rule);
+    } else {
+      names.push_back(rule);
+    }
+  };
+  for (const auto &rule : args.allowRunRules) {
+    classifyRunRule(rule, policy.runAllowPaths, policy.runAllowNames);
+  }
+  for (const auto &rule : args.denyRunRules) {
+    classifyRunRule(rule, policy.runDenyPaths, policy.runDenyNames);
+  }
   policy.nativeAll = true;
   policy.nativeModules = args.allowNative;
   if (args.noNative) {
@@ -410,23 +430,164 @@ static void ApplyRunBudget(vm::VM &vm, const struct arguments &args) {
   }
 }
 
+static bool ParseFaultRules(vm::VM &vm, const std::string &spec) {
+  // Spec format: op:target:errno[:count] separated by ';'. target may contain
+  // ':' only as port; split from the right for the numeric fields.
+  if (spec.empty()) {
+    return true;
+  }
+  size_t start = 0;
+  while (start <= spec.size()) {
+    size_t end = spec.find(';', start);
+    std::string item = end == std::string::npos ? spec.substr(start) : spec.substr(start, end - start);
+    if (!item.empty()) {
+      std::vector<std::string> fields;
+      size_t p = 0;
+      while (p <= item.size()) {
+        size_t q = item.find(':', p);
+        fields.push_back(q == std::string::npos ? item.substr(p) : item.substr(p, q - p));
+        if (q == std::string::npos) {
+          break;
+        }
+        p = q + 1;
+      }
+      if (fields.size() < 3) {
+        std::cerr << "invalid --fault-inject rule: '" << item << "' (want op:target:errno[:count[:windowMs]])"
+                  << std::endl;
+        return false;
+      }
+      auto isInt = [](const std::string &v) {
+        if (v.empty()) {
+          return false;
+        }
+        size_t i = 0;
+        if (v[0] == '-' || v[0] == '+') {
+          i = 1;
+        }
+        if (i >= v.size()) {
+          return false;
+        }
+        for (; i < v.size(); ++i) {
+          if (v[i] < '0' || v[i] > '9') {
+            return false;
+          }
+        }
+        return true;
+      };
+      size_t numStart = fields.size();
+      while (numStart > 2 && fields.size() - numStart < 3 && isInt(fields[numStart - 1])) {
+        --numStart;
+      }
+      const size_t numCount = fields.size() - numStart;
+      if (numCount < 1) {
+        std::cerr << "invalid --fault-inject rule: '" << item << "' (missing errno)" << std::endl;
+        return false;
+      }
+      std::string op = fields[0];
+      std::string target = fields[1];
+      for (size_t i = 2; i < numStart; ++i) {
+        target += ":" + fields[i];
+      }
+      int err = std::atoi(fields[numStart].c_str());
+      int count = numCount >= 2 ? std::atoi(fields[numStart + 1].c_str()) : -1;
+      long long windowMs = numCount >= 3 ? std::strtoll(fields[numStart + 2].c_str(), nullptr, 10) : 0;
+      vm.AddFaultRule(op, target, err, count, windowMs);
+    }
+    if (end == std::string::npos) {
+      break;
+    }
+    start = end + 1;
+  }
+  return true;
+}
+
+static void ApplyVerificationRuntime(vm::VM &vm, const struct arguments &args) {
+  vm.SetTempRoot(args.tmpRoot);
+  vm.SetCacheRoot(args.cacheRoot);
+  if (args.eventFd >= 0) {
+    vm.SetEventFd(args.eventFd);
+  }
+  // An inherited policy is locked by construction: the baseline cannot be
+  // dropped or widened, and AL_OPTIONS is not consulted for such a run.
+  vm.SetPolicyLocked(args.policyLocked || args.inheritedPolicy);
+  const bool envUsed = !args.ignoreOptionsEnv && !args.policyLocked && !args.inheritedPolicy &&
+                       std::getenv("AL_OPTIONS") != nullptr && std::getenv("AL_OPTIONS")[0] != '\0';
+  const char *policySource = "cli";
+  if (args.inheritedPolicy) {
+    policySource = "inherited";
+  } else if (envUsed) {
+    policySource = "env+cli";
+  }
+  vm.SetPolicySource(policySource);
+  if (!args.sandboxSummaryJson.empty()) {
+    vm.SetSandboxInfo(args.sandboxSummaryJson);
+  }
+  if (!args.faultInject.empty()) {
+    if (!ParseFaultRules(vm, args.faultInject)) {
+      std::exit(EXIT_FAILURE);
+    }
+  }
+  if (!args.watchdogDump.empty()) {
+    vm.SetWatchdogDumpMode(args.watchdogDump);
+  }
+  if (!args.watchdogDumpPath.empty()) {
+    vm.SetWatchdogDumpPath(args.watchdogDumpPath);
+  }
+  if (args.verifyMode) {
+    vm.SetDeterministicRuntime(true);
+    vm.SetVirtualClock(args.verifyEpochMs * 1000000LL, 0);
+  }
+  if (args.hasVerifySeed) {
+    vm.SetRandomSeed(args.verifySeed);
+  }
+  if (!args.permissionBroker.empty()) {
+    std::string brokerErr;
+    if (!vm.ConnectPermissionBroker(args.permissionBroker, vm.PolicyDigest(), &brokerErr)) {
+      std::fprintf(stderr, "al: --permission-broker: %s\n", brokerErr.c_str());
+      vm.EmitEvent("sandbox_failed", lang::cli::SandboxStatusJson("broker_failed", brokerErr));
+      std::exit(EXIT_FAILURE);
+    }
+  }
+}
+
 static void ApplyCapabilityPolicy(vm::VM &vm, const struct arguments &args) {
   ApplyResourceQuotas(vm, args);
   if (!args.capabilityEnabled) {
-    return;
+    if (args.policyLocked || args.ignoreOptionsEnv) {
+      vm.SetCapabilityPolicy(vm::CapabilityPolicy{});
+    }
+  } else {
+    vm::CapabilityPolicy policy = BuildPolicyBase(args);
+    ApplyPolicyDenies(policy, args);
+    ApplyPolicyGrants(policy, args);
+    ApplyRunBudget(vm, args);
+    vm.SetCapabilityPolicy(policy);
+    // A run under an enforcing policy hands its control options to every
+    // interpreter it starts; the spawn paths keep the variable in the child
+    // environment even when a script asks for a clean environment.
+    if (policy.enabled && !policy.allowAll && !policy.doorsOpen && !args.policyOptions.empty()) {
+      SetInheritedPolicyOptions(args.policyOptions);
+    }
   }
-  vm::CapabilityPolicy policy = BuildPolicyBase(args);
-  ApplyPolicyDenies(policy, args);
-  ApplyPolicyGrants(policy, args);
-  ApplyRunBudget(vm, args);
-  vm.SetCapabilityPolicy(policy);
+  ApplyVerificationRuntime(vm, args);
+  if (!args.expectPolicyDigest.empty() && vm.PolicyDigest() != args.expectPolicyDigest) {
+    std::fprintf(stderr, "al: --expect-policy-digest: effective policy digest '%s' does not match expected '%s'\n",
+                 vm.PolicyDigest().c_str(), args.expectPolicyDigest.c_str());
+    vm.EmitEvent("policy_digest_mismatch",
+                 "{\"expected\":\"" + args.expectPolicyDigest + "\",\"actual\":\"" + vm.PolicyDigest() + "\"}");
+    std::exit(EXIT_FAILURE);
+  }
+  vm.EmitEvent("policy_effective", vm.EffectivePolicyJson());
 }
+
+static void ApplyCapabilityPolicy(vm::VM &vm, const struct arguments &args);
 
 // Execute loaded modules with VM
 void ExecuteLoadedModules(const LoadedModules &loaded, const std::vector<std::string> &scriptOpts,
-                          const std::string &filename) {
+                          const std::string &filename, const struct arguments &args) {
   auto vm = vm::VM(loaded.mainCodes, loaded.mainSourcePath);
   vm.PreLoadModules(loaded.moduleCodesMap);
+  ApplyCapabilityPolicy(vm, args);
   vm.SetScriptOpts(scriptOpts);
   vm.SetScriptFilename(filename);
   vm.Run();
@@ -438,9 +599,10 @@ void ExecuteLoadedModules(const LoadedModules &loaded, const std::vector<std::st
 // path (spec defect N1): module import search and native library lookup then
 // resolve inside the extraction root.
 void ExecuteLoadedModulesAt(const LoadedModules &loaded, const std::vector<std::string> &scriptOpts,
-                            const std::string &mainAlcPath) {
+                            const std::string &mainAlcPath, const struct arguments &args) {
   auto vm = vm::VM(loaded.mainCodes, mainAlcPath);
   vm.PreLoadModules(loaded.moduleCodesMap);
+  ApplyCapabilityPolicy(vm, args);
   vm.SetScriptOpts(scriptOpts);
   vm.SetScriptFilename(mainAlcPath);
   vm.Run();
@@ -888,6 +1050,44 @@ static void InstallAbortForensics() {
 
 /* Command-Line Interface */
 int main(int argc, char **argv) {
+  std::vector<std::string> verifyStorage;
+  std::vector<char *> verifyArgv;
+  if (argc > 1 && strcmp(argv[1], "verify") == 0) {
+    verifyStorage.emplace_back(argv[0]);
+    verifyStorage.emplace_back("--verify-mode");
+    bool afterScript = false;
+    for (int i = 2; i < argc; ++i) {
+      std::string a = argv[i];
+      if (!afterScript) {
+        if (a == "--") {
+          verifyStorage.push_back(a);
+          afterScript = true;
+          continue;
+        }
+        if (a == "--control") {
+          verifyStorage.emplace_back("--verify-control");
+          if (i + 1 < argc) {
+            verifyStorage.emplace_back(argv[++i]);
+          }
+          continue;
+        }
+        if (a.rfind("--control=", 0) == 0) {
+          verifyStorage.emplace_back("--verify-control=" + a.substr(10));
+          continue;
+        }
+        if (!a.empty() && a[0] != '-') {
+          afterScript = true;
+        }
+      }
+      verifyStorage.push_back(a);
+    }
+    verifyArgv.reserve(verifyStorage.size());
+    for (auto &str : verifyStorage) {
+      verifyArgv.push_back(const_cast<char *>(str.c_str()));
+    }
+    argc = static_cast<int>(verifyArgv.size());
+    argv = verifyArgv.data();
+  }
 #if !defined(_WIN32)
   InstallAbortForensics();
   // Preresolve the crash-dump dir before any VM work: the signal handlers
@@ -959,6 +1159,54 @@ int main(int argc, char **argv) {
       }
     }
     struct arguments args = GetOptions(argc, argv, isSfxBinary);
+    if (!args.watchdogDump.empty() && args.watchdogDump != "full" && args.watchdogDump != "metadata" &&
+        args.watchdogDump != "off") {
+      std::fprintf(stderr, "al: --watchdog-dump: invalid mode '%s' (want full|metadata|off)\n",
+                   args.watchdogDump.c_str());
+      return EXIT_FAILURE;
+    }
+    if (!args.tmpRoot.empty()) {
+      std::error_code tmpEc;
+      fs::create_directories(args.tmpRoot, tmpEc);
+      if (tmpEc) {
+        std::fprintf(stderr, "al: --tmp-root: cannot create '%s': %s\n", args.tmpRoot.c_str(), tmpEc.message().c_str());
+        return EXIT_FAILURE;
+      }
+    }
+    if (!args.cacheRoot.empty()) {
+      std::error_code cacheEc;
+      fs::create_directories(args.cacheRoot, cacheEc);
+      if (cacheEc) {
+        std::fprintf(stderr, "al: --bytecode-cache-dir: cannot create '%s': %s\n", args.cacheRoot.c_str(),
+                     cacheEc.message().c_str());
+        return EXIT_FAILURE;
+      }
+      compiler::SetModuleCacheRoot(args.cacheRoot);
+    }
+#if !defined(_WIN32)
+    if (args.verifyMode || !args.sandboxOs.empty()) {
+      struct rlimit coreLimit;
+      coreLimit.rlim_cur = 0;
+      coreLimit.rlim_max = 0;
+      setrlimit(RLIMIT_CORE, &coreLimit);
+    }
+#endif
+    if (!args.sandboxOs.empty()) {
+      lang::cli::SandboxPolicy sandboxPolicy;
+      std::string sandboxErr;
+      if (!lang::cli::LoadSandboxPolicy(args.sandboxOs, &sandboxPolicy, &sandboxErr) ||
+          !lang::cli::ApplySandboxPolicy(sandboxPolicy, &sandboxErr)) {
+        std::fprintf(stderr, "al: sandbox-os: %s\n", sandboxErr.c_str());
+        const std::string details = lang::cli::SandboxStatusJson("sandbox_failed", sandboxErr);
+        lang::cli::WriteStartupEvent(args.eventFd, "sandbox_failed", "SANDBOX_FAILED", details);
+        return EXIT_FAILURE;
+      }
+      args.sandboxSummaryJson =
+        lang::cli::SandboxSummaryJson(sandboxPolicy, lang::cli::SandboxBackendName(), "applied");
+      const std::string details =
+        lang::cli::SandboxStatusJson("applied", lang::cli::SandboxBackendName() + ":" + args.sandboxOs);
+      lang::cli::WriteStartupEvent(args.eventFd, "sandbox_applied", "SANDBOX_APPLIED", details);
+    }
     // Diagnostic stream valve (--stdout-diagnostics): must land before any
     // compile/cache/VM path that can render a diagnostic.
     if (args.stdoutDiagnostics) {
@@ -1050,7 +1298,7 @@ int main(int argc, char **argv) {
       }
       LOG_D << "SFX payload ready at: " << extractRoot;
       LoadedModules loaded = LoadBundleModules(extractRoot, args);
-      ExecuteLoadedModulesAt(loaded, args.scriptOpts, extractRoot + "/main.alc");
+      ExecuteLoadedModulesAt(loaded, args.scriptOpts, extractRoot + "/main.alc", args);
       return 0;
     }
 
@@ -1148,14 +1396,14 @@ int main(int argc, char **argv) {
     // --- Standalone .alc execution ---
     if (isAlcFile && args.interpret) {
       LoadedModules loaded = LoadAlcWithDependencies(filename, args);
-      ExecuteLoadedModules(loaded, args.scriptOpts, filename);
+      ExecuteLoadedModules(loaded, args.scriptOpts, filename, args);
       return 0;
     }
 
     // --- Bundle execution (.alb directory) ---
     if (isAlbBundle && args.interpret) {
       LoadedModules loaded = LoadBundleModules(filename, args);
-      ExecuteLoadedModules(loaded, args.scriptOpts, filename);
+      ExecuteLoadedModules(loaded, args.scriptOpts, filename, args);
       return 0;
     }
 
@@ -1353,7 +1601,16 @@ int main(int argc, char **argv) {
       vm.SetJitEnabled(args.jitEnabled);
       vm.SetJitDump(args.jitDump);
       auto tVmConstructEnd = std::chrono::high_resolution_clock::now();
+      lang::cli::VerifyControlServer verifyControl;
+      if (args.verifyMode && !args.verifyControl.empty()) {
+        std::string controlErr;
+        if (!verifyControl.Start(&vm, args.verifyControl, &controlErr)) {
+          std::fprintf(stderr, "al verify: %s\n", controlErr.c_str());
+          return EXIT_FAILURE;
+        }
+      }
       vm.Run();
+      verifyControl.Stop();
       auto tVmRunEnd = std::chrono::high_resolution_clock::now();
       tVmEnd = tVmRunEnd;
 

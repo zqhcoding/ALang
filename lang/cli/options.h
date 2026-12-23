@@ -89,6 +89,8 @@ struct arguments {
   std::vector<std::string> allowEnvWrite;
   std::vector<std::string> denyEnv;
   bool allowRun;
+  std::vector<std::string> allowRunRules;
+  std::vector<std::string> denyRunRules;
   bool noRun;
   bool noFsRead;
   bool noFsWrite;
@@ -115,6 +117,32 @@ struct arguments {
   long maxFsBytes;
   long maxCoroutines;
   bool stdoutDiagnostics;
+  // Verification runtime options.
+  bool verifyMode;
+  std::string verifyControl;
+  bool ignoreOptionsEnv;
+  bool policyLocked;
+  // Inherited policy channel: set when AL_INHERITED_OPTIONS carried a
+  // locked policy baseline from the run that started this interpreter.
+  bool inheritedPolicy;
+  // Raw control-option text read from the environment channels, and the
+  // canonical text this run publishes to the interpreters it starts.
+  std::string inheritedOptions;
+  std::string envOptions;
+  std::string policyOptions;
+  std::string tmpRoot;
+  std::string cacheRoot;
+  std::string sandboxOs;
+  std::string sandboxSummaryJson;
+  std::string faultInject;
+  std::string watchdogDump;
+  std::string watchdogDumpPath;
+  std::string permissionBroker;
+  std::string expectPolicyDigest;
+  int eventFd;
+  bool hasVerifySeed;
+  unsigned long long verifySeed;
+  long long verifyEpochMs;
   // --timeout-ms: wall-clock budget (0 = none); --timeout-hard aborts via
   // the watchdog instead of throwing the catchable budget error.
   long timeoutMs;
@@ -128,5 +156,10 @@ struct arguments {
 };
 
 struct arguments GetOptions(int argc, char **argv, bool noScriptOk = false);
+
+// Publishes the control options of a run under an enforcing capability
+// policy to the interpreters it starts (the inherited policy channel that
+// the option parsers read back). An empty value clears the channel.
+void SetInheritedPolicyOptions(const std::string &options);
 
 #endif  // __CLI_OPTIONS_H__
