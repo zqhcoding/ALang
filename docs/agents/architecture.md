@@ -111,6 +111,29 @@ platform-specific shared library extensions:
 - Linux/macOS: `dlopen`/`dlsym`/`dlclose`
 - Windows: `LoadLibrary`/`GetProcAddress`/`FreeLibrary`
 
+### Native Module API Ownership
+
+- **Values that never reach the VM must NOT go through `api->MakeString`/`MakeBytes`.**
+  Make* registers the buffer for call-scope sweep; values only handed to the VM
+  (return value / `SetAttr` / container element) are transferred there. Internal
+  native values (message assembly, paths, error text) use `std::string`.
+- **Throw paths bypass the call-end sweep** (C++ unwinding skips it): error
+  helpers must free their message buffers before throwing, or assemble the
+  message as `std::string` and convert only at the throw boundary.
+- Contract details and the three consumption routes are in SPEC §22.6.
+- **`lang/api/lang_module.h` is the native module ABI header — its core table
+  is frozen (enforced)**: `LangModuleApi` holds ABI data (`structSize`,
+  `version`) and function pointers only; call state stays VM-private and is
+  reached through `Receiver`, `Module` and the domain tables. Express new
+  capability with flags and length-prefixed option structs first, then by
+  appending an entry to a domain table (`LangCoroApi`, `LangVmApi`,
+  `LangDebugApi`, `LangLoopApi`); never add an entry to the core table and
+  never change an existing entry's signature or semantics. Every edit to the
+  header is a functional ABI change: say so in the commit body, update SPEC
+  §22 in both languages in the same commit, and migrate every in-tree module,
+  the test native modules and `lang/lsp/gen_stubs.cc` together with the
+  header. Document an entry's contract in the header next to the entry.
+
 ### macOS Shell Scripts
 The `.sh` scripts auto-detect macOS and adapt:
 - Compiler: `gcc`/`g++` → `cc`/`c++`

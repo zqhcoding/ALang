@@ -76,3 +76,28 @@ tests/run.sh). Work on crash topics runs focused subsets via --only/--test.
    pairs in the report.
 3. The co_cancel_contract and RSS-growth results drift under parallel machine
    load. Rerun them in isolation before treating a failure as red.
+
+## Suite Invocation Behavior (tests/run.sh / run.ps1)
+
+- Focused runs (`--only <cats>` / `--skip <cats>` / `--test <file>`) restrict
+  every round to the selection (a focused run skips the SPEC/UT/mem/cache
+  sub-suites unless `--with-suites`/`--spec` is given; `--list` shows
+  categories with counts; `--help` the full option list). The full suite
+  (all categories, all rounds, all sub-suites) remains the gate before perf
+  work lands and for the periodic clean check.
+- Every invocation ends with a cross-round Final Summary: per-round
+  totals/time, the aggregate failed list tagged with the failing rounds, an
+  inconsistency section (failed in one round, passed in another — cache bug in
+  `--double`, scheduling bug in the mode rounds) and the slowest tests. Exit
+  code 1 on any failure or cross-round inconsistency.
+- Suite runs are checkpointed — never lose progress on interruption: the full
+  output is mirrored to `tests/.run_state/last_run.log` and every verdict is
+  appended to a per-round state file (`tests/.run_state/round_<label>.state`)
+  as soon as it is known. If a run is interrupted, the next invocation
+  automatically resumes: tests already recorded PASS are skipped and
+  everything else re-runs; run `--fresh` (ps1: `-fresh`) to discard the
+  checkpoint. A round that completes with zero failures deletes its own state
+  file, so a finished suite starts fresh next time. Resume-mode runs keep the
+  `.alc` caches (they belong to the interrupted run's earlier rounds); do not
+  clear them manually between a resumed run's rounds.
+- Use a timeout to avoid infinite loops: `timeout 120 bash tests/run.sh`.
