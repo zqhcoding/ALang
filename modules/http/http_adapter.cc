@@ -7,6 +7,8 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <functional>
+#include <thread>
 #include <algorithm>
 #include <vector>
 #include <memory>
@@ -720,6 +722,13 @@ LangSlot HttpPost(LangModuleApi *api, void *data, const LangSlot *args, int argc
             s->deliveredBody += chunk;
           }
           LangSlot chunkSlot = api->MakeBytes(api, chunk.data(), (int)chunk.size());
+          // Diagnostic context for the Windows nested-chunkCb report: record
+          // the frame binding and executing thread of every callback arrival
+          // so a silent nested block can be traced to its executor.
+          std::fprintf(stderr, "[CHUNKCB-DIAG] call: frame=%p thread=%zu\n",
+                       static_cast<void *>(api->Coro(api)->Frame(api)),
+                       static_cast<size_t>(std::hash<std::thread::id>{}(std::this_thread::get_id())));
+          std::fflush(stderr);
           LangSlot cbRes = api->Call(api, s->chunkCb, &chunkSlot, 1);
           // Contract: chunkCb returning bool false aborts the stream early.
           // Stop draining immediately so trailing already-queued chunks are not

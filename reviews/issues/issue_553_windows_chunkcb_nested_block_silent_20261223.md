@@ -58,3 +58,16 @@ cd <checkout>
 powershell -NoProfile -ExecutionPolicy Bypass -File tests\run.ps1 -only http -fresh
 # 场景 2 在部分轮次报 "observed: no error at all"；独立直跑同一文件必 PASS
 ```
+
+## 取证插桩（2026-12-23，开发方）
+
+为下探第 1 步落库两条诊断输出（均走 stderr，任何套件轮的测试日志都可直接检索）：
+
+- `TimeSleep`（`modules/time/time_adapter.cc`）同步回退分支（`Frame == nullptr` 且时长大于 0）在
+  `sleep_for` 前输出 `[SLEEP-DIAG] sync fallback: secs=... thread=...`——该分支即静默放行的唯一
+  候选路径，逐次记录命中线程。
+- 流式 resume 排空循环（`modules/http/http_adapter.cc`）每次调用 chunkCb 前输出
+  `[CHUNKCB-DIAG] call: frame=... thread=...`——记录回调到达时的帧绑定与执行线程，与上一条对齐。
+
+macOS 侧 gc+http 聚焦套件七轮全绿且两条诊断零命中（macOS 的回调始终绑定帧，同步回退不可达，
+与 tickets 现象记录一致）。Windows 主机套件轮的日志将给出分支命中证据。
