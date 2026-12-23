@@ -22,7 +22,8 @@ app = scratch + "/app.al"
 fs.writeFile(helper, "import fs\nfunction ReadIt(p) {\n  return fs.readFile(p)\n}\n")
 fs.writeFile(app, "import helper\nimport missing_mod\nhelper.ReadIt(\"/tmp/x\")\n")
 
-out = os.popen("\"" + bin + "\" --capability-scan \"" + app + "\" 2>/dev/null")
+stderrDiscard = sys.platform == "windows" ? " 2>NUL" : " 2>/dev/null"
+out = os.popen("\"" + bin + "\" --capability-scan \"" + app + "\"" + stderrDiscard)
 assert(out.find("\"schemaVersion\":1") >= 0, "missing schemaVersion: " + out)
 assert(out.find("\"capabilities\"") >= 0, "missing capabilities: " + out)
 assert(out.find("\"fs.read\"") >= 0, "transitive fs.read missing: " + out)

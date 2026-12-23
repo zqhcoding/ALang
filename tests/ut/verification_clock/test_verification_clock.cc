@@ -87,6 +87,7 @@ void TestAdvanceShiftsReadings() {
 
 void TestVirtualSleepNeedsHostAdvance() {
   std::atomic<bool> done{false};
+  std::atomic<lang::vm::VM *> sharedVm{nullptr};
   lang::vm::Slot result;
   const auto start = std::chrono::steady_clock::now();
   // Construct AND run on the same thread: VM::Run must be called from the
@@ -95,12 +96,16 @@ void TestVirtualSleepNeedsHostAdvance() {
   // The host thread only drives the clock.
   std::thread worker([&] {
     auto vm = ClockVm("import time\n\nfunction probe() { time.sleep(5) return 7 }");
+    sharedVm.store(vm.get(), std::memory_order_release);
     result = vm->Run({});
     done = true;
   });
+  while (sharedVm.load(std::memory_order_acquire) == nullptr) {
+    std::this_thread::yield();
+  }
   std::this_thread::sleep_for(std::chrono::milliseconds(300));
   assert(!done.load());
-  vm->AdvanceTime(5000);
+  sharedVm.load(std::memory_order_acquire)->AdvanceTime(5000);
   worker.join();
   const auto elapsedMs =
     std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count();
