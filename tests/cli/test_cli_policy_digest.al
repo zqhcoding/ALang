@@ -18,8 +18,10 @@ fs.writeFile(script, "print(\"ok\")\n")
 # The grant only has to exist as a prefix; POSIX uses /tmp, Windows grants the
 # scratch directory itself.
 grantPath = sys.platform == "windows" ? scratch : "/tmp"
-out = os.popen("\"" + bin + "\" --permission --allow-fs-read=" + grantPath + " --event-fd=1 \"" + script +
-               "\" 2>/dev/null")
+stderrDiscard = sys.platform == "windows" ? " 2>NUL" : " 2>/dev/null"
+outputDiscard = sys.platform == "windows" ? " >NUL 2>&1" : " >/dev/null 2>&1"
+out = os.popen("\"" + bin + "\" --permission --allow-fs-read=" + grantPath + " --event-fd=1 \"" + script + "\"" +
+               stderrDiscard)
 digest = ""
 for line : out.split("\n") {
     if line.find("\"policy_effective\"") >= 0 {
@@ -33,12 +35,12 @@ for line : out.split("\n") {
 }
 assert(digest != "", "policy_effective event missing: " + out)
 ok = os.system("\"" + bin + "\" --permission --allow-fs-read=" + grantPath + " --expect-policy-digest=" + digest +
-               " --event-fd=1 \"" + script + "\" >/dev/null 2>&1")
+               " --event-fd=1 \"" + script + "\"" + outputDiscard)
 assert(ok == 0, "matching expected policy digest must succeed: " + str(ok))
 mismatch = os.system("\"" + bin + "\" --permission --allow-fs-read=" + grantPath +
-                     " --expect-policy-digest=deadbeef \"" + script + "\" >/dev/null 2>&1")
+                     " --expect-policy-digest=deadbeef \"" + script + "\"" + outputDiscard)
 assert(mismatch != 0, "policy digest mismatch must fail closed")
 broker = os.system("\"" + bin + "\" --permission --permission-broker=\"" + scratch +
-                   "/no-such-broker.sock\" \"" + script + "\" >/dev/null 2>&1")
+                   "/no-such-broker.sock\" \"" + script + "\"" + outputDiscard)
 assert(broker != 0, "missing permission broker must fail closed")
 print("PASS cli policy digest")

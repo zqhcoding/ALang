@@ -27,7 +27,7 @@ POSIX 含引号/反斜杠的路径同样破坏 JSON）。
 
 ## 根因
 
-两处手工拼接的事件明细直接内嵌原始字符串：
+手工拼接事件明细的调用点直接内嵌原始字符串，共五处：
 
 1. `lang/c/vm/capability.cc`：`native_call_resident` 的 details 拼接
    `mod`/`fn`/`GetCurrentFileName()` 未经转义（同文件 capability_denied 路径有
@@ -35,10 +35,23 @@ POSIX 含引号/反斜杠的路径同样破坏 JSON）。
 2. `modules/pty/pty_adapter_win.cc` 与 `modules/pty/pty_adapter.cc`：
    `process_spawn` 明细的 `exe` 字段未转义（POSIX 的 argv 数组已有转义，
    exe 遗漏；Windows 侧 exe/argv 均未转义）。
+3. `lang/c/vm/core/intrinsics.cc`：`exit_forced` 的 `file` 字段未转义。
+4. `lang/c/vm/core/io/stdio.cc`：`budget_exceeded`（output 配额）的 `file`
+   字段未转义。
+5. `lang/c/vm/module_api.cc`：`policy_narrowed` 的 `resource`（脚本经
+   capability.revoke 提供）与 `signal_protected` 的信号名未转义。
 
 ## 复现测试用例
 
 `tests/cli/test_cli_events_schema.al` 新增守卫：deny 步骤对
 `native_call_resident` 与 `capability_denied` 逐行 `json.parse`，断言 `file`
 字段等于 `fs.realpath(child)` 的真实路径（Windows 反斜杠分隔符必须原样往返）。
-修复前该断言在 Windows 上失败（路径被转义破坏），修复后通过；POSIX 上行为不变。
+signal 步骤改用 `SIGINT`（Windows 上 SIGTERM 在平台可等性检查处先报错，
+到不了保护名检查；SIGINT 在各平台均为受保护且可等待的名字），budget 与
+forced 步骤的事件同样经过解析路径。修复前 Windows 上这些断言失败（路径被
+转义破坏或 JSON 非法），修复后通过；POSIX 上行为不变。
+
+## 验证
+
+Windows 主机（Win11，MSVC）`output\bin\al.exe tests\cli\test_cli_events_schema.al`
+修复后输出 PASS；macOS 上同一守卫持续 PASS。

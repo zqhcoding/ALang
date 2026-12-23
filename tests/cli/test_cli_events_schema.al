@@ -16,10 +16,11 @@ dir = EntryDir()
 scratch = os.mkTmpDir()
 child = dir + "/events_schema_child.al"
 outFile = scratch + "/probe.txt"
+stderrDiscard = sys.platform == "windows" ? " 2>NUL" : " 2>/dev/null"
 
 function Run(step, extra) {
     return os.popen("\"" + bin + "\" " + extra + " --event-fd=1 \"" + child + "\" " + step + " \"" +
-                    outFile + "\" 2>/dev/null")
+                    outFile + "\"" + stderrDiscard)
 }
 function HasEvent(text, typeName) {
     for line : text.split("\n") {
@@ -59,9 +60,10 @@ assert(budget.find("\"kind\":\"fs\"") >= 0, "budget kind missing: " + budget)
 forced = Run("exit", "--permission --allow-gc-collect")
 assert(HasEvent(forced, "exit_forced"), "exit_forced missing: " + forced)
 
-# SIGTERM is a protected name: even with the signal capability granted the
-# module refuses it and emits signal_protected (the boundary gate alone
-# would deny with the function name before the per-name check runs).
+# SIGINT is a protected name on every platform: even with the signal
+# capability granted the module refuses it and emits signal_protected (the
+# boundary gate alone would deny with the function name before the per-name
+# check runs).
 sig = Run("signal", "--permission --allow-signal")
 assert(HasEvent(sig, "signal_protected"), "signal_protected missing: " + sig)
 

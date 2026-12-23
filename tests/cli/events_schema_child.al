@@ -19,7 +19,9 @@ if step == "deny" {
 } else if step == "signal" {
     import signal
     try {
-        signal.enableSignals(["SIGTERM"])
+        # SIGINT is protected and waitable on every platform, so the refusal
+        # here is the protected-name check, not a platform wait limitation.
+        signal.enableSignals(["SIGINT"])
     } catch e : CapabilityError {
     }
 } else if step == "process" {

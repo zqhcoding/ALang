@@ -16,7 +16,8 @@ function EntryDir() {
 bin = SysExec()
 dir = EntryDir()
 child = dir + "/run_json_child.al"
-out = os.popen("\"" + bin + "\" run --json --permission \"" + child + "\" 2>/dev/null")
+stderrDiscard = sys.platform == "windows" ? " 2>NUL" : " 2>/dev/null"
+out = os.popen("\"" + bin + "\" run --json --permission \"" + child + "\"" + stderrDiscard)
 assert(out.find("\"eventSchemaVersion\":1") >= 0, "missing schema version: " + out)
 assert(out.find("\"type\":\"policy_effective\"") >= 0, "missing policy_effective event: " + out)
 assert(out.find("\"type\":\"capability_denied\"") >= 0, "missing capability_denied event: " + out)
