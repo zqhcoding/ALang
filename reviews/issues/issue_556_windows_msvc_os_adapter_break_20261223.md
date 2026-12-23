@@ -1,47 +1,52 @@
-# 556 — [构建/高] 上游 verification-runtime 批次引入 Windows MSVC 构建断裂（os 适配器两处）
+# 556 — [构建/高] 上游 verification-runtime 批次引入跨平台构建断裂（os/pty 适配器与 Linux argp 重复 case）
 
-- **分类**: 构建（原生模块 os 适配器的 MSVC 编译）
-- **风险**: 高（Windows 验证轮与任何 Windows 构建自该提交起无法产出二进制；macOS/Linux 不受影响）
+- **分类**: 构建（原生模块适配器 MSVC 编译 + Linux argp 选项解析）
+- **风险**: 高（Windows 与 Linux 验证轮自该批次起无法产出二进制；macOS 不受影响）
 - **日期**: 2026-12-23
 - **状态**: tofix（2026-12-23 修复已落库，等待审计方验收）
 
-## 现象（实测，Windows 主机全量验证轮构建日志，7362c75d3 树）
+## 现象（实测，Windows 主机与 Linux 主机验证轮构建日志，7362c75d3 树）
 
-`build.ps1` 失败（BUILD_RC=1），MSVC 报错四处，全部位于 `modules/os`：
+verification-runtime 批次（`fd7874038`/`1d9ac5029` 等）引入三处断裂，全部只在非 macOS
+平台可见：
 
-```
-os_adapter_win.cc(589,8): error C2660: "BuildSpawnArgv": 函数不接受 4 个参数
-os_adapter.cc(2928,26): error C2664: "U8ToWide(const char *)": 无法将参数 1 从
-  "std::basic_string<char>" 转换为 "const char *"
-os_adapter.cc(2934,35) / (2935,34): 同型
-```
+1. Windows MSVC（build.ps1 BUILD_RC=1，`modules/os`）：
+   `os_adapter_win.cc(589) error C2660: "BuildSpawnArgv": 函数不接受 4 个参数`；
+   `os_adapter.cc(2928/2934/2935) error C2664: "U8ToWide(const char *)" 无法接受
+   std::string`。根因：批次给 `BuildSpawnArgv` 追加 `what`/`allowEmpty` 参数
+   （os_adapter.h:23，POSIX 调用点已同步）但 Windows 专属实现 `OsSpawnWin` 漏改；新增
+   环境过滤代码把 `std::string` 传给只接受 `const char *` 的 `U8ToWide`
+   （modules/common/utf8_util.h:37，无重载）。
+2. Windows MSVC（同轮，`modules/pty`）：`pty_adapter_win.cc(391/397/398/494)` 同型
+   C2664——同批次给 pty 适配器新增的环境过滤代码犯了同样的 U8ToWide 形参错误。
+3. Linux GCC（build.sh BUILD_RC=2，`lang/cli/options.cc:1180`）：
+   `error: duplicate case value`——`case 66:`（verification 批次新增的
+   `ignore-options-env` 短键）与既有 `case 'B':`（'B' = 66）冲突。该 switch 在
+   `#if defined(_WIN32) || defined(__APPLE__)` 的 #else 分支里（options.cc:637/943），
+   **只在 Linux 编译**；macOS/Windows 走字符串键解析器 `GetOptionsWin`，所以两平台本机
+   构建全绿不可见。
 
-引入提交为 verification-runtime 批次的 `fd7874038`（feat(modules): add managed process
-creation and runtime hooks to the native modules）：该批次给 `BuildSpawnArgv` 追加了
-`what`/`allowEmpty` 两个参数（os_adapter.h:23，POSIX 调用点 os_adapter.cc:2519/2866/3089
-已同步），但 Windows 专属实现 `OsSpawnWin`（os_adapter_win.cc:589）的调用点漏改；同批新增
-的环境过滤与策略通道代码把 `std::string` 直接传给只接受 `const char *` 的
-`U8ToWide`（modules/common/utf8_util.h:37，无 std::string 重载）。macOS 构建不含这两段
-Windows 分支，故本机全绿不可见——与 #300/#170 同类的平台构建断裂。
+三处同根：批次未做 Linux/Windows 平台构建验证（与 #300/#170 同类的平台构建断裂）。
 
 ## 修复
 
 - `os_adapter_win.cc:589`：`BuildSpawnArgv` 调用补齐 `"spawn", false`（与 POSIX 站点
-  os_adapter.cc:3089 的 os.spawn 语义一致：裸列表全量 argv，必须非空）。
-- `os_adapter.cc:2928/2934/2935`：`std::string` 实参补 `.c_str()`，与文件内既有调用点的
-  形态一致（utf8_util.h 不加重载，保持单签名）。
+  os_adapter.cc:3089 的 os.spawn 语义一致）。
+- `os_adapter.cc:2928/2934/2935` 与 `pty_adapter_win.cc:391/397/398/494`：`std::string`
+  实参补 `.c_str()`，与文件内既有调用点形态一致（utf8_util.h 不加重载）。
+- `lang/cli/options.cc`：`ignore-options-env` 的短键 66 → 77（选项表 options[] 与
+  ParseOption 的 switch case 两处），避开 `'B'`；62-65/67-76 经与全部既有字符 case
+  （b/B/c/f/j/l/o/p/r/s/t/v/V）比对无其它冲突。
 
-## 复现命令（Windows 主机）
+## 复现命令
 
-```
-cd <checkout>
-powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1
-# os.vcxproj 四处 C2660/C2664
-```
+Windows 主机：`powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1`（os/pty
+两个 vcxproj 的 C2660/C2664）。Linux 主机：`bash build.sh`（options.cc duplicate case）。
 
 ## 验证
 
-macOS `--only os` 三轮全绿（修复不涉及 POSIX 分支语义）；Windows 侧以修复后的验证轮构建
-RC=0 为准（构建产物随下一轮补记）。
+macOS `--only os`、`--only cli` 三轮全绿（argp 分支 macOS 不编译，重编号以 `--help` 输出
+advertise 与 cli 类目回归佐证）；Windows/Linux 侧以修复后验证轮构建 RC=0 为准（随下一轮
+补记）。
 
 状态改为 tofix：修复已落库，等待审计方验收。

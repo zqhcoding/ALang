@@ -985,7 +985,7 @@ static struct argp_option options[] = {
   {"bytecode-cache-dir", 63, "<DIR>", 0, "Redirect bytecode cache root directory"},
   {"verify-mode", 64, 0, 0, "Enable deterministic verification runtime"},
   {"verify-control", 65, "<CHANNEL>", 0, "Verification control channel (unix-socket path, named pipe, or stdio)"},
-  {"ignore-options-env", 66, 0, 0, "Ignore AL_OPTIONS environment preload"},
+  {"ignore-options-env", 77, 0, 0, "Ignore AL_OPTIONS environment preload"},
   {"policy-locked", 67, 0, 0, "Lock the host-injected policy and ignore AL_OPTIONS"},
   {"sandbox-os", 68, "<POLICY>", 0, "Enable OS sandbox from policy file"},
   {"fault-inject", 69, "<POLICY>", 0, "Enable deterministic fault injection policy"},
@@ -1177,7 +1177,7 @@ static error_t ParseOption(int key, char *arg, struct argp_state *state) {
     case 65:
       arguments->verifyControl = arg ? arg : "";
       break;
-    case 66:
+    case 77:
       arguments->ignoreOptionsEnv = true;
       break;
     case 67:
