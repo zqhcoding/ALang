@@ -3,9 +3,10 @@ import fs
 import sys
 step = sys.argv[1]
 out = sys.argv[2]
+echoExe = sys.platform == "windows" ? "cmd.exe" : "/bin/echo"
 if step == "deny" {
     try {
-        fs.readFile("/tmp/alang_event_schema_missing_file")
+        fs.readFile(out + ".missing")
     } catch e : CapabilityError {
     }
 } else if step == "fsbudget" {
@@ -23,12 +24,12 @@ if step == "deny" {
     }
 } else if step == "process" {
     import os
-    h = os.spawnProcess("/bin/echo", [])
+    h = os.spawnProcess(echoExe, sys.platform == "windows" ? ["/c", "echo", "x"] : [])
     assert(h.wait() == 0, "echo failed")
 } else if step == "denied" {
     import os
     try {
-        os.spawnProcess("/bin/echo", [])
+        os.spawnProcess(echoExe, sys.platform == "windows" ? ["/c", "echo", "x"] : [])
     } catch e : CapabilityError {
     }
 }

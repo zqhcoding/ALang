@@ -18,11 +18,70 @@
 #include "common/logger.h"
 
 #include <cstring>
+#include <cstdlib>
 #include <iostream>
+#include <string>
+
+#ifdef _WIN32
+#include <fcntl.h>
+#include <io.h>
+#endif
 
 #ifndef LANG_VERSION
 #error "LANG_VERSION not defined. Set it via cmake -DLANG_VERSION=<version> in build.sh"
 #endif
+
+// The --event-fd value: a plain number is a CRT descriptor of this process
+// (0-2 are its standard streams); on Windows an inheritable Win32 handle can
+// also be handed over as handle:<value>, which adopts the handle as a new
+// descriptor. Returns false with a diagnostic on malformed input or an
+// unusable handle; the caller fails the run instead of silently dropping the
+// event channel.
+static bool ParseEventFdValue(const char *value, int *out, std::string *error) {
+  if (value == nullptr || value[0] == '\0') {
+    if (error != nullptr) {
+      *error = "missing value";
+    }
+    return false;
+  }
+  if (strncmp(value, "handle:", 7) == 0) {
+#ifdef _WIN32
+    char *end = nullptr;
+    const unsigned long long raw = std::strtoull(value + 7, &end, 10);
+    if (end == value + 7 || (end != nullptr && *end != '\0')) {
+      if (error != nullptr) {
+        *error = "invalid handle value";
+      }
+      return false;
+    }
+    const int adopted = _open_osfhandle(static_cast<intptr_t>(raw), _O_WRONLY | _O_BINARY);
+    if (adopted < 0) {
+      if (error != nullptr) {
+        *error = "cannot adopt the event handle";
+      }
+      return false;
+    }
+    *out = adopted;
+    return true;
+#else
+    if (error != nullptr) {
+      *error = "handle:<value> is only available on Windows";
+    }
+    return false;
+#endif
+  }
+  char *end = nullptr;
+  const long parsed = std::strtol(value, &end, 10);
+  if (end == value || (end != nullptr && *end != '\0')) {
+    if (error != nullptr) {
+      *error = "invalid descriptor value";
+    }
+    return false;
+  }
+  *out = static_cast<int>(parsed);
+  return true;
+}
+
 static const char *program_version = "\xce\x9b-Lang " LANG_VERSION;
 
 // Options whose value is REQUIRED inline or as the next argv token.
@@ -812,7 +871,13 @@ static bool ParseOptionWin(struct arguments *arguments, const char *key, const c
   } else if (strcmp(key, "expect-policy-digest") == 0) {
     arguments->expectPolicyDigest = arg ? arg : "";
   } else if (strcmp(key, "event-fd") == 0) {
-    arguments->eventFd = arg ? std::atoi(arg) : -1;
+    std::string fdError;
+    int parsedFd = -1;
+    if (!ParseEventFdValue(arg, &parsedFd, &fdError)) {
+      std::fprintf(stderr, "al: --event-fd: %s\n", fdError.c_str());
+      std::exit(EXIT_FAILURE);
+    }
+    arguments->eventFd = parsedFd;
   } else if (strcmp(key, "verify-seed") == 0) {
     arguments->hasVerifySeed = true;
     arguments->verifySeed = arg ? std::strtoull(arg, nullptr, 10) : 0;
@@ -1192,9 +1257,16 @@ static error_t ParseOption(int key, char *arg, struct argp_state *state) {
     case 70:
       arguments->watchdogDump = arg ? arg : "";
       break;
-    case 71:
-      arguments->eventFd = arg ? std::atoi(arg) : -1;
+    case 71: {
+      std::string fdError;
+      int parsedFd = -1;
+      if (!ParseEventFdValue(arg, &parsedFd, &fdError)) {
+        std::fprintf(stderr, "al: --event-fd: %s\n", fdError.c_str());
+        std::exit(EXIT_FAILURE);
+      }
+      arguments->eventFd = parsedFd;
       break;
+    }
     case 72:
       arguments->hasVerifySeed = true;
       arguments->verifySeed = arg ? std::strtoull(arg, nullptr, 10) : 0;

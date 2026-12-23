@@ -102,10 +102,12 @@ std::string CollectAuditEvents(const std::string &stderrText) {
   return out;
 }
 
-// Capture a child process's stdout; returns the exit code.
+// Capture a child process's stdout; returns the exit code. When eventText is
+// requested the child receives an event-channel argument prepended to its
+// options: fd 3 on POSIX (the dup2'd pipe) and an adopted Win32 handle on
+// Windows, so the JSONL events come back over a dedicated pipe.
 int CaptureChild(const std::string &exePath, const std::vector<std::string> &args, std::string *outText,
                  std::string *errText, std::string *eventText = nullptr) {
-  (void)eventText;
 #ifndef _WIN32
   int outPipe[2];
   int errPipe[2];
@@ -126,9 +128,16 @@ int CaptureChild(const std::string &exePath, const std::vector<std::string> &arg
         ::close(fd);
       }
     }
-    std::vector<char *> childArgv;
-    childArgv.push_back(const_cast<char *>(exePath.c_str()));
+    std::vector<std::string> childArgStrings;
+    childArgStrings.push_back(exePath);
+    if (eventText != nullptr) {
+      childArgStrings.push_back("--event-fd=3");
+    }
     for (const auto &a : args) {
+      childArgStrings.push_back(a);
+    }
+    std::vector<char *> childArgv;
+    for (const auto &a : childArgStrings) {
       childArgv.push_back(const_cast<char *>(a.c_str()));
     }
     childArgv.push_back(nullptr);
@@ -184,8 +193,10 @@ int CaptureChild(const std::string &exePath, const std::vector<std::string> &arg
   HANDLE outWrite = nullptr;
   HANDLE errRead = nullptr;
   HANDLE errWrite = nullptr;
+  HANDLE eventRead = nullptr;
+  HANDLE eventWrite = nullptr;
   auto closePipes = [&] {
-    for (HANDLE handle : {outRead, outWrite, errRead, errWrite}) {
+    for (HANDLE handle : {outRead, outWrite, errRead, errWrite, eventRead, eventWrite}) {
       if (handle != nullptr) {
         CloseHandle(handle);
       }
@@ -196,6 +207,19 @@ int CaptureChild(const std::string &exePath, const std::vector<std::string> &arg
     closePipes();
     return -1;
   }
+  if (eventText != nullptr &&
+      (!CreatePipe(&eventRead, &eventWrite, &sa, 0) || !SetHandleInformation(eventRead, HANDLE_FLAG_INHERIT, 0))) {
+    closePipes();
+    return -1;
+  }
+  std::vector<std::string> childArgs;
+  if (eventText != nullptr) {
+    childArgs.push_back(std::string("--event-fd=handle:") +
+                        std::to_string(reinterpret_cast<unsigned long long>(eventWrite)));
+  }
+  for (const auto &a : args) {
+    childArgs.push_back(a);
+  }
   STARTUPINFOA si{};
   si.cb = sizeof(si);
   si.dwFlags = STARTF_USESTDHANDLES;
@@ -203,7 +227,7 @@ int CaptureChild(const std::string &exePath, const std::vector<std::string> &arg
   si.hStdError = errWrite;
   si.hStdInput = GetStdHandle(STD_INPUT_HANDLE);
   std::string cmdline = "\"" + exePath + "\"";
-  for (const auto &a : args) {
+  for (const auto &a : childArgs) {
     cmdline += " \"" + a + "\"";
   }
   PROCESS_INFORMATION pi{};
@@ -213,6 +237,10 @@ int CaptureChild(const std::string &exePath, const std::vector<std::string> &arg
   }
   CloseHandle(outWrite);
   CloseHandle(errWrite);
+  if (eventText != nullptr) {
+    CloseHandle(eventWrite);
+    eventWrite = nullptr;
+  }
   auto drain = [](HANDLE pipe, std::string *text) {
     char buf[4096];
     DWORD n = 0;
@@ -222,8 +250,15 @@ int CaptureChild(const std::string &exePath, const std::vector<std::string> &arg
     CloseHandle(pipe);
   };
   std::thread errReader(drain, errRead, errText);
+  std::thread eventReader;
+  if (eventText != nullptr) {
+    eventReader = std::thread(drain, eventRead, eventText);
+  }
   drain(outRead, outText);
   errReader.join();
+  if (eventText != nullptr) {
+    eventReader.join();
+  }
   WaitForSingleObject(pi.hProcess, INFINITE);
   DWORD code = 0;
   GetExitCodeProcess(pi.hProcess, &code);
@@ -415,24 +450,18 @@ int RunRunCommand(int argc, char **argv) {
 
   if (!hasErrors) {
     // Stage 2: run the script in a child interpreter with separate streams
-    // (forwarded governance flags precede the script path).
+    // (forwarded governance flags precede the script path). CaptureChild
+    // prepends the event-channel argument on both platforms.
     std::vector<std::string> runArgs;
     for (const auto &f : childFlags) {
       runArgs.push_back(f);
     }
-#ifndef _WIN32
-    runArgs.push_back("--event-fd=3");
-#endif
     runArgs.push_back(script);
     for (const auto &a : scriptArgs) {
       runArgs.push_back(a);
     }
     std::string eventText;
-#ifndef _WIN32
     exitCode = CaptureChild(sfx::SelfExePath(), runArgs, &stdoutText, &stderrText, &eventText);
-#else
-    exitCode = CaptureChild(sfx::SelfExePath(), runArgs, &stdoutText, &stderrText);
-#endif
     if (!eventText.empty()) {
       eventsJson = "[";
       bool firstEvent = true;
