@@ -1466,18 +1466,6 @@ static LangStatus ApiPark(LangModuleApi *api, const LangParkOpts *opts, int *res
   // resuming). The native function takes ownership and frees it via its
   // normal resume path - running a release callback here would double-free.
   if (state->resumeContext != nullptr) {
-    // Diagnostic context for the Windows nested-chunkCb report: a park
-    // absorbed by the resume branch while the caller sits in a nested
-    // native invocation would silently skip the block the nested check
-    // exists to refuse - fingerprint which state produced it.
-    if (vm->nestedNativeDepth() > 0) {
-      std::fprintf(stderr,
-                   "[PARK-DIAG] resume branch absorbed a nested park: depth=%d hf=%p rctx=%p resumingNative=%d "
-                   "nctx=%p\n",
-                   vm->nestedNativeDepth(), static_cast<void *>(hf), state->resumeContext,
-                   hf->coroResumingNative ? 1 : 0, static_cast<void *>(hf->coroNativeContext.load()));
-      std::fflush(stderr);
-    }
     *resumed = LANG_RESUMED;
     return LANG_OK;
   }
@@ -1494,10 +1482,6 @@ static LangStatus ApiPark(LangModuleApi *api, const LangParkOpts *opts, int *res
     // error-channel stage): a park inside a nested native call would corrupt
     // the pending wait of the outer call. The VM raises the equivalent
     // catchable RuntimeError at the call boundary.
-    std::fprintf(stderr, "[PARK-DIAG] refuse: depth=%d hf=%p resumingNative=%d nctx=%p\n", vm->nestedNativeDepth(),
-                 static_cast<void *>(hf), hf->coroResumingNative ? 1 : 0,
-                 static_cast<void *>(hf->coroNativeContext.load()));
-    std::fflush(stderr);
     state->pendingErrorTypeNameOwned = "RuntimeError";
     state->pendingErrorMsgOwned =
       "cannot yield coroutine inside a nested native call: blocking in a callback invoked by a "

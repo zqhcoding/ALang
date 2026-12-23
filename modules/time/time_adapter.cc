@@ -196,13 +196,6 @@ LangSlot TimeSleep(LangModuleApi *api, void *data, const LangSlot *args, int arg
 
   // Not in coroutine context — synchronous fallback
   if (api->Coro(api)->Frame(api) == nullptr) {
-    // Diagnostic context for the Windows nested-chunkCb report: a sleep that
-    // lands here blocks its executor thread with no park and no report, so
-    // every arrival is tagged with the executing thread to correlate with the
-    // streaming resume path.
-    std::fprintf(stderr, "[SLEEP-DIAG] sync fallback: secs=%.6f thread=%zu\n", secs,
-                 static_cast<size_t>(std::hash<std::thread::id>{}(std::this_thread::get_id())));
-    std::fflush(stderr);
     std::this_thread::sleep_for(std::chrono::duration<double>(secs));
     return api->MakeVoid(api);
   }

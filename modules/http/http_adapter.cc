@@ -722,14 +722,39 @@ LangSlot HttpPost(LangModuleApi *api, void *data, const LangSlot *args, int argc
             s->deliveredBody += chunk;
           }
           LangSlot chunkSlot = api->MakeBytes(api, chunk.data(), (int)chunk.size());
-          // Diagnostic context for the Windows nested-chunkCb report: record
-          // the frame binding and executing thread of every callback arrival
-          // so a silent nested block can be traced to its executor.
-          std::fprintf(stderr, "[CHUNKCB-DIAG] call: frame=%p thread=%zu\n",
-                       static_cast<void *>(api->Coro(api)->Frame(api)),
-                       static_cast<size_t>(std::hash<std::thread::id>{}(std::this_thread::get_id())));
-          std::fflush(stderr);
           LangSlot cbRes = api->Call(api, s->chunkCb, &chunkSlot, 1);
+          // Nested-call pending contract: a chunkCb that dies before
+          // returning a decision reaches this module as a pending error
+          // report on this api state (ApiCall catches the exception and
+          // stashes it) AND as a void result slot - the SPEC callback shape
+          // is n(chunk) -> bool, so void means the callback never returned.
+          // The report must surface: leaving it set makes the error's
+          // delivery depend on timing - the next chunk's Call entry or the
+          // next resume's CallNative entry clears it, so the callback's
+          // failure silently vanished whenever the stream outlived the
+          // failing callback by one wake (the nested-chunkCb silent-pass
+          // report). Abort the stream like the bool-false path and return
+          // with the pending report still set - the native-call boundary
+          // raises it verbatim, which keeps a raw thrown value's identity
+          // (consuming it here through PendingError would clear the report,
+          // and a re-raise through RaiseErrEx would wrap it and lose the
+          // payload).
+          if (cbRes.type == LANG_SLOT_VOID) {
+            {
+              std::lock_guard<std::mutex> lock(s->mtx);
+              s->abort = true;
+              s->active = false;
+            }
+            hlogw("[HttpAdapter] POST stream: chunkCb died before returning a decision; aborting the stream");
+            if (s->chunkCb.type == LANG_SLOT_FUNCTION && s->chunkCb.value.ptrVal != nullptr) {
+              api->Release(api, s->chunkCb);
+              s->chunkCb.value.ptrVal = nullptr;
+            }
+            delete ssp;
+            ctx->streamShared = nullptr;
+            HttpContextFree(ctx);
+            return api->MakeVoid(api);
+          }
           // Contract: chunkCb returning bool false aborts the stream early.
           // Stop draining immediately so trailing already-queued chunks are not
           // delivered to the callback; mark inactive so any in-flight wakeup

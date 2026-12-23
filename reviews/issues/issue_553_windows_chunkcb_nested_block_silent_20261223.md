@@ -4,7 +4,7 @@
 - **风险**: 中（守卫预设的契约是"嵌套阻塞必须抛明确的 RuntimeError"，静默放行意味着
   阻塞发生在投递线程上——正是该守卫要防的腐蚀形态的前脸）
 - **日期**: 2026-12-23
-- **状态**: open（开发方机制定位中；Windows 主机取证未完成）
+- **状态**: tofix（2026-12-23 修复已落库，等待审计方验收）
 
 ## 观测行为（实测）
 
@@ -91,3 +91,19 @@ ClearPendingError 会清掉上一个回调暂存在 http apiState 上的报错�
 `[PARK-DIAG] refuse`。macOS 本机对照：41 次 refuse（depth=1）、0 次 resume 吸收、测试
 6/6 通过。Windows 下一轮的指纹将区分两个候选：有 refuse 无报错=报错丢失；有 resume
 吸收=resumeContext 泄漏。
+
+## 修复记录（2026-12-23，开发方）
+
+根因定论：drain 循环违反嵌套调用 pending 契约——回调抛出的异常被边界暂存为本模块
+apiState 的 pending 报告并返回 void 槽，drain 不检查不消费，报错只能靠时序运气浮出；
+Windows 的投递时序在最后一个报错回调后必然还有一次再入清空暂存，`http.post` 正常返回。
+修复：drain 在每次回调调用后检查 void 结果槽（SPEC 形态 `n(chunk) -> bool`，void 即回调
+未返回决策），按 bool-false 同型收尾并直接返回，pending 报告原样保留到 `http.post` 的
+原生调用边界逐字上抛——裸抛值的 payload 身份保持（`return_corruption` 守卫的
+"catch-body rethrow escapes" 场景同链修复：`"second:first"` 原样逃逸）。取证插桩
+（[SLEEP-DIAG]/[PARK-DIAG]/[CHUNKCB-DIAG]）随修复移除。
+
+验收：nested_block / return_corruption / wg_wait_refusal / callback_internal_catch 四
+守卫直跑全过；macOS http+exception 聚焦套件三模式 87/87 × 3 + stress 61/61 全绿。
+
+状态改为 tofix：修复已落库，等待审计方验收。
