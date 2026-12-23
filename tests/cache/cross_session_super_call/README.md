@@ -1,18 +1,18 @@
-# cross_session_super_call -- 跨进程共享模块缓存下的类限定超类调用诊断
+# cross_session_super_call -- 类限定父类调用的探针目录
 #
-# 这个目录是"跨进程共享 .alc 缓存后类限定超类调用（Parent.method() 惯用法）
-# 绑定到子类覆写"缺陷的最小化排查用例。运行方式（两个入口共用同一个入口
-# 目录缓存，模拟下游宿主测试套件的布局）：
+# 这里保存围绕"子类与父类同名时的类限定父类调用（Parent.method()）"的探针。
+# 本目录下的探针形状都不触发缺陷，保留它们作为对照。可以复现缺陷的守卫在
+# tests/class/cross_module_import/test_class_super_call_same_name_parent.al，
+# 缺陷记录在 reviews/issues/issue_551_cross_session_class_binding_super_call_20261222.md。
 #
-#   AL_MODULE_PATH=<本目录>/mods al entries/first.al    # 会话 1：编译并缓存 mods 链
-#   AL_MODULE_PATH=<本目录>/mods al entries/second.al   # 会话 2：新子类 + 超类调用
+# 这些探针不触发的原因相同：子类所在的模块先于父类所在的模块加载，按类名
+# 取到的"最近加载的类"是父类，调用正确。
 #
-# 会话 2 的期望输出：["Sub", "Mid", "Base", "Grand"]（Sub 的 chain 先报自己的
-# 名字，再经类限定调用走 Mid/Base/Grand 的实现）。当前实测输出正确——即在这个
-# 最小形状（一条基类链、两级类限定调用、会话 1 有一个兄弟子类 Sib）下，缺陷
-# 不复现。真实的触发环境见 reviews/issues/issue_551（下游宿主 FreeAccess 的
-# 测试套件，40+ 个模块、多层继承与混入，三条复现命令确定性地触发无限递归）。
+# entries/first.al 与 entries/second.al（模块在 mods/）：异名链
+# Grand -> Base -> Mid。会话 1 编译并缓存该链与兄弟子类 Sib，会话 2 定义
+# 新子类 Sub(Mid) 并做类限定调用。两个入口共用同一个入口目录缓存：
 #
-# 本用例保留为排查记录：它钉住了"会话 2 里定义新子类 + 类限定超类调用"这一
-# 形状在模块图足够小的时候是正确的，把缺陷的触发条件收敛到下游的模块图规模
-# 与类数量上，供修复方做二分定位。
+#   AL_MODULE_PATH=<本目录> al entries/first.al    # 输出 first: [Sib, Mid, Base, Grand]
+#   AL_MODULE_PATH=<本目录> al entries/second.al   # 输出 second: [Sub, Mid, Base, Grand]
+#
+# namemod/ 是开发方提交的同名类探针，说明见 namemod/README.md。
