@@ -31,14 +31,29 @@ using namespace lexer;
 struct Need {
   std::string capability;
   std::string source;  // the call shape that requires it
+  std::string file;
+  int line{0};
 
   bool operator<(const Need &other) const {
     if (capability != other.capability) {
       return capability < other.capability;
     }
-    return source < other.source;
+    if (source != other.source) {
+      return source < other.source;
+    }
+    if (file != other.file) {
+      return file < other.file;
+    }
+    return line < other.line;
   }
 };
+
+static std::string gScanFile;
+static int gScanLine = 0;
+
+static void AddNeed(std::set<Need> *needs, const std::string &cap, const std::string &source) {
+  needs->insert({cap, source, gScanFile, gScanLine});
+}
 
 // One dot-form import (`import os.system as run2`): the bound name is a
 // FUNCTION value resolved from module <mod>, symbol <fn>. Calls through the
@@ -46,6 +61,14 @@ struct Need {
 struct SymbolImport {
   std::string mod;
   std::string fn;
+};
+
+// One import statement of a file: the module path it names and the line it
+// is written on. Discovery resolves an import against the directory of the
+// file that contains it, so the record keeps the two together.
+struct FileImport {
+  std::string path;
+  int line{0};
 };
 
 bool IsRegularFile(const fs::path &candidate) {
@@ -243,13 +266,13 @@ bool MapModuleCall(const std::string &mod, const std::string &fn, const std::str
                                          "copyFile",  "copyTree",   "mkDir",      "removeDir",  "chmod",      "touch"};
     for (const char *r : kRead) {
       if (fn == r) {
-        needs->insert({"fs.read", shape});
+        AddNeed(needs, "fs.read", shape);
         return true;
       }
     }
     for (const char *w : kWrite) {
       if (fn == w) {
-        needs->insert({"fs.write", shape});
+        AddNeed(needs, "fs.write", shape);
         return true;
       }
     }
@@ -257,21 +280,22 @@ bool MapModuleCall(const std::string &mod, const std::string &fn, const std::str
     // read/+ modes need fs.read); the token scan cannot see the argument,
     // so report both to keep the manifest a superset.
     if (fn == "open") {
-      needs->insert({"fs.read", shape});
-      needs->insert({"fs.write", shape});
+      AddNeed(needs, "fs.read", shape);
+      AddNeed(needs, "fs.write", shape);
       return true;
     }
     return false;
   }
   if (mod == "os") {
-    if (fn == "system" || fn == "popen" || fn == "popenBytes" || fn == "spawn" || fn == "kill") {
-      needs->insert({"run.spawn", shape});
+    if (fn == "system" || fn == "popen" || fn == "popenBytes" || fn == "spawn" || fn == "spawnProcess" ||
+        fn == "kill") {
+      AddNeed(needs, "run.spawn", shape);
     } else if (fn == "getEnv") {
-      needs->insert({"env.read", shape});
+      AddNeed(needs, "env.read", shape);
     } else if (fn == "setEnv" || fn == "unsetEnv") {
-      needs->insert({"env.write", shape});
+      AddNeed(needs, "env.write", shape);
     } else if (fn == "chDir" || fn == "chmod") {
-      needs->insert({"fs.write", shape});
+      AddNeed(needs, "fs.write", shape);
     } else {
       return false;
     }
@@ -279,47 +303,47 @@ bool MapModuleCall(const std::string &mod, const std::string &fn, const std::str
   }
   if (mod == "socket") {
     if (fn == "tcpListen" || fn == "udpBind") {
-      needs->insert({"net.listen", shape});
+      AddNeed(needs, "net.listen", shape);
     } else {
-      needs->insert({"net.connect", shape});
+      AddNeed(needs, "net.connect", shape);
     }
     return true;
   }
   if (mod == "http") {
     if (fn == "server") {
-      needs->insert({"net.listen", shape});
+      AddNeed(needs, "net.listen", shape);
       return true;
     }
     // staticFile reads a local file (the module enforces fs.read on the
     // resolved served path); it performs no network I/O.
     if (fn == "staticFile") {
-      needs->insert({"fs.read", shape});
+      AddNeed(needs, "fs.read", shape);
       return true;
     }
-    needs->insert({"net.connect", shape});
+    AddNeed(needs, "net.connect", shape);
     return true;
   }
   if (mod == "pty") {
-    needs->insert({"run.spawn", shape});
+    AddNeed(needs, "run.spawn", shape);
     return true;
   }
   if (mod == "signal") {
     if (fn == "enableSignals" || fn == "waitSignal") {
-      needs->insert({"signal", shape});
+      AddNeed(needs, "signal", shape);
       return true;
     }
     return false;
   }
   if (mod == "debug") {
     if (fn == "printExpr" || fn == "setHook") {
-      needs->insert({"eval", shape});
+      AddNeed(needs, "eval", shape);
       return true;
     }
     return false;
   }
   if (mod == "gc") {
     if (fn == "collect") {
-      needs->insert({"gc.collect", shape});
+      AddNeed(needs, "gc.collect", shape);
       return true;
     }
     return false;
@@ -336,7 +360,7 @@ void MapSymbolCall(const SymbolImport &sym, const std::string &shape, std::set<N
   std::vector<std::string> vocab;
   ModuleVocabulary(sym.mod, &vocab);
   for (const std::string &cap : vocab) {
-    needs->insert({cap, shape});
+    AddNeed(needs, cap, shape);
   }
 }
 
@@ -349,10 +373,13 @@ void MapSymbolCall(const SymbolImport &sym, const std::string &shape, std::set<N
 // after its use site still resolves.
 void ScanTokens(const std::vector<lexer::Token> &tokens, std::map<std::string, std::string> &modulePrefixes,
                 std::map<std::string, SymbolImport> &symbolImports, std::map<std::string, std::string> &aliases,
-                std::set<Need> &needs, bool collectPhase) {
+                std::set<Need> &needs, bool collectPhase, const std::string &file = "",
+                std::vector<FileImport> *fileImports = nullptr) {
   const size_t n = tokens.size();
+  gScanFile = file.empty() ? gScanFile : file;
   for (size_t i = 0; i < n; ++i) {
     const auto &tok = tokens[i];
+    gScanLine = tok.lineStart;
     if (tok.type == lexer::TokenType_Keyword && tok.data.kw == lexer::KwId_import) {
       // import PATH[/PATH...][.symbol][: init(...)] [as ALIAS]: the head
       // ends at the first token the grammar cannot continue (newlines are
@@ -434,6 +461,9 @@ void ScanTokens(const std::vector<lexer::Token> &tokens, std::map<std::string, s
         }
         path += pathSegs[s];
       }
+      if (fileImports != nullptr) {
+        fileImports->push_back({path, tok.lineStart});
+      }
       if (!symbol.empty()) {
         // Dot form: the bound name resolves ONE symbol from module <path>;
         // the import loads the module immediately, so the manifest names
@@ -442,7 +472,7 @@ void ScanTokens(const std::vector<lexer::Token> &tokens, std::map<std::string, s
         // capability (mapped in the call pass).
         const std::string bound = alias.empty() ? symbol : alias;
         symbolImports[bound] = {path, symbol};
-        needs.insert({"native.load", path});
+        AddNeed(&needs, "native.load", path);
       } else {
         const std::string bound = alias.empty() ? pathSegs.back() : alias;
         modulePrefixes[bound] = path;
@@ -476,7 +506,7 @@ void ScanTokens(const std::vector<lexer::Token> &tokens, std::map<std::string, s
         std::vector<std::string> vocab;
         ModuleVocabulary(mod, &vocab);
         for (const std::string &cap : vocab) {
-          needs.insert({cap, shape});
+          AddNeed(&needs, cap, shape);
         }
       }
       i += 2;
@@ -500,11 +530,11 @@ void ScanTokens(const std::vector<lexer::Token> &tokens, std::map<std::string, s
     // when runtime control flow would not reach it.
     if (!collectPhase && tok.type == lexer::TokenType_Identifier) {
       if (tok.name == "eval" || tok.name == "exec") {
-        needs.insert({"eval", tok.name});
+        AddNeed(&needs, "eval", tok.name);
       } else if (tok.name == "registerExitHandler") {
-        needs.insert({"exit.handler", tok.name});
+        AddNeed(&needs, "exit.handler", tok.name);
       } else if (tok.name == "setRawMode" || tok.name == "feedInput" || tok.name == "readRaw") {
-        needs.insert({"terminal", tok.name});
+        AddNeed(&needs, "terminal", tok.name);
       } else {
         // A bare call of a dot-form symbol import (directly or through a
         // local alias): map the symbol's capability with the same
@@ -539,6 +569,22 @@ int RunCapabilityScan(int argc, char **argv) {
   std::map<std::string, std::vector<lexer::Token>> tokenCache;
   bool incomplete = false;
   std::string incompleteReason;
+  std::map<std::string, std::pair<std::string, int>> nativeModules;
+  std::set<std::string> missingDependencies;
+  std::vector<std::string> diagnostics;
+  std::vector<std::string> risks;
+  std::string entryName = fs::path(argv[0]).filename().string();
+  const std::string entryDir = fs::path(argv[0]).parent_path().string();
+  auto relativeFile = [&](const std::string &fullPath) {
+    std::error_code relEc;
+    fs::path rel =
+      fs::relative(Utf8ToPath(fullPath), Utf8ToPath(entryDir.empty() ? std::string(".") : entryDir), relEc);
+    std::string text = relEc ? fs::path(fullPath).filename().string() : rel.generic_string();
+    if (text.empty()) {
+      text = fs::path(fullPath).filename().string();
+    }
+    return text;
+  };
   while (!queue.empty()) {
     const std::string file = queue.back();
     queue.pop_back();
@@ -565,39 +611,123 @@ int RunCapabilityScan(int argc, char **argv) {
       continue;
     }
     // Collect phase: imports and alias assignments only.
-    ScanTokens(tokenCache[file], modulePrefixes, symbolImports, aliases, needs, true);
-    // Follow every import of this file transitively through the module
-    // search chain (the importing file's directory first, then
-    // AL_MODULE_PATH, then the interpreter-relative lib directory); the
-    // scanned set breaks cycles.
-    std::vector<std::string> discovered;
-    for (const auto &entry : modulePrefixes) {
-      discovered.push_back(entry.second);
-    }
-    for (const auto &entry : symbolImports) {
-      discovered.push_back(entry.second.mod);
-    }
-    for (const std::string &modPath : discovered) {
+    const std::string relFile = relativeFile(file);
+    std::vector<FileImport> fileImports;
+    ScanTokens(tokenCache[file], modulePrefixes, symbolImports, aliases, needs, true, relFile, &fileImports);
+    // Follow the imports of this file transitively through the module search
+    // chain (the importing file's directory first, then AL_MODULE_PATH, then
+    // the interpreter-relative lib directory); the scanned set breaks cycles.
+    // Only this file's imports are resolved here, against this file: the
+    // import tables are cumulative, and resolving another file's import from
+    // a different directory reports a module that exists as missing.
+    static const std::set<std::string> kKnownNative = {
+      "array", "codec",  "debug",  "fs",  "http", "json", "math", "os",         "path",   "pty",
+      "re",    "signal", "socket", "sys", "time", "uuid", "gc",   "capability", "random",
+    };
+    for (const FileImport &imp : fileImports) {
+      const std::string &modPath = imp.path;
       const std::string source = ResolveModuleSource(modPath, file);
-      if (!source.empty() && scanned.count(source) == 0) {
-        queue.push_back(source);
+      if (!source.empty()) {
+        if (scanned.count(source) == 0) {
+          queue.push_back(source);
+        }
+      } else if (kKnownNative.count(modPath) != 0) {
+        if (nativeModules.find(modPath) == nativeModules.end()) {
+          nativeModules[modPath] = {relFile, imp.line};
+        }
+        gScanFile = relFile;
+        gScanLine = imp.line;
+        AddNeed(&needs, "native.load", "import " + modPath);
+      } else {
+        missingDependencies.insert(modPath);
+        diagnostics.push_back("missing dependency: " + modPath);
+        risks.push_back("unresolved-dependency");
       }
     }
   }
   // Call-mapping pass over the complete import/alias tables.
   for (const auto &entry : tokenCache) {
-    ScanTokens(entry.second, modulePrefixes, symbolImports, aliases, needs, false);
+    ScanTokens(entry.second, modulePrefixes, symbolImports, aliases, needs, false, relativeFile(entry.first));
   }
-  std::string out = "{\"capabilities\":[";
+  bool hasEval = false;
+  for (const auto &need : needs) {
+    if (need.capability == "eval") {
+      hasEval = true;
+    }
+  }
+  if (hasEval) {
+    risks.push_back("dynamic-evaluation");
+  }
+  if (incomplete) {
+    risks.push_back("lex-error");
+  }
+  std::string out = "{\"schemaVersion\":1,\"complete\":";
+  const bool complete = !incomplete && missingDependencies.empty();
+  out += complete ? "true" : "false";
+  out += ",\"entry\":\"" + JsonEscape(entryName) + "\"";
+  out += ",\"capabilities\":[";
   bool first = true;
   for (const auto &need : needs) {
     if (!first) {
       out += ",";
     }
     first = false;
-    out += "{\"capability\":\"" + JsonEscape(need.capability) + "\",\"source\":\"" + JsonEscape(need.source) + "\"}";
+    out += "{\"capability\":\"" + JsonEscape(need.capability) + "\",\"source\":\"" + JsonEscape(need.source) +
+           "\",\"file\":\"" + JsonEscape(need.file) + "\",\"line\":" + std::to_string(need.line) + "}";
   }
   out += "]";
+  out += ",\"nativeModules\":[";
+  first = true;
+  for (const auto &entry : nativeModules) {
+    if (!first) {
+      out += ",";
+    }
+    first = false;
+    std::vector<std::string> vocab;
+    ModuleVocabulary(entry.first, &vocab);
+    out += "{\"name\":\"" + JsonEscape(entry.first) + "\",\"source\":\"" + JsonEscape(entry.second.first) +
+           "\",\"line\":" + std::to_string(entry.second.second) + ",\"required\":true,\"capabilities\":[";
+    for (size_t i = 0; i < vocab.size(); ++i) {
+      if (i > 0) {
+        out += ",";
+      }
+      out += "\"" + JsonEscape(vocab[i]) + "\"";
+    }
+    out += "]}";
+  }
+  out += "]";
+  out += ",\"missingDependencies\":[";
+  first = true;
+  for (const auto &mod : missingDependencies) {
+    if (!first) {
+      out += ",";
+    }
+    first = false;
+    out += "\"" + JsonEscape(mod) + "\"";
+  }
+  out += "]";
+  out += ",\"diagnostics\":[";
+  first = true;
+  for (const auto &diag : diagnostics) {
+    if (!first) {
+      out += ",";
+    }
+    first = false;
+    out += "{\"message\":\"" + JsonEscape(diag) + "\"}";
+  }
+  out += "]";
+  out += ",\"risks\":[";
+  first = true;
+  std::set<std::string> uniqueRisks(risks.begin(), risks.end());
+  for (const auto &risk : uniqueRisks) {
+    if (!first) {
+      out += ",";
+    }
+    first = false;
+    out += "\"" + JsonEscape(risk) + "\"";
+  }
+  out += "]";
+  out += ",\"manifestSource\":\"static-token-scan\"";
   if (incomplete) {
     out += ",\"incomplete\":true,\"reason\":\"" + JsonEscape(incompleteReason) + "\"";
   }
@@ -605,7 +735,7 @@ int RunCapabilityScan(int argc, char **argv) {
   std::fputs(out.c_str(), stdout);
   std::fputc('\n', stdout);
   std::fflush(stdout);
-  return incomplete ? 1 : 0;
+  return complete ? 0 : 1;
 }
 
 }  // namespace cli
