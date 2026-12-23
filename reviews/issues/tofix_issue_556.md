@@ -13,8 +13,9 @@ os/pty 两处新增环境过滤把 `std::string` 传给仅接受 `const char *` 
 ## 修复内容
 
 - `modules/os/os_adapter_win.cc` 的 `BuildSpawnArgv` 调用补齐 `"spawn", false`。
-- `modules/os/os_adapter.cc` 三处、`modules/pty/pty_adapter_win.cc` 四处补 `.c_str()`；
-  `utf8_util.h` 不加重载。
+- `modules/os/os_adapter.cc` 三处补 `.c_str()`；`modules/pty/pty_adapter_win.cc` 四处
+  补 `.c_str()`（注：pty 四处最初被记为已随本单合入，实际漏改，Windows 验证轮构建复现
+  同型 C2664 后补交——修复记录与验证轮的先后以此为准）；`utf8_util.h` 不加重载。
 - `lang/cli/options.cc` 的 `ignore-options-env` 短键 66 → 77（选项表与 switch 两处），
   其余 62-76 与全部既有字符 case 比对无冲突。
 
@@ -26,4 +27,6 @@ os/pty 两处新增环境过滤把 `std::string` 传给仅接受 `const char *` 
 
 - macOS `--only os` 与 `--only cli` 三轮全绿；`output/bin/al --help` 仍 advertise
   `ignore-options-env`（重编号后选项可达）。
-- Linux/Windows 侧以修复后验证轮构建 RC=0 为准，随下一轮补记。
+- Linux 侧：argp 重复 case 修复后验证轮构建 RC=0（718d51f82 轮，补记中）。
+- Windows 侧：os 修复后仍 BUILD_RC=1（pty 四处漏改被轮次暴露），pty 补交后以新验证轮
+  构建 RC=0 为准。

@@ -388,14 +388,14 @@ LangSlot PtySpawn(LangModuleApi *api, void *data, const LangSlot *args, int argc
     }
   }
   for (const auto &kv : opts.env) {
-    envEntries.push_back(U8ToWide(kv.first + "=" + kv.second));
+    envEntries.push_back(U8ToWide((kv.first + "=" + kv.second).c_str()));
   }
   // The inherited policy channel survives an explicit environment block.
   {
     const char *inherited = std::getenv(kInheritedPolicyEnvName);
     if (inherited != nullptr && inherited[0] != '\0') {
-      const std::wstring prefix = U8ToWide(std::string(kInheritedPolicyEnvName) + "=");
-      const std::wstring entry = U8ToWide(std::string(kInheritedPolicyEnvName) + "=" + inherited);
+      const std::wstring prefix = U8ToWide((std::string(kInheritedPolicyEnvName) + "=").c_str());
+      const std::wstring entry = U8ToWide((std::string(kInheritedPolicyEnvName) + "=" + inherited).c_str());
       bool present = false;
       for (std::wstring &envEntry : envEntries) {
         if (envEntry.compare(0, prefix.size(), prefix) == 0) {
@@ -491,7 +491,7 @@ LangSlot PtySpawn(LangModuleApi *api, void *data, const LangSlot *args, int argc
       vmApi->RegisterManagedProcess(api, static_cast<long>(pi.dwProcessId), 0);
     }
     std::string details = "{\"pid\":" + std::to_string(static_cast<long>(pi.dwProcessId)) + ",\"exe\":\"" +
-                          WinProcWideToUtf8(U8ToWide(argv[0])) + "\",\"pty\":true,\"group\":true}";
+                          WinProcWideToUtf8(U8ToWide(argv[0].c_str())) + "\",\"pty\":true,\"group\":true}";
     PtyEmitEventWin(api, "process_spawn", details);
   }
   if (opts.timeoutMs > 0) {
