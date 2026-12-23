@@ -13246,13 +13246,14 @@ os.chmod("/tmp/secret.txt", 0o600)  # 仅属主读写
 | 异常 | 触发条件 | errno |
 |---|---|---|
 | `TypeError` | 参数类型或数量不匹配 | — |
-| `ValueError` | `pid` 为负数（除 `-1` 广播外） | — |
+| `ValueError` | `pid <= 0`（进程组与广播形式不可用；治理运行中受管子进程组的 `-pgid` 形式除外） | — |
 | `PermissionError` | 权限不足（非属主且非 root） | EPERM |
 | `FileNotFoundError` | 进程不存在 | ESRCH |
 | `OSError` | 其他系统错误；Windows 不支持用户信号 | — |
 
 边界情形：
 - POSIX：调用 `kill(2)`；信号 0 用于检测进程存在（不实际发信号）
+- 信号 0 探测同样只接受正向 pid；`pid` 为 `0` 或负数时抛 `ValueError`：进程组形式（`0`、负 pid）与 `-1` 广播会波及运行不拥有的进程。治理运行下的负 pid 形式（`-pgid`）仅用于本进程创建且仍受管的子进程组（见 §20.12）
 - Windows：抛 `OSError`（Windows 无 POSIX 信号概念；用 `pty.kill` 或 `os.system("taskkill /PID " + str(pid))` 替代）
 - 常用信号：`1` SIGHUP、`9` SIGKILL、`15` SIGTERM、`2` SIGINT
 
@@ -15429,7 +15430,7 @@ payload 内容（ALPA 格式，扁平文件名条目）：
 - 导入树可达的原生模块库（如 `fs.dll`/`libfs.so`）；
 - 原生库的非系统动态库依赖闭包（Windows 用 dumpbin、macOS 用 otool、Linux 用 ldd 逐层收集；系统内置库不打包，VC 运行库打包）。
 
-运行：直接执行打包后的文件。打包程序对参数的取舍规则：除 `--install` / `--uninstall` / `--version` 三个互斥的终结动作外，其余参数按原顺序逐字传入内嵌程序（进入 `sys.argv`，并按 §18.4 规则解析出 `sys.opts`）。解释器自身的选项在打包后的程序中不存在：运行时调试选项只属于源码运行方式，打包产物不暴露这些选项；`--` 无特殊含义，与其他参数一样透传。
+运行：直接执行打包后的文件。打包程序对参数的取舍规则：除 `--install` / `--uninstall` / `--version` 三个互斥的终结动作外，其余参数按原顺序逐字传入内嵌程序（进入 `sys.argv`，并按 §18.4 规则解析出 `sys.opts`）。解释器自身的选项在打包后的程序中不存在：运行时调试选项只属于源码运行方式，打包产物不暴露这些选项；`--` 无特殊含义，与其他参数一样透传。打包产物不读取 `AL_OPTIONS`；唯一生效的外部管控输入是继承策略通道 `AL_INHERITED_OPTIONS`（§20.12），该通道只能收紧策略。
 
 ```bash
 ./tide                             # 运行内嵌程序
@@ -15905,6 +15906,7 @@ os.unsetEnv("MY_VAR")             # 删除环境变量
 | 环境变量 | 默认值 | 说明 |
 |----------|--------|------|
 | `AL_OPTIONS` | 未设置 | 预置管控选项（空格分隔），启动时先于命令行参数应用；命令行同名选项覆盖，清单类选项叠加。只接受管控选项，出现其他内容直接报错退出；设置后 stderr 打印一行 `Picked up AL_OPTIONS=...`。打包后的单文件程序不读取该变量。语义与约束见 §20.11。 |
+| `AL_INHERITED_OPTIONS` | 未设置 | 策略继承通道：能力策略生效的运行把自身管控选项写入该变量，它启动的解释器将其读取为锁定的策略基线，命令行只能追加拒绝；设置后 stderr 打印一行 `Picked up AL_INHERITED_OPTIONS=...`。打包后的单文件程序同样把它读取为锁定基线（`--install`/`--uninstall`/`--version` 终结动作除外），并按同一格式打印该行，宿主据此确认策略已到达内嵌程序。语义与约束见 §20.12。 |
 
 ---
 
@@ -16054,6 +16056,8 @@ solo 形态只在 `--no-eval` 是唯一的管控姿态选项时成立。与 `--p
 - 管控选项（`--permission`、`--allow-*`、`--deny-*`、`--no-*`、`--max-*`、`--timeout-*`、`--capability-scan`、`-A`）写在脚本路径之后时，解释器会在 stderr 打印一行警告（照常透传给脚本）；这类选项不起作用，应当改写命令行
 - 环境变量 `AL_OPTIONS` 可以预置管控选项（空格分隔），启动时先于命令行参数应用，命令行同名选项覆盖它，清单类选项两者叠加。只接受管控选项（`--permission`、`--permission-audit`、`--allow-*`、`--deny-*`、`--no-*`、`--max-*`、`--timeout-*`、`-A`）；预算选项必须带值（如 `--max-heap=1073741824`）；`--capability-scan` 是顶层扫描模式，不能经该变量设置。出现其他内容直接报错退出；设置后 stderr 打印一行 `Picked up AL_OPTIONS=...`。打包后的单文件程序不读取该变量
 - 注意 `--timeout-ms` 会顺带开启门控；`--max-*` 配额不会
+- 能力策略生效的运行把自己的管控选项写入环境变量 `AL_INHERITED_OPTIONS`，它启动的每个解释器都把这些选项读取为锁定的策略基线：嵌套运行的授权、审计模式和预算与发起它的运行一致，命令行上的 `--deny-*`/`--no-*` 仍可进一步收窄，其他管控选项被忽略并在 stderr 逐项提示。进程创建接口在显式环境（含 `clearEnv`）下保留该变量，脚本传入的同名值被替换；策略生效的运行中 `os.setEnv`/`os.unsetEnv` 不能改写该变量。该变量不受 `--ignore-options-env` 与 `--policy-locked` 影响，运行时打印一行 `Picked up AL_INHERITED_OPTIONS=...`；宿主也可以直接设置它为一次运行锁定基线。打包后的单文件程序是该运行启动的解释器，同样把该变量读取为锁定基线（`--install`/`--uninstall`/`--version` 终结动作除外），并打印同一行 `Picked up` 提示；宿主以该行确认策略已到达内嵌程序，未出现该行即按未确认处理。非 ALang 子进程不读取该变量，由 OS 沙箱约束
+- **验证场景的语义确认**：以下几条不是新功能，用于避免验证环境误用。（1）能力拒绝不是产品错误：宿主策略少给能力导致程序抛 `CapabilityError`，属于验证配置错误，应修正能力画像后重试；要验证程序对只读文件、权限拒绝、磁盘满等环境的处理，应通过世界环境或故障注入（`--fault-inject`）模拟，不能用能力拒绝冒充。（2）审计模式只用于一次性沙箱：`--permission-audit` 只记录不拒绝，不得在真实用户数据或非隔离环境使用。（3）终端界面应用的最小能力画像：需要 `--allow-terminal`（raw mode、`readRaw`、`feedInput`）和 `--allow-signal`（如 `SIGWINCH`），`SIGTERM`/`SIGINT`/`SIGQUIT` 保留为宿主的终止通道。（4）原生模块内部的系统调用不受函数级门控覆盖，需要 OS 沙箱（`--sandbox-os`）作为真正边界。（5）临时目录的隔离由 `--tmp-root` 与 OS 沙箱共同保证，不能只依赖 `--allow-fs`。（6）验证宿主自身的策略、证据和控制通道不在被测程序的能力范围内，应通过运行器或宿主 API 实现。
 - 只读运行若要求连 `.alc` 编译缓存也不写入磁盘，再加 `--bytecode-cache=disable`
 
 #### agent 沙箱
@@ -16150,6 +16154,20 @@ solo 形态只在 `--no-eval` 是唯一的管控姿态选项时成立。与 `--p
 | 预算内自缩短 | 脚本内 `capability.shortenTimeout(30000)` |
 | 运行时收紧内存 | 脚本内 `capability.setQuota("heap", 268435456)` |
 | 收紧协程片预算 | 脚本内 `capability.setSliceBudget(1)` |
+
+### 20.12 验证运行时（确定性执行、策略治理、事件、沙箱与故障注入）
+
+验证能力必须显式启用，关闭时普通运行语义与性能不变。宿主可通过嵌入 VM API 或命令行注入以下能力：
+
+- **确定性运行（`al verify`，`--verify-mode`）**：注入虚拟单调时钟与可配置墙钟 epoch（`--verify-epoch-ms`），`time.sleep`、定时器、协程等待超时与 I/O 超时统一读取注入时钟；`AdvanceTime(ms)` 按到期时间与注册顺序唤醒，虚拟等待不真实休眠。确定性调度强制单执行器与固定就绪顺序。`--verify-seed` 注入 VM 级随机种子，`math.seed()` 仍可覆盖；未注入时保持默认行为。宿主 C++ API 提供 `SetDeterministicRuntime`、`SetVirtualClock`、`AdvanceTime`、`PumpVirtual`、`SetRandomSeed` 等方法；`al verify --control=<unix-socket|tcp:PORT|stdio>` 提供仅本地可用的 JSON Line 控制通道（`hello`/`advanceTime`/`pump`/`runUntilIdle`/`setSeed`/`query`/`shutdown`），不向普通脚本公开时间推进函数。
+- **临时与缓存根**：`--tmp-root=<dir>` 将 `os.tmpDir` 限定到配置根并把 `mkTmpDir`/`mkTmpFile` 约束在其下，含路径分隔符或 `..` 的前缀被拒绝，符号链接逃逸按真实路径拒绝，根准备失败在启动时退出。`--bytecode-cache-dir=<dir>` 将字节码缓存统一重定向到指定目录；`--bytecode-cache=disable` 在命令行、打包和嵌入路径都不写入 `.alc`。
+- **策略锁定与生效策略**：`--ignore-options-env` 忽略 `AL_OPTIONS`；`--policy-locked` 隐含前者并锁定宿主注入策略，环境追加授权被拒绝。宿主注入策略优先于命令行；合并与校验共用同一实现。启动事件 `policy_effective` 输出规范化策略、配额、预算、临时/缓存根、锁状态、沙箱状态与来源（不含秘密值）；`sandbox` 字段始终是显式对象，未配置沙箱时为 `{"status":"disabled","backend":"none"}`。`--expect-policy-digest=<hex>` 在启动时校验 `policy_effective` 摘要，不匹配立即失败退出，宿主以此确认策略未被环境篡改。嵌套解释器从 `AL_INHERITED_OPTIONS` 取得锁定基线时，`policy_effective` 的来源为 `inherited`。脚本仍只能通过既有 `capability.query`/`revoke` 与配额收窄 API 查询或收窄。
+- **受限进程创建与监督**：`--allow-run` 裸形式保持全域放行；`--allow-run=<路径|名称>` 添加可执行文件白名单规则（路径按规范化绝对路径匹配，名称按解析后的 basename 匹配），`--deny-run=<...>` 拒绝优先；判定先于进程创建，拒绝抛 `CapabilityError`（能力名 `run.spawn`）。`pty.spawn(argv, rows?, cols?, opts?)` 与 `os.spawnProcess(exe, argv?, opts?)` 支持 `env` 映射、`clearEnv`、`cwd`、`newProcessGroup`、`shell`（`pty`/显式选项）与 `timeoutMs`；默认不经 shell，显式 shell 自身同样受可执行规则约束。`clearEnv=true` 只传显式映射和平台加载必需变量；宿主秘密变量不出现在子进程环境。能力策略生效的运行中，受管子进程默认只继承该运行有权读取的宿主环境变量：按 `env.read` 规则逐个判定，不产生审计或拒绝事件，连接权限代理时允许判定同样交由代理；显式 `env` 映射不受影响。审计模式与未启用能力策略的运行保持完整继承。`os.spawnProcess(exe, argv?, opts?)` 的 `argv` 只包含参数（`exe` 充当子进程 `argv[0]`），空数组表示无参数调用；`os.spawn(argv)` 的数组本身就是完整 `argv`，必须非空。受管进程（`os.spawnProcess`、`os.spawn` 与 `pty.spawn` 创建的子进程）按进程组/POSIX 会话或 Windows Job Object 回收。运行因硬超时、看门狗、致命错误退出或权限代理失联而终止时，受管子进程在进程退出前一并回收，并逐个记录 `process_exit` 事件。POSIX 上由外部直接发往解释器进程的 `SIGKILL` 或 `SIGTERM` 不经过运行时，无法回收受管子进程；宿主应通过 `--timeout-hard` 终止运行，或对整棵进程树发送信号。`os.system`/`os.popen` 创建的 shell 命令不在受管范围内：记录创建与退出事件，但宿主硬终止时不会回收仍在运行的命令，并继承完整的宿主环境，需要回收保证或环境隔离的验证场景应使用 `os.spawnProcess`。配额对子进程的效力：设置了 `--max-fs-bytes` 时，POSIX 受管子进程写入的单个文件不超过该配额（`RLIMIT_FSIZE`）；内存、输出与协程配额只对 ALang 子进程生效，它们经继承通道取得。非 ALang 子进程不受语言层配额约束，只受超时监督、整组回收与可选 OS 沙箱约束。能力策略生效的运行中，`os.kill` 的真实信号（非 0）和进程组形式（负 pid）只能作用于本进程创建且仍受管的子进程或其进程组；其他目标抛 `CapabilityError` 并记为 `capability_denied` 事件，`-1`/`0` 广播形式同样被拒绝。对其他进程的信号 0 探测按可执行规则判定。未启用能力策略的运行保持 `os.kill` 的参数契约（`pid <= 0` 抛 `ValueError`，正向 pid 保持 `kill(2)` 语义，见 §16.10），包括向解释器自身发送信号。POSIX 进程组不能阻止后代主动 `setsid` 逃逸，绝对隔离由 OS 沙箱承担。子进程继承 OS 级限制、超时监督与可选沙箱；ALang 子进程另经 `AL_INHERITED_OPTIONS` 取得父运行的语言层策略作为锁定基线，打包后的单文件程序同样读取该通道（见上文环境变量一节）；非 ALang 子进程不继承语言层能力语义。
+- **结构化运行事件与诊断**：`--event-fd=<fd>` 输出版本化 JSON Lines 事件（`schemaVersion: 1`），字段包含类型、阶段、时间、能力/资源、错误码、源文件/行号、协程/任务来源、进程号与明细。事件类型覆盖 `policy_effective`、`policy_digest_mismatch`、`policy_narrowed`、`quota_changed`、`capability_denied`、`capability_audit`、`native_call_resident`、`signal_protected`、`budget_exceeded`、`fault_injected`、`exit_forced`、`exit_handler_timeout`、`process_spawn`/`process_spawn_denied`/`process_exit`/`process_signal`/`process_reap_failed`、`sandbox_applied`/`sandbox_failed`、`coro_fault`、`uncaught_exception`、`watchdog_termination` 等。人类模式保留 `[CAPABILITY-AUDIT]` 兼容输出；`al run --json` 使用独立事件通道并在信封中保留旧字段、增加 `eventSchemaVersion`。看门狗支持 `--watchdog-dump=full|metadata|off`，`--watchdog-dump-path=<file>` 定向完整转储输出路径；`metadata` 仅输出结构化终止信息，`off` 关闭完整转储，验证/沙箱模式默认关闭 OS 核心转储。
+- **OS 沙箱编排**：`--sandbox-os=<policy.json>` 读取版本化平台无关策略（`version`、`fs.read/write/deny`、`net: none|all`、`exec`）。策略解析失败、后端不可用或无法表达的约束立即失败退出，不静默退回无沙箱运行。macOS 使用 Seatbelt sandbox 配置，Linux 使用 Landlock（当前支持失败封闭的只读/只写路径子集），不支持的平台/约束显式报错。macOS 的 `/bin/sh` 是启动器，会再执行 `/bin/bash` 作为实际 shell，可执行白名单需要同时列出实际运行的解释器。`--permission-broker=<本地 socket>` 连接宿主策略代理，每个允许判定请求代理，代理失联即拒绝并终止。沙箱与权限代理只负责编排与失败封闭，容器、凭证隔离与整机出口仍由部署层负责。
+- **权限代理线上协议**：`--permission-broker=<路径>` 在 POSIX 上连接 Unix 域流式套接字，在 Windows 上打开命名管道。消息为一行一个 JSON 对象，以换行结束，单条不超过 4096 字节。握手：运行发送 `{"type":"hello","schemaVersion":1,"pid":<pid>,"policyDigest":"<生效策略摘要>"}`；代理回一行，含 `"ok":true`、`"ack":true` 或 `"decision":"allow"` 之一表示接受，含 `"ok":false` 或 `"decision":"deny"` 表示拒绝，其余内容视为未确认；应答若带 `policyDigest`，必须与运行的摘要一致。握手失败时运行立即以非零状态退出，并记录 `status` 为 `broker_failed` 的 `broker_lost` 事件。判定请求：静态策略允许的每次调用，运行发送 `{"type":"request","capability":"<能力名>","resource":"<资源>","pid":<pid>}`，同一进程内的请求串行发送；代理回一行，`decision` 为 `allow` 时放行，为 `audit` 时记录审计行后放行，其余值一律拒绝并抛 `CapabilityError`。静态策略已经拒绝的调用不请求代理。运行中写入失败、连接关闭或应答超长都视为代理失联：记录 `broker_lost` 与 `capability_denied` 事件，进程以状态码 125 退出。`capability` 取 §20.3 的能力名；受管子进程继承的每个环境变量同样按 `env.read` 请求代理。
+- **能力扫描**：`al --capability-scan` 跟随完整传递 import 图，输出 `schemaVersion`、`complete`、`entry`、`capabilities`（能力、来源、相对文件名、行号）、`nativeModules`、`missingDependencies`、`diagnostics`；不执行脚本、不自动授权，缺失依赖或词法错误将 `complete` 置 false 并返回非零退出码，路径只输出相对/文件名，不泄露宿主绝对路径。
+- **故障注入**：`--fault-inject=op:target:errno[:count[:windowMs]]`（多条用 `;` 分隔）按操作/目标/次数注入可预期系统错误（如 `fs.write:/path:28:1`），可选 `windowMs` 限定规则在时间窗口内生效；仅显式配置时生效，在能力门控之后生效，错误以系统异常类别返回并产生 `fault_injected` 事件，不与 `CapabilityError` 混淆。
 
 ---
 
@@ -17019,7 +17037,7 @@ ALang VM 主线程是单线程的，字节码解释执行、JIT 编译、GC 收�
 
 调用上下文：结构体里没有公开的数据字段。原生调用运行期间模块通过函数取得上下文：`Receiver(api)` 是当前调用的接收对象，`Module(api)` 是模块命名空间，协程表里的 `Frame(api)` 是当前协程的 HeapFrame（非协程上下文中为 `nullptr`），`ResumeContext(api)` 是 VM 在协程恢复时交给本次调用的上下文指针（首次调用为 `nullptr`）。这些值随每次原生调用变化；并行运行时每个线程使用自己的一份接口结构体。
 
-领域表：核心表之外有四张领域表，`LangCoroApi`（6 个入口）、`LangDebugApi`（13 个入口）、`LangVmApi`（12 个入口）和 `LangLoopApi`（5 个入口）。每张表以 `structSize` 开头，是 VM 填写的那部分表的字节数。模块用 `api->Coro(api)`、`api->Debug(api)`、`api->Vm(api)`、`api->Loop(api)` 取表，表内入口的第一个参数仍是 `api`：
+领域表：核心表之外有四张领域表，`LangCoroApi`（6 个入口）、`LangDebugApi`（13 个入口）、`LangVmApi`（26 个入口）和 `LangLoopApi`（5 个入口）。每张表以 `structSize` 开头，是 VM 填写的那部分表的字节数。模块用 `api->Coro(api)`、`api->Debug(api)`、`api->Vm(api)`、`api->Loop(api)` 取表，表内入口的第一个参数仍是 `api`：
 
 | 领域表 | 入口 | 用途 |
 |---|---|---|
@@ -17040,6 +17058,9 @@ ALang VM 主线程是单线程的，字节码解释执行、JIT 编译、GC 收�
 原生数据：`Wrap` 把模块自有的原生数据绑定到 `NewContainer` 创建的对象上。绑定以「对象加类型标记」为键——一个对象可按不同标记绑定多份数据，重复使用同一「对象，标记」对返回 `LANG_INVALID_ARG`，`flags` 非 0 或选项结构体比 VM 认识的短同样拒绝。数据不参与 GC 追踪：数据里引用 GC 值时模块须用 `Retain` 持有，并在终结回调里 `Release`。`Unwrap` 按标记取回数据；对象没有该标记的绑定时返回 `LANG_TYPE_ERROR`（不挂起异常，因此也可作查询用）——这正是「不是本模块句柄」时的答案。`RemoveWrap` 解除绑定并交出数据，不触发终结回调：显式关闭路径用它取回指针自行释放。终结回调在对象死亡（引用计数归零、环回收或清扫释放）或进程退出时对每个绑定恰好运行一次，可能在任意工作线程上运行；回调收到以 `structSize` 开头的 `LangWrapInfo`（数据与绑定时的 hint），内部只可调用值构造与 `Release`，不得 `Call`、`Park` 或对正在死亡的对象 `Retain`，异常被忽略并记录诊断。模块不要用 `MakePtr` 把指针存进对象属性——属性是 ALang 代码可见的形状，也没有类型校验；原生数据一律走 `Wrap`。
 
 事件循环集成：`LangLoopApi` 的所有入口都驱动 VM 默认事件循环。`Open` 按 `LANG_LOOP_TIMER` / `LANG_LOOP_FD` / `LANG_LOOP_ACTIVITY` 三种句柄打开定时器、fd 监听（`LANG_EVENT_READ` / `LANG_EVENT_WRITE`）或活动源，`Close` 释放句柄（最后一个 fd 句柄关闭时该 fd 从循环注销）；`Post` 是线程安全的，可从后台线程提交回调到事件循环线程。
+| `LangVmApi` | `WallNowNs` / `MonotonicNowNs` / `IsVirtualClock` / `WaitVirtualMs` / `NextRandomU64` / `SeedRandom` | 验证运行时注入的墙钟/单调时钟、虚拟时钟标记与同步等待、VM 级随机源 |
+| `LangVmApi` | `GetTempRoot` / `GetCacheRoot` / `EmitEvent` / `FaultCheck` | 验证临时与缓存根、JSON 结构化事件发射、故障注入探测 |
+| `LangVmApi` | `RegisterManagedProcess` / `UnregisterManagedProcess` / `IsManagedProcess` / `IsGovernedRun` / `MayInheritEnv` | 受管子进程登记；`IsGovernedRun` 报告能力策略是否正在强制执行，`os.kill` 的目标限制在原生调用边界判定，模块据此接受受管子进程的进程组形式；`MayInheritEnv` 判定子进程能否继承某个宿主环境变量，进程创建接口对每个继承变量调用一次，它不产生审计与事件，权限代理失联时仍失败封闭 |
 
 ### 22.1 模块结构
 
