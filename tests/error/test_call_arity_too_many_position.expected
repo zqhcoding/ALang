@@ -1,0 +1,3 @@
+// EXIT_CODE=1
+:9:1: TypeError: function arguments size(1) should not exceed parameters size(0).
+    ^~~~~~~~~~~~~~
