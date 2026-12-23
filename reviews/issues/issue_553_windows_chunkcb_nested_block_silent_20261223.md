@@ -71,3 +71,23 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tests\run.ps1 -only http -fr
 
 macOS 侧 gc+http 聚焦套件七轮全绿且两条诊断零命中（macOS 的回调始终绑定帧，同步回退不可达，
 与 tickets 现象记录一致）。Windows 主机套件轮的日志将给出分支命中证据。
+
+### 假说 1 证伪与插桩升级（2026-12-23，a34e2151a 轮日志）
+
+Windows 主机 a34e2151a 全量轮（TESTS_RC=1，chunkcb 主/单worker/stress 三轮 FAIL）的诊断行取证：
+
+- `[SLEEP-DIAG]`（同步回退分支）**全程零命中**——假说 1（投递线程无帧走同步回退）证伪。
+- `[CHUNKCB-DIAG]` 369 行，回调到达时帧**非空**且线程恒定。
+
+据此机制分析收窄：time.sleep 的协程定时器路径必经 `ApiPark`（module_api.cc），其三分支为
+resume 吸收（resumeContext 非空时直接返回"已恢复"，**不查嵌套深度、不设 pending**）、
+嵌套拒绝（depth>0 设 pending 返回 LANG_EXCEPTION_PENDING）、首次 park。静默放行的唯一
+无 pending 出口是 resume 吸收分支；嵌套拒绝生效但报错丢失是另一候选（ApiCall 入口的
+ClearPendingError 会清掉上一个回调暂存在 http apiState 上的报错，最后一个回调的报错
+本应经 http.post 边界浮出——该链路是否在 Windows 断裂待证）。
+
+新增指纹（已落库）：`ApiPark` resume 分支在 depth>0 时打
+`[PARK-DIAG] resume branch absorbed a nested park`（荒谬态吸收），拒绝分支打
+`[PARK-DIAG] refuse`。macOS 本机对照：41 次 refuse（depth=1）、0 次 resume 吸收、测试
+6/6 通过。Windows 下一轮的指纹将区分两个候选：有 refuse 无报错=报错丢失；有 resume
+吸收=resumeContext 泄漏。
