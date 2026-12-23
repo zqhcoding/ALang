@@ -32,6 +32,14 @@ find_package(Threads REQUIRED)
 
 add_library(os SHARED ${OS_SRC_FILES})
 target_link_libraries(os PRIVATE blocking_common Threads::Threads)
+if(MSVC)
+  # shell32 must stay delay-loaded: its initialization touches shell folders
+  # an AppContainer process cannot reach, and a DllMain failure would keep the
+  # whole os module from loading inside an OS sandbox. openUrl resolves it on
+  # demand (see OsOpenUrlWin).
+  target_link_options(os PRIVATE "/DELAYLOAD:shell32.dll")
+  target_link_libraries(os PRIVATE delayimp)
+endif()
 
 set_target_properties(os PROPERTIES
   INSTALL_RPATH "\$ORIGIN"

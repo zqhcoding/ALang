@@ -916,7 +916,9 @@ Slot VM::RunCoroUntilDone(HeapFrame *hf, const std::chrono::steady_clock::time_p
   }
   if (nativeFloorBreached || driveDepth >= maxWaitDriveDepth_) {
     throw RuntimeError("coroutine wait chain too deep (native stack budget " + std::to_string(maxWaitDriveDepth_) +
-                         " nested pumps; tune AL_CO_WAIT_CHAIN_DEPTH)",
+                         " nested pumps" +
+                         (nativeFloorBreached ? "; native stack floor breached at depth " : "; depth ") +
+                         std::to_string(driveDepth) + "; tune AL_CO_WAIT_CHAIN_DEPTH)",
                        GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
 depthCapResolved:

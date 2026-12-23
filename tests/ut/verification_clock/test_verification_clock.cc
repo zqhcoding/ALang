@@ -86,11 +86,15 @@ void TestAdvanceShiftsReadings() {
 }
 
 void TestVirtualSleepNeedsHostAdvance() {
-  auto vm = ClockVm("import time\n\nfunction probe() { time.sleep(5) return 7 }");
   std::atomic<bool> done{false};
   lang::vm::Slot result;
   const auto start = std::chrono::steady_clock::now();
+  // Construct AND run on the same thread: VM::Run must be called from the
+  // thread that constructed the VM (the wait-drive guard captures the
+  // per-thread native-stack floor at construction and at exec binding).
+  // The host thread only drives the clock.
   std::thread worker([&] {
+    auto vm = ClockVm("import time\n\nfunction probe() { time.sleep(5) return 7 }");
     result = vm->Run({});
     done = true;
   });
