@@ -743,6 +743,33 @@ type_annot/parametric_type     | 3          | 974        | 324.66x
 
 ## Test Baseline
 
+**Date:** 2026-12-23 | **Binary:** output/bin/al (macOS arm64 Release)
+**Commits:** a1a4c79dc through 67cc4ccf8 (the verification runtime: VM core
+and module API, native modules, CLI options and commands, the capability
+scan import fix, the SPEC sync and the canary precheck).
+
+The full suite last ran green before the final round of changes, on the
+tree that already carried the verification runtime, the os.kill scope fix,
+the shell exit code fix, the broker unit test, the sandbox network guard
+and the inherited policy channel: SPEC 471/471 in the main and
+single-worker rounds, main 1756/1756, single-worker 1721/1721,
+forced-parallel 1720/1720, stress 337/337, the three GC rounds 94/94 each,
+the mem suite 126 checks, the cache and bytecode-dump suites, and the C++
+unit tests 21/21 binaries (conpty skipped as Windows-only). The final tree
+was verified with focused rounds instead of another full run: os, pty,
+safety and cli 115/115 in all three rounds; an earlier round of the same
+session that added time, signal and cache passed 146/146 on code that did
+not change afterwards; the SPEC suite 473/473; and the unit tests
+verification_clock, embedder_policy and permission_broker green.
+
+Benchmark `--al-only --c-only` ran before the final round of changes and
+matched the previous Apple Silicon table within noise on every row
+(largest deltas dict_get_set 408 vs 386, class_instantiate 368 vs 350,
+default_args 125 vs 119, with matching C-column jitter). It was not re-run
+on the final tree. Windows and Linux have not built or run this tree yet.
+
+---
+
 **Date:** 2026-12-18 | **Binary:** output/bin/al (macOS arm64 Release; Linux
 x86_64 host gcc Release at a conda OpenSSL; Windows host MSVC Release)
 **Commits:** 7304950de (fs watch burst coalescing), 25ec233ae (Windows
