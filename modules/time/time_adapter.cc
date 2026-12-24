@@ -2,6 +2,7 @@
 #include "time_context.h"
 #include "blocking_queue.h"
 #include "coro_completion.h"
+#include "utf8_util.h"
 
 #include <cctype>
 #include <chrono>
@@ -458,19 +459,57 @@ static void RaiseTimestampRange(LangModuleApi *api, const char *fn) {
   RaiseErr(api, "ValueError", msg.c_str());
 }
 
+#ifdef _WIN32
+// The CRT strftime walks the format in the current CRT locale and rejects
+// UTF-8 literal bytes as invalid multibyte characters, so a format carrying
+// non-ASCII literals returns 0 from the byte-level loop and the result comes
+// back empty. Mirror CPython's approach: decode the UTF-8 format to UTF-16,
+// render through wcsftime (directive semantics mirror the narrow table and
+// literals pass through as wide characters), and encode the result back to
+// UTF-8. The growth loop keeps the same hard cap as the byte path.
+static std::string StrftimeDynamicWide(const std::wstring &format, const tm &lt) {
+  const size_t kStart = 256;
+  const size_t kCapChars = 1 << 20;
+  if (format.empty()) {
+    return std::string();
+  }
+  std::wstring buf;
+  size_t size = kStart;
+  for (;;) {
+    buf.resize(size);
+    size_t written = wcsftime(&buf[0], size, format.c_str(), &lt);
+    if (written > 0) {
+      buf.resize(written);
+      return lang::common::WideToU8(buf);
+    }
+    if (size >= kCapChars) {
+      return std::string();
+    }
+    size *= 4;
+  }
+}
+#endif
+
 // Renders `lt` through strftime with a dynamically grown buffer. POSIX
 // strftime returns 0 both for "buffer too small" (contents undefined) and
 // for a legitimately empty result, so an empty format short-circuits and
 // the growth loop stops at a hard cap: past it the format is treated as
 // pathological and the call returns "" without throwing (the established
 // non-throwing contract of this function). Windows strftime also returns 0
-// for both conditions, so the same loop covers both platforms.
+// for both conditions, and it additionally rejects UTF-8 literal bytes, so
+// on Windows valid-UTF-8 formats render through the wide path above and the
+// byte loop is the fallback for input the UTF-8 decoder rejects.
 static std::string StrftimeDynamic(const char *format, const tm &lt) {
   const size_t kStart = 256;
   const size_t kCapBytes = 1 << 20;
   if (format[0] == '\0') {
     return std::string();
   }
+#ifdef _WIN32
+  if (lang::common::IsValidUtf8(format, strlen(format))) {
+    return StrftimeDynamicWide(lang::common::U8ToWide(format), lt);
+  }
+#endif
   std::string buf;
   size_t size = kStart;
   for (;;) {
