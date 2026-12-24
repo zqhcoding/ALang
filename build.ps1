@@ -622,6 +622,25 @@ Write-Host "Collecting artifacts..."
 Write-Host "=============================="
 
 $targetDirs = @($outputDir)
+
+# Copy a build artifact over the deployed copy. A previous run's hung
+# interpreter can still hold the deployed binary open; Windows refuses to
+# overwrite a running image, so move the stale file aside (renaming a
+# running image is allowed) and retry. Without this the copy fails as a
+# non-terminating error and the deployed runtime silently stays old while
+# every other artifact updates around it.
+function Copy-ArtifactOrRotate([string]$src, [string]$dst) {
+    try {
+        Copy-Item $src $dst -ErrorAction Stop
+    } catch {
+        $staleName = (Split-Path -Leaf $dst) + ".stale-" + (Get-Date -Format "yyyyMMddHHmmss")
+        $stalePath = Join-Path (Split-Path -Parent $dst) $staleName
+        Move-Item $dst $stalePath -Force
+        Write-Host "  WARNING: $dst is held open by a still-running process; stale copy moved to $staleName" -ForegroundColor Yellow
+        Copy-Item $src $dst -ErrorAction Stop
+    }
+}
+
 foreach ($targetDir in $targetDirs) {
     Write-Host "Collecting to: $targetDir"
 
@@ -648,7 +667,7 @@ foreach ($targetDir in $targetDirs) {
     if (-not (Test-Path $alExe)) {
         throw "al.exe not found after build; artifact collection aborted"
     }
-    Copy-Item $alExe "$targetDir\bin\al.exe"
+    Copy-ArtifactOrRotate $alExe "$targetDir\bin\al.exe"
 
     # Copy als language server (built from the same object set; the lsp
     # tests spawn it relative to output/bin)
@@ -657,7 +676,7 @@ foreach ($targetDir in $targetDirs) {
         $alsExe = Join-Path $buildDir "lang\als.exe"
     }
     if (Test-Path $alsExe) {
-        Copy-Item $alsExe "$targetDir\bin\als.exe"
+        Copy-ArtifactOrRotate $alsExe "$targetDir\bin\als.exe"
     }
 
     # Copy native modules
@@ -677,7 +696,7 @@ foreach ($targetDir in $targetDirs) {
         if (-not $modDll) {
             throw "Required module DLL not found after build: $mod.dll (looked in $buildDir\modules\$mod)"
         }
-        Copy-Item $modDll "$targetDir\lib\$([System.IO.Path]::GetFileName($modDll))"
+        Copy-ArtifactOrRotate $modDll "$targetDir\lib\$([System.IO.Path]::GetFileName($modDll))"
     }
 
     # Copy libhv.dll (dependency of http module; built at build/bin/<cfg>/hv.dll)
