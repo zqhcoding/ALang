@@ -1,35 +1,34 @@
-# tofix_issue_562 — 结构化事件内嵌字符串的完整 JSON 转义（#562）
+# tofix_issue_562 — Windows time.strftime 多字节字面量返回空串修复（#562）
 
 - **状态**: tofix（2026-12-24 开发方修复完成，待审计方验收）
-- **对应缺陷单**: `reviews/issues/issue_562_events_control_chars_unescaped_20261224.md`
+- **对应缺陷单**: `reviews/issues/issue_562_time_strftime_windows_multibyte_20261224.md`
 
 ## 根因
 
-见发现单。手工拼装 JSON 明细的各调用点各带一份局部转义闭包，只转义双引号、反斜杠和换行符，
-制表符、回车和其它控制字符原样进入事件行。VM 内完整的转义实现位于匿名命名空间，其它编译
-单元无法复用，原生模块的包含路径也不包含 VM 的公共头文件目录。
+`StrftimeDynamic` 把 UTF-8 格式串直接交给 Windows CRT `strftime`，UCRT 按当前 CRT
+locale 校验多字节字符，UTF-8 字面量被判非法导致整次调用返回 0，增长循环封顶后按非抛出
+契约返回空串。POSIX strftime 字节导向透传字面量，仅 Windows 可见。
 
 ## 修复内容
 
-- 新增 `lang/common/json_escape.h`，提供 `lang::JsonEscape` 与 `lang::JsonString`。
-  `runtime_support.cc` 改用它并删除匿名命名空间中的副本；`capability.cc` 的三处、
-  `intrinsics.cc`、`stdio.cc`、`module_api.cc` 的局部转义全部替换为该实现。
-- 新增 `modules/common/json_escape.h`，提供 `ModuleJsonEscape` 与 `ModuleJsonString`。
-  `os_adapter.cc` 的 `OsProcJsonEscape` 与 `OsProcJsonArray`、pty 两个适配器的转义闭包改为
-  调用它。
-- 转义规则统一为：双引号与反斜杠加反斜杠，换行、回车、制表符用短转义，其余控制字符写成
-  `\u00XX`。
+- `modules/time/time_adapter.cc`：Windows 且格式串为合法 UTF-8 时改走
+  `StrftimeDynamicWide`——`U8ToWide` 解码格式串、`wcsftime` 渲染（同一增长循环与 1M
+  封顶）、`WideToU8` 编码回 UTF-8；无效 UTF-8 输入保留原字节路径。指令语义与窄表一致
+  （CPython 同路线）。
+- 复用 `modules/common/utf8_util.h` 既有 `U8ToWide`/`WideToU8`/`IsValidUtf8`，未新增
+  转换代码，未改注册表与函数签名。
 
 ## 守卫
 
-`tests/cli/test_cli_events_control_chars.al`（夹具 `tests/cli/events_control_chars_child.al`）。
-守卫对事件通道的每一行执行 `json.parse`，并断言含控制字符的被拒绝路径、revoke 资源名和 shell
-命令行在事件中原样往返。
+`tests/time/test_time_strftime_multibyte_literals.al`：字面量透传、指令与多字节字面量
+混排（与同一时间戳的 ASCII 渲染比对）、zh 日期形状、纯 ASCII 字面量混排，全部时区无关
+断言。
 
-## 验证记录（macOS arm64，release 构建，2026-12-24）
+## 验证记录（2026-12-24）
 
-- 修复前：守卫退出码 1，`JSONDecodeError: parse: raw control byte inside a string at
-  position 288`。
-- 修复后：守卫连续三次退出码 0。`--only cli,safety,os,pty --fresh` 三种模式轮各 116/116。
-- Linux（树 `4c0e6b3ef` 全量轮）：守卫在三个模式轮全部通过；新 tip 的七个模式轮全部无失败。
-- Windows：以修复后验证轮为准，结果随后补记。
+- macOS：新增守卫四轮 PASS；`--only time`（12 例，含既有 strftime/strptime 守卫）四轮
+  全绿。
+- Windows 构建机：增量构建 RC=0；`tests/run.ps1 -Only time` 四轮 12/12（含新守卫）；探针
+  `time.strftime("%Y年%m月%d日", 0)` 返回 `1970年01月01日`（修复前空串）；下游 AUI 的
+  `tests/ut/ut_i18n.al` 复跑 passed=38 failed=0（修复前 37/1，UT-I18N-004 即本案现象）。
+- Linux 构建机：增量构建 RC=0；`--only time` 四轮 12/12（POSIX 路径不变，守卫同样通过）。
