@@ -176,24 +176,24 @@ LangSlot OsSpawnWinWrite(LangModuleApi *api, void *data, const LangSlot *args, i
   // The resume branch stays FIRST (the dual-mode contract the resume_free
   // UT pins): arg validation may only run in a fresh call.
   if (api->coro->ResumeContext(api) != nullptr) {
-    return SpawnWinWritePayload(api, api->Receiver(api), "", 0);
+    return SpawnWinWritePayload(api, LangReceiverPtr(api), "", 0);
   }
   if (argc < 1 || args[0].type != LANG_SLOT_STRING) {
     RaiseErr(api, "TypeError", "spawn.write requires a string");
     return api->MakeVoid(api);
   }
-  return SpawnWinWritePayload(api, api->Receiver(api), args[0].value.strVal, strlen(args[0].value.strVal));
+  return SpawnWinWritePayload(api, LangReceiverPtr(api), args[0].value.strVal, strlen(args[0].value.strVal));
 }
 LangSlot OsSpawnWinWriteBytes(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   if (api->coro->ResumeContext(api) != nullptr) {
-    return SpawnWinWritePayload(api, api->Receiver(api), "", 0);
+    return SpawnWinWritePayload(api, LangReceiverPtr(api), "", 0);
   }
   if (argc < 1 || args[0].type != LANG_SLOT_BYTES) {
     RaiseErr(api, "TypeError", "spawn.writeBytes requires bytes");
     return api->MakeVoid(api);
   }
   const auto *buf = static_cast<const LangBytesBuffer *>(args[0].value.ptrVal);
-  return SpawnWinWritePayload(api, api->Receiver(api), buf->data, buf->len);
+  return SpawnWinWritePayload(api, LangReceiverPtr(api), buf->data, buf->len);
 }
 static LangSlot SpawnWinWritePayload(LangModuleApi *api, void *self, const char *data, size_t total) {
   if (api->coro->ResumeContext(api) != nullptr) {
@@ -491,10 +491,10 @@ static LangSlot SpawnWinDrain(LangModuleApi *api, void *obj, bool decode) {
   return api->MakeBytes(api, out.data(), out.size());
 }
 static LangSlot OsSpawnWinRead(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
-  return SpawnWinDrain(api, api->Receiver(api), true);
+  return SpawnWinDrain(api, LangReceiverPtr(api), true);
 }
 static LangSlot OsSpawnWinReadBytes(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
-  return SpawnWinDrain(api, api->Receiver(api), false);
+  return SpawnWinDrain(api, LangReceiverPtr(api), false);
 }
 static LangSlot OsSpawnWinCloseStdin(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   LangSlot objSlot = api->Receiver(api);
@@ -530,7 +530,7 @@ static LangSlot OsSpawnWinExitCode(LangModuleApi *api, void *data, const LangSlo
   return api->MakeInt(api, code.value.intVal);
 }
 static LangSlot OsSpawnWinPid(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
-  return api->MakeInt(api, SpawnChildPid(api, api->Receiver(api)));
+  return api->MakeInt(api, SpawnChildPid(api, LangReceiverPtr(api)));
 }
 // Finalize: close pipe handles and make sure no zombie survives a collected
 // handle. A still-running child at collection time gets TerminateProcess --

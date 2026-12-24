@@ -2677,7 +2677,7 @@ static LangSlot OsSpawnProcessPidWin(LangModuleApi *api, void *data, const LangS
   (void)data;
   (void)args;
   (void)argc;
-  return api->MakeInt(api, OsWinProcIntAttr(api, api->Receiver(api), "__childPid", -1));
+  return api->MakeInt(api, OsWinProcIntAttr(api, LangReceiverPtr(api), "__childPid", -1));
 }
 static LangSlot OsSpawnProcessCloseWin(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   (void)data;
