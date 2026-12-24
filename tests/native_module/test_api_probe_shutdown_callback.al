@@ -39,7 +39,8 @@ child = os.spawn([alPath, childScript, target])
 exitCode = child.wait()
 assert(exitCode == 0, %"the child that registers the callbacks exits cleanly, got: {exitCode}")
 
-lines = fs.readFile(target).rstrip("\n").split("\n")
+# Windows text-mode writes end lines with CRLF, so normalize before splitting.
+lines = fs.readFile(target).replace("\r\n", "\n").rstrip("\n").split("\n")
 assert(len(lines) == 2, %"two callbacks remain registered, got: {len(lines)}")
 assert(lines[0] == "second", %"the last registered callback runs first, got: {lines[0]}")
 assert(lines[1] == "first", %"the first registered callback runs last, got: {lines[1]}")
