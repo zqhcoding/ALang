@@ -74,3 +74,9 @@ output\bin\al.exe tests\gc\test_gc_vm_mechanics_rc.al
    对象的当场取得归属链，而不是等到访问时崩溃。
 3. 需要一份能复现的带符号构建（Windows 带调试信息的构建，或在 macOS 或 Linux 的 sanitizer
    构建下复现同一工作负载）才能取得符号化调用栈。
+
+## 探针记录（2026-12-24，macOS arm64，ASan 构建）
+
+套件外以 `AL_RC_MECHANICS_CHILD=1 AL_CO_MN=2` 连续 200 次直跑同一子进程工作负载
+（ASan 构建，detect_leaks=0）：零崩溃、零 sanitizer 报告。未在 macOS 复现，与三平台画像一致
+（Windows 专属面，或时序窗口在 macOS 的 ASan 下未命中）。
