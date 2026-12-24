@@ -36,7 +36,7 @@ switch 的 `case 65` 永远不会执行（strace + 诊断证实）。此前 #556
 ## 修复
 
 `verify-control` 的数值键从 65 改为 78（选项表与 switch 分支同步）；核对
-kCapabilityKeys 的全部字符键（'A'=66'）与其余数值键（61-77）不再有新冲突。
+kCapabilityKeys 的全部字符键（`'A'` = 65）与其余数值键（61-77）不再有新冲突。
 
 ## 复现测试用例
 
