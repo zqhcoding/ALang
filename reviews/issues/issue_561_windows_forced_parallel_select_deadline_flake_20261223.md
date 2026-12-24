@@ -20,6 +20,16 @@ Single-Worker、Stress 轮全绿——"fail in one round, pass in another" 翻�
 翻转判负：`tests/gc/test_gc_vm_mechanics_rc.al`，原因是子进程崩溃，另立 #563。本单保持 open，
 继续以 Windows 全量轮的 Forced-Parallel 结果观察。
 
+## 同族翻转的后续观察（Windows 模式轮）
+
+- 2026-12-24，树 `0a49aca34` 全量轮：`tests/codec/test_codec_raw_invalid_family.al` 仅
+  Single-Worker 轮判负（其余轮全绿）——子进程以 TypeError 退出且失败信息为空，该守卫本身是
+  确定性的（无随机变体），翻转机制未定位。
+- 2026-12-24，树 `4c0e6b3ef` 全量轮：同一守卫仅 Forced-Parallel 轮判负（第二次出现，翻转
+  轮次不同）。同轮 `tests/coroutine/test_co_yieldpark_wedge.al` 仅 Stress 轮判负（计时器闭包
+  第 15 轮记录为空，与此前 Stress 翻转画像一致）。
+- 本单继续作为 Windows 模式轮翻转观察项收集这类单次翻转；连续同轮次复现时另立专单。
+
 具体断言现场在两轮日志的测试段，修复时先取（候选方向：Windows 强并行下 select 等待器
 的截止期唤醒精度或 FIFO 交付顺序在池调度下的时序翻转）。
 
