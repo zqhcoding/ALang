@@ -904,6 +904,13 @@ function RunTestRound {
                 continue
             }
 
+            # embedder_policy and verification_clock include sys/wait.h and
+            # drive fork-based host scenarios - skip on Windows
+            if ($utName -eq "embedder_policy" -or $utName -eq "verification_clock") {
+                Write-Host "  SKIP (POSIX-only): $utName"
+                continue
+            }
+
             # safepoint_pool drives the pool-thread safepoint form whose
             # deferred data-release drain trips the dead-child detector on
             # Windows (a real premature-free face the preempt fix exposed -
