@@ -1172,6 +1172,18 @@ run_test_round() {
             if [ "$ut_name" = "cli" ]; then
                 ut_timeout=60
             fi
+            # A UT may carry a ut_budget.txt marker (one integer line =
+            # seconds) for hosts where the probes are legitimately slower;
+            # run.ps1 honors it and this suite must too, or a UT that
+            # outlives the 10-second default only on a loaded host flips
+            # here while passing on the PowerShell side.
+            if [ -f "$ut_dir/ut_budget.txt" ]; then
+                budget_value=$(head -n 1 "$ut_dir/ut_budget.txt" | tr -d '[:space:]')
+                case "$budget_value" in
+                    ''|*[!0-9]*) ;;
+                    *) ut_timeout="$budget_value" ;;
+                esac
+            fi
             local ut_t0=$SECONDS
             # The preload must not sit on the timeout wrapper itself: uutils
             # coreutils (rust) times out via fork+wait, and an ASan-preloaded
