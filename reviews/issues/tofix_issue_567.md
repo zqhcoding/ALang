@@ -21,4 +21,4 @@ SpawnChildPid ×1）与 `modules/os/os_adapter.cc` Windows 专属区一处（OsW
 ## 验证记录（2026-12-24）
 
 - macOS 全量构建 RC=0（共享文件语法核验）。
-- Windows：以修复后验证轮构建 RC=0 为准，结果随后补记。
+- Windows：`8bb8bb90c` 验证轮 os 项目与全量构建 RC=0，后续项目的 Windows 专属代码同轮编译通过。同一修复已由上游以相同内容合入（8 处调用点改传 LangReceiverPtr）。

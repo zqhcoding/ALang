@@ -22,4 +22,4 @@ VS 生成器在 configure 阶段逐项校验，构建失败。
 
 - macOS：全量构建 RC=0（重新 configure + 全套编译），native_obj 收录 native_class.cc 与
   exception.cc 两个翻译单元。
-- Windows：以修复后验证轮构建 RC=0 为准，结果随后补记。
+- Windows：`4c0e6b3ef` 与 `8bb8bb90c` 两个验证轮 configure 与全量构建 RC=0。同一修复已由上游以相同内容合入（源列表恢复为逐行良构形式），以终态轮为验收依据。

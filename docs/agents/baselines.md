@@ -2284,3 +2284,26 @@ The benchmark tables are unchanged by these rounds.
 The native module interface refactor (079d9772e) landed on origin after
 these rounds; the development batch was rebased onto it and fresh
 platform rounds at the rebased tip follow as a later entry.
+
+## Platform Rounds at the Reconciled Tip (2026-12-24)
+
+**Date:** 2026-12-24 | **Binary:** output/bin/al and output/bin/al.exe
+(Linux x86_64 Deepin 23.1 host gcc 12.3 Release; Windows 11 host MSVC 2022
+Release) | **Head:** 8bb8bb90c (the development batch rebased onto the
+strftime and re-verification fixes)
+
+Both verification hosts ran the full suite at the reconciled tip, after
+the parallel-session ticket numbers were reconciled and the duplicate
+platform repairs merged:
+
+| Host | Result |
+|---|---|
+| Linux | 7 rounds green: 1772, 1735, 1734, 344, 94, 94, 94; SPEC 473/473 in both SPEC phases |
+| Windows | build green; SPEC 473/473 in the three mode rounds; main round 1766/1767, single-worker 1734/1734, forced-parallel 1734/1734, stress 343/343 |
+
+The only Windows failure is the mem-suite string_join leak (ticket 510,
+open). The fork-based host unit tests skip on Windows as recorded; the
+shutdown-order guard passes with the binary-mode append and the CRLF
+normalization both in place; the event-escape guard and the strftime
+multibyte guard pass on both hosts; no forced-parallel crash and no
+mode-round flip recurred in this round.

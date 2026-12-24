@@ -31,4 +31,5 @@
 - 修复前：守卫退出码 1，`JSONDecodeError: parse: raw control byte inside a string at
   position 288`。
 - 修复后：守卫连续三次退出码 0。`--only cli,safety,os,pty --fresh` 三种模式轮各 116/116。
-- Linux 与 Windows：以修复后的验证轮为准，结果随后补记。
+- Linux（修复后的 tip 全量轮）：守卫在三个模式轮全部通过；`8bb8bb90c` 终态轮七个模式轮全部无失败。
+- Windows（`8bb8bb90c` 全量轮）：守卫在三个模式轮全部通过。
