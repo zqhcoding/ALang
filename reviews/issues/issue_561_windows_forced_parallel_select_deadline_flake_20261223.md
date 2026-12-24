@@ -11,7 +11,14 @@
 `tests/coroutine/test_channel_select_fifo_deadline.al` 在连续两个全量验证轮的
 Forced-Parallel Round 判负（a1f39fd91 与 4185eecbe 两轮，均仅 Forced-Parallel；main、
 Single-Worker、Stress 轮全绿——"fail in one round, pass in another" 翻转形态）。macOS
-本地同模式多轮全绿（含 4185eecbe tip 的 597×3 全绿轮）。
+本地同模式多轮全绿（含 4185eecbe tip 的 597×3 全绿轮）。a1f39fd91 与 4185eecbe 是变基前的
+提交，变基后分别对应 eebc04960 与 f42f18009。
+
+## 2026-12-24 复验（Windows 主机，树 `8b577d2a6` 全量验证轮）
+
+该守卫在三个模式轮与 Stress 轮全部通过，本轮未复现。同一轮的 Forced-Parallel 轮有另一个守卫
+翻转判负：`tests/gc/test_gc_vm_mechanics_rc.al`，原因是子进程崩溃，另立 #563。本单保持 open，
+继续以 Windows 全量轮的 Forced-Parallel 结果观察。
 
 具体断言现场在两轮日志的测试段，修复时先取（候选方向：Windows 强并行下 select 等待器
 的截止期唤醒精度或 FIFO 交付顺序在池调度下的时序翻转）。

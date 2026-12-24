@@ -2247,3 +2247,40 @@ regression of this batch.
 
 Full-suite and benchmark runs stay as recorded in the previous entry; the
 platform rounds above are focused by design per the session constraints.
+
+## Platform Rounds After the Rebase (2026-12-24)
+
+**Date:** 2026-12-24 | **Binary:** output/bin/al and output/bin/al.exe
+(Linux x86_64 Deepin 23.1 host gcc 12.3 Release; Windows 11 host MSVC 2022
+Release) | **Heads:** da2872313, 8b577d2a6, 0a49aca34
+
+The development batch of 2026-12-22/23 was rebased onto the verification
+runtime batch. Full-suite rounds on both verification hosts after the
+rebase:
+
+| Host | Head | Result |
+|---|---|---|
+| Linux | da2872313 | 7 rounds green: 1765, 1728, 1727, 337, 94, 94, 94; SPEC 473/473 in both SPEC phases |
+| Linux | 8b577d2a6 | 7 rounds green: 1766, 1729, 1728, 337, 94, 94, 94; SPEC 473/473 in both SPEC phases |
+
+Linux at both heads: no failure in any round. The two deterministic clock
+guards that hung before the verify-control key repair pass in every mode
+round.
+
+Windows at 8b577d2a6: SPEC 473/473 in the three mode rounds; main round
+1760/1763, single-worker round 1728/1728, forced-parallel round 1727/1728,
+stress round 336/336. The failures by owner:
+
+- ut/embedder_policy and ut/verification_clock: build failures (C1083 on
+  sys/wait.h). Both tests are fork-based and POSIX-only; tests/run.ps1 now
+  skips them on Windows.
+- gc/mem_suite: FAIL_LEAK on string_join (ticket 510, open).
+- gc/test_gc_vm_mechanics_rc.al in the forced-parallel round: the child
+  died with an access violation (ticket 563, open); the test passed in the
+  other two mode rounds.
+
+The benchmark tables are unchanged by these rounds.
+
+The native module interface refactor (079d9772e) landed on origin after
+these rounds; the development batch was rebased onto it and fresh
+platform rounds at the rebased tip follow as a later entry.
