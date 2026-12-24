@@ -1,0 +1,70 @@
+# 563 — [GC/高] Windows Forced-Parallel 轮中 vm-mechanics-rc 子进程读取已释放的字符串对象（ACCESS_VIOLATION）
+
+- **分类**: GC（字符串槽的引用计数路径）/ 调度（Windows 强并行模式）
+- **风险**: 高（进程崩溃。非确定性：Windows 全量轮的三个模式轮中只在 Forced-Parallel 轮出现一次）
+- **日期**: 2026-12-24
+- **状态**: open（取证立案；未修复）
+
+## 现象（实测，Windows 主机，树 `8b577d2a6` 全量验证轮，Forced-Parallel 轮）
+
+`tests/gc/test_gc_vm_mechanics_rc.al` 在 Forced-Parallel 轮判负，父进程在第 189 行断言
+`child did not pass`。子进程的输出以 Windows 崩溃报告结尾：
+
+- `code : 0xC0000005  ACCESS_VIOLATION`，访问类型为读，故障地址 `0x0000022aff7b5a10`。
+- 崩溃线程是工作线程（线程号 12536），不是进程主线程。
+- 寄存器：`RAX = RBX = 0x0000022aff7b5a10`（与故障地址相同），`RCX = 0xfff2000000000000`，
+  `RDX = 0xfff2022aff7b5a10`，`R9 = 0xfffc000000000000`。`0xfff2` 与 `0xfffc` 是 Slot 的字符串
+  标签与整数标签（`lang/c/vm/slot.h`），所以 `RDX` 是一个指向故障地址的字符串槽。
+- 同一轮次的 ALang Test Suite 轮与 Single-Worker 轮中该测试通过。同一棵树在 Linux 上的全量轮
+  （七个模式轮）与 macOS 上的聚焦轮中未出现。
+
+## 崩溃点
+
+该构建不产生 PDB。用 `dumpbin` 定位：故障指令在 `al.exe` 中的 RVA 为 `0x11C83F`，所在函数的
+RVA 范围为 `0x11C828` 到 `0x11C856`。调用链上另外四个返回地址所在的函数 RVA 范围为
+`0x11D0A0` 到 `0x11D674`、`0x11AD70` 到 `0x11B5AD`、`0x11BA40` 到 `0x11BA8E`、
+`0x120080` 到 `0x1203AF`，同属一个编译单元的代码区间。
+
+故障函数的反汇编：
+
+```
+call  0x14011C110            ; 返回一个对象指针
+mov   rbx, rax
+test  rax, rax
+je    ...
+mov   eax, dword ptr [rax]   ; 崩溃：读对象头部的引用计数与标志字
+bt    eax, 1Eh               ; 测试第 30 位，即 kInternedFlag
+jb    ...
+mov   ecx, dword ptr [全局变量]
+mov   rax, gs:[58h]          ; 访问线程局部存储
+```
+
+崩溃指令读取一个字符串对象头部的引用计数与标志字，用于判断该字符串是否为驻留字符串；该字符串
+所在的内存此时已不可读。
+
+## 根因方向（未定论）
+
+一个字符串对象被释放后，另一个工作线程仍对指向它的字符串槽执行引用或释放路径上的操作。
+该工作负载覆盖深层返回链、逃逸闭包、被遗弃后由饥饿阀完成的协程、异常值与临时迭代器；
+Forced-Parallel 轮下这些对象在多个工作线程之间交接。候选面是交接处缺少一次引用计数增加，或
+释放与另一线程的读取之间缺少同步。#445 修复过同一调度模式下提前释放协程帧的问题，本单是否
+同族尚未验证。
+
+## 复现命令（Windows 主机）
+
+```
+cd <checkout>
+set AL_RC_MECHANICS_CHILD=1
+set AL_CO_MN=2
+output\bin\al.exe tests\gc\test_gc_vm_mechanics_rc.al
+```
+
+复现率尚未测得：全量轮中该子进程每个模式轮运行一次，本次只在一个 Forced-Parallel 轮出现。
+
+## 下一步
+
+1. 在 Windows 主机上循环运行上述命令并累计非零退出次数，取得复现率；输出写入文件后再读取。
+2. 打开 `AL_DEAD_REF=1`（release 构建的死引用哨兵）与 `AL_REF_REC` 复跑，尝试在释放已释放
+   对象的当场取得归属链，而不是等到访问时崩溃。
+3. 需要一份能复现的带符号构建（Windows 带调试信息的构建，或在 macOS 或 Linux 的 sanitizer
+   构建下复现同一工作负载）才能取得符号化调用栈。
