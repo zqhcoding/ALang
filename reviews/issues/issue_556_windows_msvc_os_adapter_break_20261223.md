@@ -35,8 +35,11 @@ verification-runtime 批次（`fd7874038`/`1d9ac5029` 等）引入三处断裂�
 - `os_adapter.cc:2928/2934/2935` 与 `pty_adapter_win.cc:391/397/398/494`：`std::string`
   实参补 `.c_str()`，与文件内既有调用点形态一致（utf8_util.h 不加重载）。
 - `lang/cli/options.cc`：`ignore-options-env` 的短键 66 → 77（选项表 options[] 与
-  ParseOption 的 switch case 两处），避开 `'B'`；62-65/67-76 经与全部既有字符 case
-  （b/B/c/f/j/l/o/p/r/s/t/v/V）比对无其它冲突。
+  ParseOption 的 switch case 两处），避开 `'B'`。短键 62-65/67-76 当时只与 switch 里的全部既有
+  字符 case（b/B/c/f/j/l/o/p/r/s/t/v/V）比对，结论记为无其它冲突。这个结论不完整：短键 65
+  （`verify-control`）与 `'A'`（65）在 `kCapabilityKeys` 的前置分发循环里冲突，该冲突在 #559 中
+  修复（65 → 78）。2026-12-24 在树 `da2872313` 上对选项表做键值查重：81 个带键选项的键值互不
+  相同；数值键 67 到 78 与大写字母的编码区间重合，其中只有 `'A'` 与 `'B'` 被用作字符键。
 
 ## 复现命令
 
@@ -46,7 +49,13 @@ Windows 主机：`powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps
 ## 验证
 
 macOS `--only os`、`--only cli` 三轮全绿（argp 分支 macOS 不编译，重编号以 `--help` 输出
-advertise 与 cli 类目回归佐证）；Windows/Linux 侧以修复后验证轮构建 RC=0 为准（随下一轮
-补记）。
+advertise 与 cli 类目回归佐证）。
+
+Linux 与 Windows 以验证轮的构建结果为准：
+
+- Linux：短键修复后的验证轮（变基前的提交 `718d51f82`）构建 RC=0；2026-12-24 在变基后的树
+  `da2872313` 上全量构建 RC=0。
+- Windows：os 修复后的一轮构建仍为 RC=1（pty 四处漏改），pty 补交后的验证轮（变基前的提交
+  `2edb765d8`）构建 RC=0；2026-12-24 在变基前的树 `4185eecbe` 上构建 RC=0。
 
 状态改为 tofix：修复已落库，等待审计方验收。
