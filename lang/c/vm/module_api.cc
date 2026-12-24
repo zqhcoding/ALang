@@ -22,6 +22,7 @@
 #include <mutex>
 #include <unordered_map>
 #include "common/logger.h"
+#include "common/json_escape.h"
 #include <unordered_set>
 #include <vector>
 #include "api/lang_module.h"
@@ -46,23 +47,6 @@ namespace vm {
 // RaiseError wrapper for the VM-side module functions (gc/capability and
 // friends): assemble the length-prefixed report on the stack and hand it to
 // the error channel; the caller returns right after.
-// JSON string escape for hand-built event details: quote, backslash and
-// control characters must not corrupt the line the host parses.
-static std::string EventJsonEscape(const std::string &in) {
-  std::string out;
-  for (char ch : in) {
-    if (ch == '"' || ch == '\\') {
-      out += '\\';
-    }
-    if (ch == '\n') {
-      out += "\\n";
-    } else {
-      out += ch;
-    }
-  }
-  return out;
-}
-
 static void RaiseErr(LangModuleApi *api, const char *typeName, const char *msg) {
   LangErrorInfo info{};
   info.structSize = sizeof(LangErrorInfo);
@@ -3660,8 +3644,8 @@ static LangSlot CapabilityRevokeFn(LangModuleApi *api, void *data, const LangSlo
     return api->MakeVoid(api);
   }
   vm->RevokeCapability(kind, resource);
-  vm->EmitEvent("policy_narrowed", std::string("{\"capability\":\"") + EventJsonEscape(cap) + "\",\"resource\":\"" +
-                                     EventJsonEscape(resource) + "\",\"action\":\"revoke\"}");
+  vm->EmitEvent("policy_narrowed", std::string("{\"capability\":\"") + JsonEscape(cap) + "\",\"resource\":\"" +
+                                     JsonEscape(resource) + "\",\"action\":\"revoke\"}");
   return api->MakeVoid(api);
 }
 
@@ -3776,7 +3760,7 @@ static int CheckCapabilityVerdict(VM *vm, const char *capability, const char *re
     if (!policy.enabled || policy.allowAll || policy.doorsOpen) {
       return 0;
     }
-    vm->EmitEvent("signal_protected", std::string("{\"capability\":\"signal\",\"resource\":\"") + EventJsonEscape(res) +
+    vm->EmitEvent("signal_protected", std::string("{\"capability\":\"signal\",\"resource\":\"") + JsonEscape(res) +
                                         "\",\"errorCode\":\"SIGNAL_PROTECTED\"}");
     if (policy.auditMode) {
       vm->AuditCapability(kind, res);

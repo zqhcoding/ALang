@@ -6,6 +6,7 @@
 #include "blocking_queue.h"
 #include "coro_completion.h"
 #include "process_options.h"
+#include "json_escape.h"
 #ifdef __APPLE__
 #include <util.h>
 #else
@@ -634,36 +635,16 @@ LangSlot PtySpawn(LangModuleApi *api, void *data, const LangSlot *args, int argc
       vmApi->RegisterManagedProcess(api, static_cast<long>(childPid),
                                     opts.newProcessGroup ? static_cast<long>(childPid) : 0);
     }
-    auto jsonArray = [](const std::vector<std::string> &items) {
-      std::string out = "[";
-      for (size_t i = 0; i < items.size(); ++i) {
-        if (i > 0) {
-          out += ",";
-        }
-        out += "\"";
-        for (char c : items[i]) {
-          if (c == '"' || c == '\\') {
-            out += '\\';
-          }
-          out += c;
-        }
-        out += "\"";
+    std::string argvJson = "[";
+    for (size_t i = 0; i < argv.size(); ++i) {
+      if (i > 0) {
+        argvJson += ",";
       }
-      out += "]";
-      return out;
-    };
-    auto escape = [](const std::string &in) {
-      std::string out;
-      for (char c : in) {
-        if (c == '"' || c == '\\') {
-          out += '\\';
-        }
-        out += c;
-      }
-      return out;
-    };
+      argvJson += ModuleJsonString(argv[i]);
+    }
+    argvJson += "]";
     std::string details = "{\"pid\":" + std::to_string(static_cast<long>(childPid)) + ",\"exe\":\"" +
-                          escape(resolvedExe) + "\",\"argv\":" + jsonArray(argv) + ",\"pty\":true}";
+                          ModuleJsonEscape(resolvedExe) + "\",\"argv\":" + argvJson + ",\"pty\":true}";
     PtyEmitEvent(api, "process_spawn", details);
   }
   auto alive = PtyTrackAlive(childPid);

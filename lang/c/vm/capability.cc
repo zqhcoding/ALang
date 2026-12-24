@@ -7,6 +7,7 @@
 #include "vm/capability.h"
 #include "vm/vm.h"
 #include "common/spell.h"
+#include "common/json_escape.h"
 
 #include <algorithm>
 #include <cctype>
@@ -658,28 +659,14 @@ CapabilityDecision VM::CheckNativeModuleLoad(const std::string &moduleName) {
 }
 
 void VM::AuditCapability(CapabilityKind kind, const std::string &resource) {
-  auto escape = [](const std::string &in) {
-    std::string out;
-    for (char ch : in) {
-      if (ch == '"' || ch == '\\') {
-        out += '\\';
-      }
-      if (ch == '\n') {
-        out += "\\n";
-      } else {
-        out += ch;
-      }
-    }
-    return out;
-  };
   // One structured line per violation; agent hosts parse this stream (or the
   // al run --json events array).
   std::fprintf(stderr, "[CAPABILITY-AUDIT] {\"capability\":\"%s\",\"resource\":\"%s\",\"line\":%d}\n",
-               CapabilityKindName(kind), escape(resource).c_str(), GetCurrentLineno());
+               CapabilityKindName(kind), JsonEscape(resource).c_str(), GetCurrentLineno());
   std::fflush(stderr);
   const std::string details = std::string("{\"capability\":\"") + CapabilityKindName(kind) + "\",\"resource\":\"" +
-                              escape(resource) + "\",\"line\":" + std::to_string(GetCurrentLineno()) + ",\"file\":\"" +
-                              escape(GetCurrentFileName()) + "\"}";
+                              JsonEscape(resource) + "\",\"line\":" + std::to_string(GetCurrentLineno()) +
+                              ",\"file\":\"" + JsonEscape(GetCurrentFileName()) + "\"}";
   EmitEvent("capability_audit", details);
 }
 
@@ -703,29 +690,15 @@ void VM::EnforceCapability(CapabilityDecision decision, CapabilityKind kind, con
   }
   const std::string capName = CapabilityKindName(kind);
   {
-    auto escape = [](const std::string &in) {
-      std::string out;
-      for (char ch : in) {
-        if (ch == '"' || ch == '\\') {
-          out += '\\';
-        }
-        if (ch == '\n') {
-          out += "\\n";
-        } else {
-          out += ch;
-        }
-      }
-      return out;
-    };
-    const std::string details = std::string("{\"capability\":\"") + capName + "\",\"resource\":\"" + escape(resource) +
-                                "\",\"line\":" + std::to_string(GetCurrentLineno()) + ",\"file\":\"" +
-                                escape(GetCurrentFileName()) + "\"}";
+    const std::string details = std::string("{\"capability\":\"") + capName + "\",\"resource\":\"" +
+                                JsonEscape(resource) + "\",\"line\":" + std::to_string(GetCurrentLineno()) +
+                                ",\"file\":\"" + JsonEscape(GetCurrentFileName()) + "\"}";
     EmitEvent("capability_denied", details);
     if (kind == CapabilityKind::Spawn && spawnEvent) {
       EmitEvent("process_spawn_denied",
-                std::string("{\"capability\":\"run.spawn\",\"resource\":\"") + escape(resource) +
+                std::string("{\"capability\":\"run.spawn\",\"resource\":\"") + JsonEscape(resource) +
                   "\",\"errorCode\":\"PROCESS_SPAWN_DENIED\",\"line\":" + std::to_string(GetCurrentLineno()) +
-                  ",\"file\":\"" + escape(GetCurrentFileName()) + "\"}");
+                  ",\"file\":\"" + JsonEscape(GetCurrentFileName()) + "\"}");
     }
   }
   throw CapabilityError(
@@ -850,23 +823,9 @@ void VM::GateNativeCallStr(const NativeFuncExt *ext, const std::vector<std::stri
     throw ex;
   };
   if (CapabilityGateActive() && HasEventSink()) {
-    auto escape = [](const std::string &in) {
-      std::string out;
-      for (char ch : in) {
-        if (ch == '"' || ch == '\\') {
-          out += '\\';
-        }
-        if (ch == '\n') {
-          out += "\\n";
-        } else {
-          out += ch;
-        }
-      }
-      return out;
-    };
-    const std::string details = "{\"module\":\"" + escape(mod) + "\",\"function\":\"" + escape(fn) + "\",\"file\":\"" +
-                                escape(GetCurrentFileName()) + "\",\"line\":" + std::to_string(GetCurrentLineno()) +
-                                "}";
+    const std::string details = "{\"module\":\"" + JsonEscape(mod) + "\",\"function\":\"" + JsonEscape(fn) +
+                                "\",\"file\":\"" + JsonEscape(GetCurrentFileName()) +
+                                "\",\"line\":" + std::to_string(GetCurrentLineno()) + "}";
     EmitEvent("native_call_resident", details);
   }
   if (mod == "fs") {

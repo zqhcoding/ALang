@@ -5,6 +5,8 @@
 #include "coro_completion.h"
 #include "utf8_util.h"
 #include "process_options.h"
+#include "json_escape.h"
+
 #ifdef _WIN32
 using lang::common::U8ToWide;
 #endif
@@ -1610,36 +1612,13 @@ static std::string OsProcJsonArray(const std::vector<std::string> &items) {
     if (i > 0) {
       out += ",";
     }
-    out += "\"";
-    for (char c : items[i]) {
-      if (c == '"' || c == '\\') {
-        out += '\\';
-        out += c;
-      } else if (c == '\n') {
-        out += "\\n";
-      } else {
-        out += c;
-      }
-    }
-    out += "\"";
+    out += ModuleJsonString(items[i]);
   }
   out += "]";
   return out;
 }
-static std::string OsProcJsonEscape(const std::string &s) {
-  std::string out;
-  for (char c : s) {
-    if (c == '"' || c == '\\') {
-      out += '\\';
-      out += c;
-    } else if (c == '\n') {
-      out += "\\n";
-    } else {
-      out += c;
-    }
-  }
-  return out;
-}
+static std::string OsProcJsonEscape(const std::string &s) { return ModuleJsonEscape(s); }
+
 static void OsProcEmit(LangModuleApi *api, const char *type, const std::string &details) {
   const LangPolicyApi *vmApi = api->policy;
   if (vmApi != nullptr && vmApi->EmitEvent != nullptr) {

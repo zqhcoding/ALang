@@ -20,6 +20,7 @@
 
 #include "vm/vm.h"
 #include "common/logger.h"
+#include "common/json_escape.h"
 #include "vm/core/builtin/builtin_internal.h"
 #include "vm/core/builtin/slot_order.h"
 #include "vm/core/coro/coro_internal.h"
@@ -3464,21 +3465,7 @@ Slot VM::IntrLifecycle(size_t argsSize, size_t posCount, size_t kwPairCount, con
         }
         code = static_cast<int>(arg.GetInt());
       }
-      auto escapeJson = [](const std::string &in) {
-        std::string out;
-        for (char ch : in) {
-          if (ch == '"' || ch == '\\') {
-            out += '\\';
-          }
-          if (ch == '\n') {
-            out += "\\n";
-          } else {
-            out += ch;
-          }
-        }
-        return out;
-      };
-      EmitEvent("exit_forced", "{\"code\":" + std::to_string(code) + ",\"file\":\"" + escapeJson(GetCurrentFileName()) +
+      EmitEvent("exit_forced", "{\"code\":" + std::to_string(code) + ",\"file\":\"" + JsonEscape(GetCurrentFileName()) +
                                  "\",\"line\":" + std::to_string(GetCurrentLineno()) + "}");
       SystemExit err("SystemExit", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
       err.setExtAttr("code", ExceptionAttrValue::FromInt(code));

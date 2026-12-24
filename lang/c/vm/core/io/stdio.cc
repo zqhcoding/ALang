@@ -21,6 +21,7 @@
 
 #include "vm/vm.h"
 #include "common/logger.h"
+#include "common/json_escape.h"
 #include "vm/core/io/terminal.h"
 
 #include <cstdio>
@@ -1387,23 +1388,9 @@ bool VM::WriteStdoutCooperative(StdoutWriteState *st) {
     const size_t remaining = st->data.size() - st->off;
     const int64_t projected = outputBytesWritten_.load(std::memory_order_relaxed) + static_cast<int64_t>(remaining);
     if (projected > maxOutputBytes_.load(std::memory_order_relaxed)) {
-      auto escapeJson = [](const std::string &in) {
-        std::string out;
-        for (char ch : in) {
-          if (ch == '"' || ch == '\\') {
-            out += '\\';
-          }
-          if (ch == '\n') {
-            out += "\\n";
-          } else {
-            out += ch;
-          }
-        }
-        return out;
-      };
       EmitEvent("budget_exceeded", "{\"kind\":\"output\",\"limit\":" + std::to_string(MaxOutputBytes()) +
                                      ",\"observed\":" + std::to_string(projected) + ",\"file\":\"" +
-                                     escapeJson(GetCurrentFileName()) +
+                                     JsonEscape(GetCurrentFileName()) +
                                      "\",\"line\":" + std::to_string(GetCurrentLineno()) + "}");
       throw BudgetExceededError("output budget exhausted (--max-output-bytes)", GetCurrentFileName(),
                                 GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen(), "output");

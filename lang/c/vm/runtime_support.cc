@@ -4,6 +4,7 @@
 #include "vm/event_loop.h"
 #include "vm/capability.h"
 #include "compiler/cache/module_path.h"
+#include "common/json_escape.h"
 
 #include <chrono>
 #include <cstdio>
@@ -28,42 +29,6 @@ namespace lang {
 namespace vm {
 
 namespace {
-
-std::string JsonEscape(const std::string &s) {
-  std::string out;
-  out.reserve(s.size() + 8);
-  for (char c : s) {
-    switch (c) {
-      case '"':
-        out += "\\\"";
-        break;
-      case '\\':
-        out += "\\\\";
-        break;
-      case '\n':
-        out += "\\n";
-        break;
-      case '\r':
-        out += "\\r";
-        break;
-      case '\t':
-        out += "\\t";
-        break;
-      default:
-        if (static_cast<unsigned char>(c) < 0x20) {
-          char buf[8];
-          std::snprintf(buf, sizeof(buf), "\\u%04x", static_cast<unsigned>(c));
-          out += buf;
-        } else {
-          out += c;
-        }
-        break;
-    }
-  }
-  return out;
-}
-
-std::string JsonString(const std::string &s) { return "\"" + JsonEscape(s) + "\""; }
 
 std::string JsonStringArray(const std::vector<std::string> &items) {
   std::string out = "[";
