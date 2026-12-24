@@ -1367,7 +1367,9 @@ static std::vector<ShutdownAppendCtx *> g_shutdownCtxs;
 
 static void ShutdownAppend(LangModuleApi *, void *ctx) {
   auto *append = static_cast<ShutdownAppendCtx *>(ctx);
-  if (FILE *file = std::fopen(append->path.c_str(), "a")) {
+  // Binary mode: the CRT's text mode turns the line's "\n" into "\r\n" on
+  // Windows, and the guard reads the file back with a "\n" split.
+  if (FILE *file = std::fopen(append->path.c_str(), "ab")) {
     std::fputs((append->line + "\n").c_str(), file);
     std::fclose(file);
   }
