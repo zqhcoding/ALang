@@ -28,4 +28,7 @@ locale 校验多字节字符，UTF-8 字面量被判非法导致整次调用返�
 
 - macOS：新增守卫四轮 PASS；`--only time`（12 例，含既有 strftime/strptime 守卫）四轮
   全绿。
-- Windows 侧：修复后构建 + 单测 + AUI `ut_i18n.al` 复跑结果随平台复验轮补记。
+- Windows 构建机：增量构建 RC=0；`tests/run.ps1 -Only time` 四轮 12/12（含新守卫）；探针
+  `time.strftime("%Y年%m月%d日", 0)` 返回 `1970年01月01日`（修复前空串）；下游 AUI 的
+  `tests/ut/ut_i18n.al` 复跑 passed=38 failed=0（修复前 37/1，UT-I18N-004 即本案现象）。
+- Linux 构建机：增量构建 RC=0；`--only time` 四轮 12/12（POSIX 路径不变，守卫同样通过）。

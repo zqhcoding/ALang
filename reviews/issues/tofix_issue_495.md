@@ -365,4 +365,26 @@ gc/json/http/fs/array/re/os 聚焦套件仅上游 RED 守卫红。`Spawn` 完成
    - ASan 构建：`native_module`、`class`、`coroutine`、`gc` 类目 495/495 通过；随后 4 个 GC 压力用例
      出现 `MarkPush` 读毒化对象，与 `reviews/issues/issue_552_asan_mode_gc_root_poison_family_20261223.md`
      记录的用例和签名一致，该单立案时已在改动前的基线上复现。
-   - Windows 构建机上的复验仍待审计方执行。
+
+## 平台复验记录（Linux 与 Windows 构建机，2026-12-24）
+
+复验树 `eeb5489b4`（定版段之后的三处平台修复：`native_obj` CMake 显式源列表、Windows 派生
+路径 8 处 `LangReceiverPtr(api)`、`build.ps1` 锁定部署二进制的轮换）。两个跟随提交（shutdown
+守卫 CRLF 读回修正 `7d29ebf40`、time.strftime 多字节格式修复 `c7d9555cb`）也在两平台同树复验。
+
+- Linux 构建机（GCC 12.3，8 核）：全量增量构建 RC=0。聚焦套件（28 类目 + 套件）主轮
+  1130/1131，唯一失败是 SPEC 套件里的 `test_http_timeout.al`：其 `delay_server.al`（端口
+  19199）受并发的下游验证构建扰动，服务器就绪后单测直跑 PASS，`tests/SPEC/run.sh` 复跑
+  473/473。GC 周期轮 94/94、取证轮 94/94、缓存 flat-name 10/10、字节码 dump 12/12、内存
+  套件完成（473s）。
+- Windows 构建机（MSVC 2022）：全量构建 RC=0。首轮套件被旧部署二进制污染（部署时目标被
+  挂起进程锁定而静默留旧，旧 VM + 新 DLL 混跑，污染轮内 191 项判负）——`build.ps1` 轮换
+  修复后恢复运行（非 -Fresh）1128 项 1125 通过，余 3 项：`ut/embedder_policy` 与
+  `ut/verification_clock`（POSIX-only 单元测试，基线记录仅覆盖 macOS/Linux），以及
+  `test_api_probe_shutdown_callback.al`（新守卫自身按 `\n` 切分未容忍 CRLF，
+  `7d29ebf40` 修复后单测四轮 PASS）。SPEC 473/473。
+- 下游 AUI 迁移（`3de3654a`，7 模块迁到定版接口）：macOS 套件 244/244；Linux 构建与套件
+  240/244（4 项失败均与迁移无关，见会话汇报）；Windows 构建与套件 236/244，其中
+  UT-I18N-004 的失败即 `tofix_issue_562` 的 strftime 多字节缺陷，修复后复跑 38/38，其余
+  7 项为 ConPTY 时序、套件时间预算与平台能力差异（ut_package 断言 macOS 包结构、
+  ut_platform 断言 Linux 托盘后端等），无一项归属接口迁移。
