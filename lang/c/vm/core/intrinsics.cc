@@ -40,7 +40,7 @@ namespace vm {
 // and its stash into a rooted container.
 static GcHeader *HandoutHeaderOf(const LangSlot &h) {
   if (h.type == LANG_SLOT_OBJECT) {
-    return reinterpret_cast<GcHeader *>(h.value.objVal);
+    return reinterpret_cast<GcHeader *>(h.value.ptrVal);
   }
   if (h.type == LANG_SLOT_ITERATOR) {
     return reinterpret_cast<GcHeader *>(h.value.ptrVal);

@@ -50,7 +50,6 @@
 #include "vm/vm.h"
 #include "vm/crash_dump.h"
 #include "vm/event_loop.h"
-#include "native/native_class_plugin.h"
 #include "native/exception.h"
 
 #include <chrono>
@@ -1273,10 +1272,6 @@ int main(int argc, char **argv) {
       return args.installApp ? appinstall::DoInstall(sfxSelfExe) : appinstall::DoUninstall(sfxSelfExe);
     }
 
-    // Scan native class plugins (compiler-agnostic metadata).
-    if (const char *nativeClassDir = std::getenv("AL_NATIVE_CLASS_PATH")) {
-      native::InitNativeClassPlugins(nativeClassDir);
-    }
     // Register built-in native classes (must happen before cache check and VM construction).
     native::RegisterException();
 

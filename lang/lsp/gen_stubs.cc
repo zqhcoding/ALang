@@ -114,7 +114,7 @@ LangSlot StubContainerVoidSlot(LangModuleApi *) {
   s.type = LANG_SLOT_VOID;
   return s;
 }
-int StubContainerKind(LangModuleApi *, void *) { return 0; }
+int StubContainerKind(LangModuleApi *, LangSlot) { return 0; }
 int StubContainerLen(LangModuleApi *, LangSlot) { return 0; }
 LangSlot StubContainerGet(LangModuleApi *api, LangSlot, LangSlot, uint32_t) { return StubContainerVoidSlot(api); }
 void StubContainerSet(LangModuleApi *, LangSlot, LangSlot, LangSlot, uint32_t) {}
@@ -126,46 +126,56 @@ LangSlot StubNewIteratorStub(LangModuleApi *api, void *, bool (*)(LangModuleApi 
                              void (*)(LangModuleApi *, void *)) {
   return StubContainerVoidSlot(api);
 }
-LangSlot StubMakePtr(LangModuleApi *, void *) {
-  LangSlot s{};
-  s.type = LANG_SLOT_PTR;
-  return s;
-}
 
-void StubRegisterFunction(LangModuleApi *, const char *name, LangNativeFunc, int argCount,
-                          const char *const *argNames) {
-  if (gRegistry != nullptr && name != nullptr) {
-    NativeRegistry::Func f;
-    f.name = name;
-    f.argCount = argCount;
-    if (argNames != nullptr) {
-      for (int i = 0; i < argCount; ++i) {
-        if (argNames[i] == nullptr) {
-          break;
-        }
-        f.argNames.emplace_back(argNames[i]);
-      }
-    }
-    gRegistry->funcs.push_back(std::move(f));
+void RecordFunction(const char *name, int argCount, const char *const *argNames) {
+  // A row without a name creates a function value that is stored under an
+  // attribute name of the module's choosing; it is not an export.
+  if (gRegistry == nullptr || name == nullptr || name[0] == '\0') {
+    return;
   }
+  NativeRegistry::Func f;
+  f.name = name;
+  f.argCount = argCount;
+  if (argNames != nullptr) {
+    for (int i = 0; i < argCount; ++i) {
+      if (argNames[i] == nullptr) {
+        break;
+      }
+      f.argNames.emplace_back(argNames[i]);
+    }
+  }
+  gRegistry->funcs.push_back(std::move(f));
 }
 
-LangStatus StubNewFunction(LangModuleApi *, LangNativeFunc, void *, int argCount, const char *const *argNames,
-                           LangSlot *out) {
-  StubRegisterFunction(nullptr, nullptr, nullptr, argCount, argNames);
+LangStatus StubNewFunction(LangModuleApi *, const LangFunctionReg *reg, LangSlot *out) {
   if (out != nullptr) {
     out->type = LANG_SLOT_VOID;
   }
+  if (reg == nullptr || reg->structSize < sizeof(LangFunctionReg)) {
+    return LANG_INVALID_ARG;
+  }
+  RecordFunction(reg->name, reg->argCount, reg->argNames);
   return LANG_OK;
 }
 
-void StubRegisterFunctions(LangModuleApi *api, const LangFunctionReg *regs) {
-  if (regs == nullptr) {
-    return;
+LangStatus StubRegisterFunctions(LangModuleApi *, const LangFunctionReg *regs, int *failedIndex) {
+  if (failedIndex != nullptr) {
+    *failedIndex = -1;
   }
-  for (const LangFunctionReg *reg = regs; reg->name != nullptr; ++reg) {
-    StubRegisterFunction(api, reg->name, reg->func, reg->argCount, reg->argNames);
+  if (regs == nullptr || regs[0].structSize < sizeof(LangFunctionReg)) {
+    return LANG_INVALID_ARG;
   }
+  // The first row's structSize is the stride of the table.
+  const size_t stride = regs[0].structSize;
+  for (int index = 0;; ++index) {
+    auto *reg = reinterpret_cast<const LangFunctionReg *>(reinterpret_cast<const char *>(regs) +
+                                                          static_cast<size_t>(index) * stride);
+    if (reg->name == nullptr) {
+      break;
+    }
+    RecordFunction(reg->name, reg->argCount, reg->argNames);
+  }
+  return LANG_OK;
 }
 
 // Inert domain table: every entry is null, so a module that checks an entry
@@ -180,11 +190,34 @@ const T *StubTable(LangModuleApi *) {
   return &kTable;
 }
 
+// An object slot without a backing object: a module stores the slot at
+// registration time and the inert Set accepts it.
+LangSlot StubEmptyObject(LangModuleApi *) {
+  LangSlot s{};
+  s.type = LANG_SLOT_OBJECT;
+  return s;
+}
+
 bool StubFalse(LangModuleApi *) { return false; }
+
+// The VM table of the recording api answers the shutdown probe and the two
+// script-environment reads a module performs at registration; every other
+// entry of every domain table stays null.
+const LangVmApi *StubVmTable(LangModuleApi *) {
+  static const LangVmApi kTable = [] {
+    LangVmApi table{};
+    table.structSize = sizeof(LangVmApi);
+    table.IsVmShuttingDown = StubFalse;
+    table.GetScriptArgv = StubEmptyObject;
+    table.GetScriptOpts = StubEmptyObject;
+    return table;
+  }();
+  return &kTable;
+}
 
 // No object model behind the recording api: the receiver and the module
 // namespace do not exist while signatures are recorded.
-void *StubNullContext(LangModuleApi *) { return nullptr; }
+LangSlot StubVoidContext(LangModuleApi *api) { return StubContainerVoidSlot(api); }
 
 // Populate a module API whose registration calls are recorded and whose
 // remaining entry points are inert stubs. Modules only touch these during
@@ -196,10 +229,12 @@ void PopulateRecordingApi(LangModuleApi *api) {
   api->structSize = sizeof(LangModuleApi);
   api->RegisterFunctions = StubRegisterFunctions;
   api->NewFunction = StubNewFunction;
-  api->Coro = StubTable<LangCoroApi>;
-  api->Debug = StubTable<LangDebugApi>;
-  api->Vm = StubTable<LangVmApi>;
-  api->Loop = StubTable<LangLoopApi>;
+  api->coro = StubTable<LangCoroApi>(api);
+  api->debug = StubTable<LangDebugApi>(api);
+  api->loop = StubTable<LangLoopApi>(api);
+  api->vm = StubVmTable(api);
+  api->object = StubTable<LangObjectApi>(api);
+  api->policy = StubTable<LangPolicyApi>(api);
   api->MakeInt = StubMakeInt;
   api->MakeFloat = StubMakeFloat;
   api->MakeBool = StubMakeBool;
@@ -215,11 +250,9 @@ void PopulateRecordingApi(LangModuleApi *api) {
   api->Iter = StubContainerIter;
   api->Next = StubContainerNext;
   api->NewIterator = StubNewIteratorStub;
-  api->MakePtr = StubMakePtr;
   api->MakeBytes = nullptr;  // never needed at registration time
-  api->IsVmShuttingDown = StubFalse;
-  api->Receiver = StubNullContext;
-  api->Module = StubNullContext;
+  api->Receiver = StubVoidContext;
+  api->Module = StubVoidContext;
 }
 
 cJSON *RegistryToJson(const std::string &moduleName, const NativeRegistry &reg) {

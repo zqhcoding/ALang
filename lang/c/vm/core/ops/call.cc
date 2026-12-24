@@ -469,7 +469,7 @@ void VM::InstDoCallKw(ssize_t offset) {
   }
 
   // Handle native function call with keyword args (parameter names must have
-  // been registered via RegisterFunction). Absent optional params are filled
+  // been registered with parameter names). Absent optional params are filled
   // with Void slots so the native can detect them by type/argc.
   if (funcSlot.Type() == SlotNativeFunc) {
     auto *nativeFuncExt = funcSlot.GetNativeFunc();
@@ -2001,6 +2001,12 @@ void VM::InstCallMethod(ssize_t offset) {
       if (found != nullptr) {
         foundAttr = *found;
       }
+    }
+    // A native method bound to the class of the instance dispatches like a
+    // native function stored on the instance. The lookup yields nothing
+    // while an ALang method of the class chain carries the name.
+    if (foundAttr.Type() == SlotInvalid) {
+      foundAttr = FindBoundNativeMethod(obj, methodId);
     }
     if (foundAttr.Type() != SlotInvalid && (foundAttr.Type() == SlotClass || foundAttr.Type() == SlotNativeClass)) {
       Slot classSlot = foundAttr;
@@ -3753,6 +3759,11 @@ void VM::InstCallMethodKw(ssize_t offset) {
     if (foundAttr != nullptr) {
       callableSlot = WeakAttrOn(obj, methodId) ? WeakAttrUnwrap(*foundAttr) : *foundAttr;
     }
+  }
+  // A native method bound to the class of the instance dispatches like a
+  // native function attribute (the declared class methods were checked first).
+  if (callableSlot.Type() == SlotInvalid) {
+    callableSlot = FindBoundNativeMethod(obj, methodId);
   }
   if (callableSlot.Type() == SlotNativeFunc) {
     // Native function attribute (e.g. module.func(...)). Reorders kw args

@@ -75,8 +75,8 @@ bool StartBackend(LangModuleApi *api) {
     // The resize hook is best-effort registration: an older VM without the
     // API entry simply never forwards resize records (the signal stays
     // enable-able but unreachable, same as an unknown name).
-    if (api != nullptr && api->Vm(api)->SetWindowResizeHook != nullptr) {
-      api->Vm(api)->SetWindowResizeHook(api, OnWindowResizeEvent, nullptr);
+    if (api != nullptr && api->vm->SetWindowResizeHook != nullptr) {
+      api->vm->SetWindowResizeHook(api, OnWindowResizeEvent, nullptr);
     }
   });
   return true;

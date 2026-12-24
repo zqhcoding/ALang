@@ -1,3 +1,4 @@
+#include "posix_compat.h"
 #include "fs_context.h"
 #include "fs_watch.h"
 #include "lang_module.h"

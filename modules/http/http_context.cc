@@ -33,7 +33,7 @@ void HttpContextFree(HttpContext *ctx) {
   // callback pointing at freed memory on the event loop.
   if (ctx->timerHandle != nullptr && ctx->langApi != nullptr) {
     auto *api = static_cast<LangModuleApi *>(ctx->langApi);
-    api->Loop(api)->Close(api, ctx->timerHandle.exchange(nullptr));
+    api->loop->Close(api, ctx->timerHandle.exchange(nullptr));
   }
   // Revoke staged early wakes carrying this context before the free: a
   // completion staged while the coroutine was RUNNING mid-native (the
@@ -46,7 +46,7 @@ void HttpContextFree(HttpContext *ctx) {
   if (ctx->langCoro != nullptr && ctx->langApi != nullptr) {
     auto *api = static_cast<LangModuleApi *>(ctx->langApi);
     {
-      api->Coro(api)->CancelWake(api, ctx->langCoro, ctx);
+      api->coro->CancelWake(api, ctx->langCoro, ctx);
     }
   }
   ctx->langCoro = nullptr;

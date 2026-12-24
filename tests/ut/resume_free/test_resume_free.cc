@@ -185,8 +185,9 @@ void *StubFrame(LangModuleApi *api) {
   return nullptr;
 }
 
-const LangCoroApi *StubCoro(LangModuleApi *api) {
-  (void)api;
+// Coroutine table of the stub: the frame and resume-context readers the
+// resume branches use; the park and wake entries stay null.
+const LangCoroApi *StubCoro() {
   static const LangCoroApi kCoroApi = {
     sizeof(LangCoroApi), StubFrame, StubResumeContext, nullptr, nullptr, nullptr, nullptr,
   };
@@ -196,10 +197,7 @@ const LangCoroApi *StubCoro(LangModuleApi *api) {
 // The stub has no object model, so there is no receiver either: the resume
 // branches deregister their context attributes through it, and the stub's
 // attribute writer tolerates a null object.
-void *StubReceiver(LangModuleApi *api) {
-  (void)api;
-  return nullptr;
-}
+LangSlot StubReceiver(LangModuleApi *api) { return api->MakeVoid(api); }
 
 // The stub has no object model, so no binding ever exists under any tag:
 // Wrap accepts (the pty bind path stores through the stub's attribute
@@ -232,11 +230,36 @@ LangStatus StubRemoveWrap(LangModuleApi *api, LangSlot obj, uint64_t tag, void *
   return LANG_TYPE_ERROR;
 }
 
-const LangVmApi *StubVm(LangModuleApi *api) {
+// Object table of the stub: the native-data entries; the class-binding
+// entries stay null.
+const LangObjectApi *StubObject() {
+  static const LangObjectApi kObjectApi = {
+    sizeof(LangObjectApi), StubWrap, StubUnwrap, StubRemoveWrap, nullptr, nullptr,
+  };
+  return &kObjectApi;
+}
+
+bool StubIsVmShuttingDown(LangModuleApi *api) {
   (void)api;
+  return false;
+}
+
+// VM table of the stub: the native-wait pair and the shutdown probe.
+const LangVmApi *StubVm() {
   static const LangVmApi kVmApi = {
-    sizeof(LangVmApi),   nullptr,           nullptr, nullptr,  nullptr,    nullptr,        nullptr,
-    StubBeginNativeWait, StubEndNativeWait, nullptr, StubWrap, StubUnwrap, StubRemoveWrap,
+    sizeof(LangVmApi),
+    nullptr,
+    nullptr,
+    nullptr,
+    nullptr,
+    nullptr,
+    nullptr,
+    StubBeginNativeWait,
+    StubEndNativeWait,
+    nullptr,
+    StubIsVmShuttingDown,
+    nullptr,
+    nullptr,
   };
   return &kVmApi;
 }
@@ -263,9 +286,10 @@ LangModuleApi *MakeStubApi() {
   api->Get = StubGet;
   api->RaiseError = StubRaiseError;
   api->PendingError = StubPendingError;
-  api->Coro = StubCoro;
-  api->Vm = StubVm;
   api->Receiver = StubReceiver;
+  api->coro = StubCoro();
+  api->vm = StubVm();
+  api->object = StubObject();
   return api;
 }
 

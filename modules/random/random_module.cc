@@ -2,16 +2,20 @@
 #include "lang_module.h"
 
 static const LangFunctionReg kRandomFunctions[] = {
-  {"seed", RandomSeed, nullptr, -1, nullptr},    {"int", RandomInt, nullptr, 2, nullptr},
-  {"float", RandomFloat, nullptr, 0, nullptr},   {"bytes", RandomBytes, nullptr, 1, nullptr},
-  {"choice", RandomChoice, nullptr, 1, nullptr}, {"shuffle", RandomShuffle, nullptr, 1, nullptr},
-  {nullptr, nullptr, nullptr, 0, nullptr},
+  LANG_FUNC("seed", RandomSeed, nullptr, -1, nullptr),
+  LANG_FUNC("int", RandomInt, nullptr, 2, nullptr),
+  LANG_FUNC("float", RandomFloat, nullptr, 0, nullptr),
+  LANG_FUNC("bytes", RandomBytes, nullptr, 1, nullptr),
+  LANG_FUNC("choice", RandomChoice, nullptr, 1, nullptr),
+  LANG_FUNC("shuffle", RandomShuffle, nullptr, 1, nullptr),
+  LANG_FUNC_END,
 };
 
-AL_API int LangModuleInit(LangModuleApi *api) {
-  if (api->version != LANG_MODULE_API_VERSION) {
-    return -1;
+static int ModuleInit(LangModuleApi *api) {
+  if (LANG_REGISTER_FUNCTIONS(api, kRandomFunctions)) {
+    return 1;
   }
-  api->RegisterFunctions(api, kRandomFunctions);
   return 0;
 }
+
+LANG_MODULE_ENTRY(ModuleInit);

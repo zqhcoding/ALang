@@ -127,11 +127,16 @@ the independent verifier is the audit side (审计方), the implementation owner
   call-scope sweep; internal native values (message assembly, paths, error text) use `std::string`, and throw paths free
   message buffers before throwing or assemble as `std::string` and convert at the throw boundary (consumption routes:
   SPEC §22.6).
-- `lang/api/lang_module.h` is the native module ABI header and its core table is frozen: new capability = flags +
-  length-prefixed option structs first, then an append to a domain table (`LangCoroApi`, `LangVmApi`, `LangDebugApi`,
-  `LangLoopApi`); never a core-table entry, never a signature/semantics change. Every header edit is a functional ABI
-  change — the migration checklist (commit body, SPEC §22 sync in both languages, module and `lang/lsp/gen_stubs.cc`
-  migration) is in `docs/agents/architecture.md`.
+- `lang/api/lang_module.h` is the native module ABI header: valid C11, shared by the VM and every module, and both
+  are built from the same revision. Its growth rules: an entry is appended at the end of its table and is never
+  inserted, reordered, removed or changed; a new domain table is one pointer member appended at the end of
+  `LangModuleApi`; every struct crossing the module boundary starts with `structSize` and grows by appending
+  fields; `LangSlot` keeps its size, and a new value kind is a new type code whose payload fits the existing
+  union. The core struct holds the entries every module uses; scenario-specific entries belong to a domain table
+  (`coro`, `loop`, `debug`, `vm`, `object`, `policy`). Every fallible entry returns `LangStatus`, and no entry lets
+  a C++ exception cross the module boundary. Every header edit migrates every in-tree module, the test native
+  modules and `lang/lsp/gen_stubs.cc` together with the header, and updates SPEC §22 in both languages in the same
+  commit. Document an entry's contract in the header next to the entry (details in `docs/agents/architecture.md`).
 
 ## Build / Test / Benchmark Commands
 

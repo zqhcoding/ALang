@@ -801,39 +801,6 @@ function RunTestRound {
         Write-Host "Running tests in: $category"
         Write-Host "-----------------------------------------"
 
-        # Build native class plugins before native tests
-        if ($category -eq "native") {
-            Write-Host "  Building native class plugins ..."
-            $nativeBuildDir = Join-Path $scriptDir "native\build"
-            New-Item -ItemType Directory -Path $nativeBuildDir -Force | Out-Null
-            Push-Location $nativeBuildDir
-            try {
-                $cmakeGen = @()
-                $vsPath = Find-VisualStudio
-                if ($vsPath) {
-                    $cmakeGen = Get-VsGeneratorArgs $vsPath
-                }
-                cmake "$scriptDir\native" @cmakeGen -DCMAKE_BUILD_TYPE=Release 2>&1 | Select-Object -Last 5
-                if ($LASTEXITCODE -eq 0) {
-                    cmake --build . --config Release 2>&1 | Select-Object -Last 5
-                }
-            } finally {
-                Pop-Location
-            }
-            $dllPaths = @(
-                (Join-Path $nativeBuildDir "Release\Counter_1.dll"),
-                (Join-Path $nativeBuildDir "x64\Release\Counter_1.dll"),
-                (Join-Path $scriptDir "native\Release\Counter_1.dll")
-            )
-            foreach ($dp in $dllPaths) {
-                if (Test-Path $dp) {
-                    Copy-Item $dp "$scriptDir\native\Counter_1.dll" -Force
-                    break
-                }
-            }
-            $env:AL_NATIVE_CLASS_PATH = "$scriptDir\native"
-        }
-
         # Build native module .dll before native_module tests
         if ($category -eq "native_module") {
             Write-Host "  Building native module plugins ..."
@@ -870,14 +837,6 @@ function RunTestRound {
         }
         Write-Host ""
 
-        # Clean up native artifacts
-        if ($category -eq "native") {
-            Remove-Item Env:\AL_NATIVE_CLASS_PATH -ErrorAction SilentlyContinue
-            Remove-Item "$scriptDir\native\Counter_1.dll" -Force -ErrorAction SilentlyContinue
-            Remove-Item "$scriptDir\native\Release" -Recurse -Force -ErrorAction SilentlyContinue
-            $nativeBuildDir = Join-Path $scriptDir "native\build"
-            if (Test-Path $nativeBuildDir) { Remove-Item $nativeBuildDir -Recurse -Force -ErrorAction SilentlyContinue }
-        }
         if ($category -eq "native_module") {
             Remove-Item "$scriptDir\native_module\*.dll" -Force -ErrorAction SilentlyContinue
             Remove-Item "$scriptDir\native_module\*.exp" -Force -ErrorAction SilentlyContinue

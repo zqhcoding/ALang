@@ -665,7 +665,7 @@ JVal BuildJVal(LangModuleApi *api, LangSlot *slot, size_t depth) {
       v.s = slot->value.strVal != nullptr ? slot->value.strVal : "";
       return v;
     case LANG_SLOT_OBJECT: {
-      int kind = api->ContainerKind(api, slot->value.objVal);
+      int kind = api->ContainerKind(api, *slot);
       if (kind == 2) {
         v.kind = JVal::Obj;
         JBuildCtx ctx{api, &v, depth + 1};
@@ -885,7 +885,7 @@ std::vector<PathSeg> ParsePathSlot(LangModuleApi *api, const LangSlot *slot, boo
     *errMsg = "path must be a list";
     return segs;
   }
-  int kind = api->ContainerKind(api, slot->value.objVal);
+  int kind = api->ContainerKind(api, *slot);
   if (kind != 1) {
     *failed = true;
     *errMsg = "path must be a list";
@@ -1157,7 +1157,7 @@ bool CheckListArg(LangModuleApi *api, const LangSlot *args, int argc, int index,
     RaiseErr(api, "TypeError", (std::string(fn) + ": " + name + " must be a list").c_str());
     return false;
   }
-  int kind = api->ContainerKind(api, args[index].value.objVal);
+  int kind = api->ContainerKind(api, args[index]);
   if (kind != 1) {
     RaiseErr(api, "TypeError", (std::string(fn) + ": " + name + " must be a list").c_str());
     return false;
@@ -1284,7 +1284,7 @@ void EditElemCb(LangModuleApi *api, LangSlot *elem, void *userCtx) {
   if (c->failed) {
     return;
   }
-  if (elem->type != LANG_SLOT_OBJECT || c->api->ContainerKind(c->api, elem->value.objVal) != LANG_CONTAINER_DICT) {
+  if (elem->type != LANG_SLOT_OBJECT || c->api->ContainerKind(c->api, *elem) != LANG_CONTAINER_DICT) {
     c->failed = true;
     c->errMsg = "each edit must be a dict with start/end/text";
     return;
@@ -1375,7 +1375,7 @@ LangSlot JsonModify(LangModuleApi *api, void *data, const LangSlot *args, int ar
     if (c->failed) {
       break;
     }
-    if (elem->type != LANG_SLOT_OBJECT || (c->api->ContainerKind(c->api, elem->value.objVal) != LANG_CONTAINER_DICT)) {
+    if (elem->type != LANG_SLOT_OBJECT || (c->api->ContainerKind(c->api, *elem) != LANG_CONTAINER_DICT)) {
       c->failed = true;
       c->errMsg = "each op must be a dict";
       break;

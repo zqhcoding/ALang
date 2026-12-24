@@ -1131,8 +1131,8 @@ void VM::GateNativeCall(const NativeFuncExt *ext, const LangSlot *langArgs, int 
     (ext->capModule == "pty" && ext->capFunc == "spawn") || (ext->capModule == "os" && ext->capFunc == "spawn");
   for (int i = 0; i < argc; ++i) {
     const LangSlot &s = langArgs[i];
-    if (isArgvSpawn && i == 0 && s.type == LANG_SLOT_OBJECT && s.value.objVal != nullptr) {
-      auto *obj = static_cast<Object *>(s.value.objVal);
+    if (isArgvSpawn && i == 0 && s.type == LANG_SLOT_OBJECT && s.value.ptrVal != nullptr) {
+      auto *obj = static_cast<Object *>(s.value.ptrVal);
       if (obj->listData != nullptr) {
         ContainerGuard containerGuard(*this);
         obj->listData->FlushIntElements();
@@ -1149,8 +1149,8 @@ void VM::GateNativeCall(const NativeFuncExt *ext, const LangSlot *langArgs, int 
         continue;
       }
     }
-    if (isWatch && s.type == LANG_SLOT_OBJECT && s.value.objVal != nullptr) {
-      auto *obj = static_cast<Object *>(s.value.objVal);
+    if (isWatch && s.type == LANG_SLOT_OBJECT && s.value.ptrVal != nullptr) {
+      auto *obj = static_cast<Object *>(s.value.ptrVal);
       if (obj->listData != nullptr) {
         ContainerGuard containerGuard(*this);
         obj->listData->FlushIntElements();

@@ -5,7 +5,7 @@
 #include <winsock2.h>
 #endif
 
-// Named parameters for socket client functions. Registered via RegisterFunction
+// Named parameters for socket client functions. Registered with parameter names
 // so callers can pass timeouts as keyword arguments.
 static const char *const kSocketTcpListenArgNames[] = {"host", "port", "manual"};
 static const char *const kSocketTcpAcceptArgNames[] = {"listener", "timeout"};
@@ -15,43 +15,32 @@ static const char *const kSocketTcpRecvBytesArgNames[] = {"conn", "maxBytes", "t
 static const char *const kSocketUdpRecvFromArgNames[] = {"handle", "timeout"};
 
 static const LangFunctionReg kSocketFunctions[] = {
-  {"dnsResolve", (LangNativeFunc)SocketDnsResolve, nullptr, 1, nullptr},
-  {"tcpListen", (LangNativeFunc)SocketTcpListen, nullptr, 3, kSocketTcpListenArgNames},
-  {"tcpAccept", (LangNativeFunc)SocketTcpAccept, nullptr, 2, kSocketTcpAcceptArgNames},
-  {"tcpConnect", (LangNativeFunc)SocketTcpConnect, nullptr, 3, kSocketTcpConnectArgNames},
-  {"tcpSend", (LangNativeFunc)SocketTcpSend, nullptr, 2, nullptr},
-  {"tcpRecv", (LangNativeFunc)SocketTcpRecv, nullptr, 2, kSocketTcpRecvArgNames},
-  {"tcpRecvBytes", (LangNativeFunc)SocketTcpRecvBytes, nullptr, 3, kSocketTcpRecvBytesArgNames},
-  {"tcpClose", (LangNativeFunc)SocketTcpClose, nullptr, 1, nullptr},
-  {"udpBind", (LangNativeFunc)SocketUdpBind, nullptr, 2, nullptr},
-  {"udpSendTo", (LangNativeFunc)SocketUdpSendto, nullptr, 4, nullptr},
-  {"udpRecvFrom", (LangNativeFunc)SocketUdpRecvfrom, nullptr, 2, kSocketUdpRecvFromArgNames},
-  {"udpClose", (LangNativeFunc)SocketUdpClose, nullptr, 1, nullptr},
-  {nullptr, nullptr, nullptr, 0, nullptr},
+  LANG_FUNC("dnsResolve", (LangNativeFunc)SocketDnsResolve, nullptr, 1, nullptr),
+  LANG_FUNC("tcpListen", (LangNativeFunc)SocketTcpListen, nullptr, 3, kSocketTcpListenArgNames),
+  LANG_FUNC("tcpAccept", (LangNativeFunc)SocketTcpAccept, nullptr, 2, kSocketTcpAcceptArgNames),
+  LANG_FUNC("tcpConnect", (LangNativeFunc)SocketTcpConnect, nullptr, 3, kSocketTcpConnectArgNames),
+  LANG_FUNC("tcpSend", (LangNativeFunc)SocketTcpSend, nullptr, 2, nullptr),
+  LANG_FUNC("tcpRecv", (LangNativeFunc)SocketTcpRecv, nullptr, 2, kSocketTcpRecvArgNames),
+  LANG_FUNC("tcpRecvBytes", (LangNativeFunc)SocketTcpRecvBytes, nullptr, 3, kSocketTcpRecvBytesArgNames),
+  LANG_FUNC("tcpClose", (LangNativeFunc)SocketTcpClose, nullptr, 1, nullptr),
+  LANG_FUNC("udpBind", (LangNativeFunc)SocketUdpBind, nullptr, 2, nullptr),
+  LANG_FUNC("udpSendTo", (LangNativeFunc)SocketUdpSendto, nullptr, 4, nullptr),
+  LANG_FUNC("udpRecvFrom", (LangNativeFunc)SocketUdpRecvfrom, nullptr, 2, kSocketUdpRecvFromArgNames),
+  LANG_FUNC("udpClose", (LangNativeFunc)SocketUdpClose, nullptr, 1, nullptr),
+  LANG_FUNC_END,
 };
 
-AL_API int LangModuleInit(LangModuleApi *api) {
+static int ModuleInit(LangModuleApi *api) {
 #ifdef _WIN32
   WSADATA wsaData;
   WSAStartup(MAKEWORD(2, 2), &wsaData);
 #endif
 
-  if (api->version != LANG_MODULE_API_VERSION) {
-    return -1;
-  }
-
-  // Domain-table readiness: this module reads the VM environment table
-  // (Wrap/Unwrap). A VM built against an older header has a shorter table;
-  // refuse to load instead of reading entries it never set.
-  if (!LangTableReady(api->Vm(api), sizeof(LangVmApi))) {
+  if (LANG_REGISTER_FUNCTIONS(api, kSocketFunctions)) {
     return 1;
   }
-
-  if (!LangTableReady(api->Coro(api), sizeof(LangCoroApi))) {
-    return 1;
-  }
-
-  api->RegisterFunctions(api, kSocketFunctions);
 
   return 0;
 }
+
+LANG_MODULE_ENTRY(ModuleInit);

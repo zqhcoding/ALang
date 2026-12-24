@@ -149,7 +149,7 @@ struct NativeFuncExt {
   void *api;     // LangModuleApi* (was ext.nativeExt_.api_)
   void *data;    // Context pointer bound at registration, handed to the function
   int argCount;  // (was ext.nativeExt_.argCount_)
-  // Parameter names in declaration order, set via RegisterFunction. Empty when
+  // Parameter names in declaration order, copied from the registration row. Empty when
   // the native was registered without names - keyword-arg calls then fail.
   std::vector<std::string> argNames;
   // Capability-gate identity: the owning module namespace and the registered

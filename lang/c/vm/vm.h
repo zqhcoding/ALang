@@ -1652,6 +1652,18 @@ class VM {
   const std::vector<std::string> &GetScriptOpts() const { return scriptOpts_; }
   // Public read-only access to the module registry (for sys.modules())
   const std::unordered_map<std::string, size_t> &GetModuleRegistry() const { return moduleRegistry_; }
+  // Namespace object of an initialized source or precompiled module, or
+  // nullptr while the VM has not finished loading it. The cache is written
+  // when a module body frame retires, hence the import lock.
+  Object *LoadedModuleNamespace(const std::string &moduleName) {
+    std::lock_guard<std::mutex> lock(moduleImportMutex_);
+    auto it = moduleRegistry_.find(moduleName);
+    if (it == moduleRegistry_.end()) {
+      return nullptr;
+    }
+    auto cached = moduleCache_.find(it->second);
+    return cached != moduleCache_.end() ? cached->second.GetObject() : nullptr;
+  }
   // Public read-only access to native module cache (for sys.modules())
   const std::unordered_map<std::string, NativeModuleEntry> &GetNativeModuleCache() const { return nativeModuleCache_; }
   // Shared loader behind InstImportNativeModule: cache-hit returns the
@@ -1659,11 +1671,44 @@ class VM {
   // namespace pointer; throws ImportError on failure.
   Object *EnsureNativeModuleLoaded(const std::string &moduleName);
   // Public wrapper around the private CallNative for module-api helpers
-  // (e.g. GetExport plus Call bridges into another native module's function).
+  // (e.g. Import plus Call reaches a function of another native module).
   Slot CallNativePublic(LangNativeFunc nativeFunc, LangModuleApi *apiStruct, void *data, LangSlot *langArgs, int argc,
                         bool *yielded) {
     return CallNative(nativeFunc, apiStruct, data, langArgs, argc, yielded);
   }
+  // Value of one declared argument default of a function. The module API's
+  // keyword-call path fills the parameters an ALang callee leaves unfilled
+  // with it.
+  Slot DefaultArgumentValue(const Constant &cons) { return ConvertConstType(cons); }
+  // Parameter names of a compiled function, for the module API's keyword-call path.
+  const std::vector<std::string> &FunctionArgNames(size_t codeIndex) const { return codes_[codeIndex].argNames; }
+  // Declared default of one parameter of a compiled function. Returns false
+  // and leaves value untouched when the parameter has no default.
+  bool FunctionArgDefault(size_t codeIndex, size_t paramIndex, Slot &value) {
+    if (paramIndex >= codes_[codeIndex].argDefaults.size()) {
+      return false;
+    }
+    const Constant &def = codes_[codeIndex].argDefaults[paramIndex];
+    if (!HasArgDefault(def)) {
+      return false;
+    }
+    value = ConvertConstType(def);
+    return true;
+  }
+  // Native bindings on ALang classes (the BindMethod and BindConstructor
+  // entries of the module API). The class value is identified by its code
+  // index; value is the native function value built from the registration
+  // row. LANG_INVALID_ARG when the class already has an ALang method of that
+  // name, or already carries a binding under it.
+  LangStatus BindNativeMethod(size_t classCodeIndex, const std::string &name, uint32_t methodId, Slot value);
+  LangStatus BindNativeConstructor(size_t classCodeIndex, Slot value);
+  // Runs the constructors bound to the class chain of a freshly built
+  // instance, base classes first, with the construction arguments.
+  void RunNativeConstructors(Object *obj, size_t classCodeIndex, const Slot *args, size_t argc);
+  // Callback registration of the module API's OnShutdown entry. The
+  // callbacks run once, last registered first, when the VM shuts down.
+  void AddShutdownCallback(LangModuleApi *api, void (*cb)(LangModuleApi *api, void *ctx), void *ctx);
+  void RunShutdownCallbacks();
   // Consume the api state's pending error report and raise the equivalent
   // typed exception (className, message, ext attrs; SystemExit stays
   // uncatchable under the capability gate) inside the VM's own frames at
@@ -2656,6 +2701,36 @@ class VM {
   };
   std::unordered_map<std::string, size_t> nativeClassIndex_;
   std::vector<NativeClassEntry> nativeClasses_;
+
+  // Native bindings on ALang classes made through the module API, guarded by
+  // the container lock. Methods are keyed by class code index and interned
+  // method-name id; each class holds at most one constructor.
+  std::unordered_map<uint64_t, Slot> nativeClassMethods_;
+  std::unordered_map<size_t, Slot> nativeClassConstructors_;
+  // Set by the first binding: construction and method dispatch skip the
+  // binding lookups while no class carries one.
+  std::atomic<bool> nativeClassBindings_{false};
+  // Native method bound under methodId on the class chain of a class code
+  // index (the class itself, then its cached base classes); nullptr when
+  // none is bound.
+  const Slot *FindNativeClassMethod(size_t classCodeIndex, uint32_t methodId);
+  // Native method bound to the class chain of an object, or an invalid slot
+  // when the class method table has the name or no binding exists.
+  Slot FindBoundNativeMethod(Object *obj, uint32_t methodId);
+  // Calls a bound native function on a receiver with positional arguments.
+  void CallNativeBound(const Slot &nativeValue, Object *receiver, const Slot *args, size_t argc);
+
+  // Shutdown callbacks of the module API's OnShutdown entry, in
+  // registration order. shutdownMutex_ guards the list; the flag makes the
+  // run idempotent across the destructor and the exit-time release path.
+  struct ModuleShutdownCallback {
+    LangModuleApi *api;
+    void (*cb)(LangModuleApi *api, void *ctx);
+    void *ctx;
+  };
+  std::mutex shutdownMutex_;
+  std::vector<ModuleShutdownCallback> shutdownCallbacks_;
+  bool shutdownCallbacksRun_ = false;
 
   parser::ModuleLoader nativeModuleLoader_;
   GcStringPool stringPool_;

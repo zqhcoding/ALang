@@ -1,7 +1,7 @@
+#include "posix_compat.h"
 #include "../common/blocking_queue.h"
 #include "../common/coro_completion.h"
 #include "http_hv.h"
-
 #include <hv/hlog.h>
 #include <hv/HttpClient.h>
 #include <hv/HttpMessage.h>
@@ -11,7 +11,6 @@
 #include <hv/hurl.h>
 #include <hv/hssl.h>
 #include <hv/hsocket.h>
-
 // The vendored libhv is built with the OpenSSL backend (modules/http
 // CMakeLists forces WITH_OPENSSL), so an hssl_ctx_t is an SSL_CTX*. The
 // module links OpenSSL::SSL directly and reaches through to the context's
@@ -19,7 +18,6 @@
 // certificate chain but never compares it against the host the URL names.
 #include <openssl/ssl.h>
 #include <openssl/x509v3.h>
-
 #include <algorithm>
 #include <cctype>
 #include <cstdlib>
@@ -28,7 +26,6 @@
 #include <cerrno>
 #include <cstdio>
 #include <list>
-
 #ifdef _WIN32
 #include <winsock2.h>
 #include <ws2tcpip.h>
@@ -46,29 +43,20 @@
 #include <map>
 #include <chrono>
 #include <thread>
-
-static LangSlot ObjSlot(void *obj) {
-  LangSlot s{};
-  s.type = LANG_SLOT_OBJECT;
-  s.value.objVal = obj;
-  return s;
-}
-
 static LangSlot NewFn(LangModuleApi *api, LangNativeFunc func, void *data, int argCount, const char *const *argNames) {
   LangSlot out = api->MakeVoid(api);
-  if (api->NewFunction(api, func, data, argCount, argNames, &out) != LANG_OK) {
+  LangFunctionReg reg = LANG_FUNC("", func, data, argCount, argNames);
+  if (api->NewFunction(api, &reg, &out) != LANG_OK) {
     return api->MakeVoid(api);
   }
   return out;
 }
-
 struct HttpMarshalCtx {
   LangModuleApi *api;
   HttpHvCallback userCb;
   void *userCtx;
   HttpHvResult *result;
 };
-
 // Pending-marshal registry. The worker thread posts an HttpMarshalCtx to the
 // event loop and a callback on the VM thread consumes it. When the process
 // shuts down (or the waiting coroutine was resumed by another path, e.g. a
@@ -81,14 +69,12 @@ struct HttpMarshalCtx {
 // accepted, same rationale as the unreleased dlopen handles.
 static std::mutex g_pendingMarshalMutex;
 static std::vector<HttpMarshalCtx *> g_pendingMarshals;
-
 // One-shot request worker handles. HttpHvDoAsync no longer detaches: the
 // shutdown sweep joins every worker (bounded by libhv request timeouts) so an
 // in-flight request at exit no longer leaks its task and partially built
 // result. Handles are deleted by the sweep.
 static std::mutex g_workerMutex;
 static std::vector<std::thread *> g_httpWorkers;
-
 static void HttpMarshalCallback(LangModuleApi *, void *ctx) {
   auto *m = (HttpMarshalCtx *)ctx;
   {
@@ -110,7 +96,6 @@ static void HttpMarshalCallback(LangModuleApi *, void *ctx) {
   }
   delete m;
 }
-
 LangSlot HttpHvPendingMarshalSweep(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   (void)args;
   (void)argc;
@@ -142,14 +127,12 @@ LangSlot HttpHvPendingMarshalSweep(LangModuleApi *api, void *data, const LangSlo
   g_pendingMarshals.clear();
   return api->MakeVoid(api);
 }
-
 // Register the namespace __finalize that sweeps unconsumed marshal ctxs at VM
 // shutdown. Called once from module init.
 void HttpHvRegisterShutdownSweep(LangModuleApi *api) {
-  api->Set(api, ObjSlot(api->Receiver(api)), api->MakeString(api, "__finalize", strlen("__finalize")),
+  api->Set(api, api->Receiver(api), api->MakeString(api, "__finalize", strlen("__finalize")),
            NewFn(api, HttpHvPendingMarshalSweep, nullptr, 0, nullptr), LANG_SET_PUT);
 }
-
 void HttpHvResultFree(HttpHvResult *result) {
   if (result == nullptr) {
     return;
@@ -170,7 +153,6 @@ void HttpHvResultFree(HttpHvResult *result) {
   }
   free(result);
 }
-
 struct HttpRequestTask {
   std::string method;
   std::string url;
@@ -187,9 +169,7 @@ struct HttpRequestTask {
   // VM and must not touch the api struct or the event loop once set.
   bool (*isShuttingDown)(LangModuleApi *) = nullptr;
 };
-
 static void HttpDoRequestSync(HttpRequestTask *task);
-
 #ifdef _WIN32
 // Fresh nonblocking-connect probe, failure path only. libhv collapses every
 // Windows connect failure detected in ConnectFDTimeout into -1: its
@@ -256,7 +236,6 @@ static bool ProbeConnectRefused(const std::string &host, int port) {
   return refused;
 }
 #endif
-
 // Classify a transport failure for the module's typed exceptions
 // (TimeoutError / DnsError / ConnectionRefusedError / OSError). The
 // DNS pre-check runs only on the failure path (zero cost on success).
@@ -325,7 +304,6 @@ static void HttpHvClassifyFailure(int ret, const std::string &url, int *errClass
   *errClass = (ret == -ECONNREFUSED) ? kHttpErrRefused : kHttpErrOther;
 #endif
 }
-
 // Pin the URL host's identity into the context's X509 verify parameters so
 // the handshake rejects a certificate whose subject does not match the host
 // the caller asked for (chain validation alone accepts any trusted cert,
@@ -350,7 +328,6 @@ static bool HttpHvPinHostIdentity(hssl_ctx_t ctx, const std::string &host) {
   return (isIp ? X509_VERIFY_PARAM_set1_ip_asc(param, host.c_str())
                : X509_VERIFY_PARAM_set1_host(param, host.c_str(), host.size())) == 1;
 }
-
 // Per-host client contexts for the default verify-on path. The module-global
 // context is shared across requests to different hosts, so a pinned host
 // identity cannot live there; each host gets its own context whose verify
@@ -360,7 +337,6 @@ static bool HttpHvPinHostIdentity(hssl_ctx_t ctx, const std::string &host) {
 static std::mutex g_hostCtxMutex;
 static std::list<std::pair<std::string, hssl_ctx_t>> g_hostCtxs;
 static const size_t kMaxHostCtxs = 8;
-
 static hssl_ctx_t HttpHvHostContext(const std::string &host) {
   std::string key(host);
   std::transform(key.begin(), key.end(), key.begin(), [](unsigned char c) { return (char)std::tolower(c); });
@@ -396,7 +372,6 @@ static hssl_ctx_t HttpHvHostContext(const std::string &host) {
   }
   return ctx;
 }
-
 // A dedicated per-request TLS context could not be created with the requested
 // verification (caBundle failed to load, context allocation failed, host
 // identity could not be pinned). Deliver a TLS-classified failure without
@@ -414,7 +389,6 @@ static HttpHvResult *HttpHvTlsSetupFailureResult(const std::string &host, int po
   result->errPort = port;
   return result;
 }
-
 const char *HttpHvCanonicalMethod(const char *method) {
   if (method == nullptr || method[0] == '\0') {
     return nullptr;
@@ -434,7 +408,6 @@ const char *HttpHvCanonicalMethod(const char *method) {
   }
   return http_method_str(m);
 }
-
 // Marshal a completed transport result back to the coroutine. When the VM
 // already began destruction the pending marshal stays in the registry for the
 // shutdown sweep to free, and nothing is posted into the freed event loop.
@@ -446,16 +419,13 @@ static void HttpDeliverResult(HttpRequestTask *task, HttpHvResult *result) {
   }
   if (task->isShuttingDown == nullptr || !task->isShuttingDown(task->api)) {
     hlogd("[HttpHv] worker: posting result to event loop");
-    task->api->Loop(task->api)->Post(task->api, HttpMarshalCallback, marshal);
+    task->api->loop->Post(task->api, HttpMarshalCallback, marshal);
   }
 }
-
 static void HttpDoRequestSyncThunk(void *ctx) { HttpDoRequestSync(static_cast<HttpRequestTask *>(ctx)); }
-
 static void HttpDoRequestSync(HttpRequestTask *task) {
   hlogd("[HttpHv] worker: %s %s timeout=%dms connectTimeout=%dms", task->method.c_str(), task->url.c_str(),
         (int)(task->timeoutSec * 1000), (int)(task->connectTimeoutSec * 1000));
-
   // The method must resolve to a spelling the request line can carry. The
   // module validates the name before dispatch; an unknown name here is a hard
   // failure instead of a silently rewritten GET.
@@ -469,7 +439,6 @@ static void HttpDoRequestSync(HttpRequestTask *task) {
     delete task;
     return;
   }
-
   auto *cli = http_client_new();
   // TLS: a verify-on https request enforces both the certificate chain and
   // the server's identity for the host the URL names. verify=false / caBundle
@@ -544,25 +513,20 @@ static void HttpDoRequestSync(HttpRequestTask *task) {
   // adapter validates the value range.
   req->timeout = static_cast<uint16_t>(std::ceil(task->timeoutSec));
   req->connect_timeout = static_cast<uint16_t>(std::ceil(task->connectTimeoutSec));
-
   if (!task->body.empty()) {
     req->body = task->body;
   }
-
   for (auto &h : task->headers) {
     req->headers[h.first] = h.second;
   }
-
   auto resp = std::make_shared<HttpResponse>();
   int ret = http_client_send(cli, req.get(), resp.get());
-
   if (ret != 0) {
     hloge("[HttpHv] worker: send failed ret=%d url=%s", ret, task->url.c_str());
   } else {
     hlogd("[HttpHv] worker: status=%d bodyLen=%d headers=%d url=%s", resp->status_code, (int)resp->Body().size(),
           (int)resp->headers.size(), task->url.c_str());
   }
-
   auto *result = (HttpHvResult *)calloc(1, sizeof(HttpHvResult));
   result->errcode = 0;
   result->errClass = kHttpErrNone;
@@ -618,16 +582,13 @@ static void HttpDoRequestSync(HttpRequestTask *task) {
       result->numHeaders = idx;
     }
   }
-
   HttpDeliverResult(task, result);
-
   http_client_del(cli);
   if (taskCtx != nullptr && taskCtxOwned) {
     hssl_ctx_free(taskCtx);
   }
   delete task;
 }
-
 void HttpHvDoAsync(const char *method, const char *url, const char *body, int bodyLen, HttpHvHeader *headers,
                    int numHeaders, double timeoutSec, double connectTimeoutSec, bool verifyPeer, const char *caBundle,
                    LangModuleApi *api, HttpHvCallback cb, void *ctx) {
@@ -636,9 +597,7 @@ void HttpHvDoAsync(const char *method, const char *url, const char *body, int bo
     cb(ctx, nullptr);
     return;
   }
-
   hlogi("[HttpHv] >>> %s %s bodySize=%d headers=%d", method, url, bodyLen, numHeaders);
-
   auto *task = new HttpRequestTask();
   task->method = method ? method : "GET";
   task->url = url;
@@ -649,7 +608,7 @@ void HttpHvDoAsync(const char *method, const char *url, const char *body, int bo
   task->api = api;
   task->cb = cb;
   task->ctx = ctx;
-  task->isShuttingDown = api->IsVmShuttingDown;
+  task->isShuttingDown = api->vm->IsVmShuttingDown;
   if (body != nullptr && bodyLen > 0) {
     task->body = std::string(body, bodyLen);
   }
@@ -658,7 +617,6 @@ void HttpHvDoAsync(const char *method, const char *url, const char *body, int bo
       task->headers.emplace_back(headers[i].name, headers[i].value);
     }
   }
-
   // Submit to the shared blocking pool (AL_BLOCKING_QUEUE_WORKERS, bounded queue
   // with inline backpressure) instead of spawning a thread per request:
   // connection storms no longer explode the thread count. The task is
@@ -669,19 +627,16 @@ void HttpHvDoAsync(const char *method, const char *url, const char *body, int bo
   CoroCompletionHub::Instance().Initialize(api);
   BlockingWorkQueue::Instance().Submit(WorkItem{HttpDoRequestSyncThunk, task, nullptr});
 }
-
 void HttpHvGetAsync(const char *url, double timeoutSec, double connectTimeoutSec, bool verifyPeer, const char *caBundle,
                     LangModuleApi *api, HttpHvCallback cb, void *ctx) {
   HttpHvDoAsync("GET", url, nullptr, 0, nullptr, 0, timeoutSec, connectTimeoutSec, verifyPeer, caBundle, api, cb, ctx);
 }
-
 void HttpHvPostAsync(const char *url, const char *body, int bodyLen, HttpHvHeader *headers, int numHeaders,
                      double timeoutSec, double connectTimeoutSec, bool verifyPeer, const char *caBundle,
                      LangModuleApi *api, HttpHvCallback cb, void *ctx) {
   HttpHvDoAsync("POST", url, body, bodyLen, headers, numHeaders, timeoutSec, connectTimeoutSec, verifyPeer, caBundle,
                 api, cb, ctx);
 }
-
 // ========== Streaming POST ==========
 //
 // The worker thread connects, sends the request, and receives the response
@@ -693,7 +648,6 @@ void HttpHvPostAsync(const char *url, const char *body, int bodyLen, HttpHvHeade
 // mutex-protected queue and the blocked coroutine is woken via a posted
 // event-loop callback, so the ALang chunk callback runs on the VM thread
 // between CoroBlock yields -- giving true incremental delivery.
-
 struct HttpStreamTask {
   std::string url;
   std::string body;
@@ -704,14 +658,12 @@ struct HttpStreamTask {
   std::string caBundle;
   std::shared_ptr<HttpStreamState> state;
 };
-
 // Wakeup object holds its own shared_ptr copy so the stream state survives
 // until the callback fires, even if the worker thread and the caller have
 // already released theirs.
 struct HttpStreamWakeup {
   std::shared_ptr<HttpStreamState> state;
 };
-
 static void HttpStreamResumeCallback(LangModuleApi *, void *ctx) {
   auto *w = static_cast<HttpStreamWakeup *>(ctx);
   auto *state = w->state.get();
@@ -732,21 +684,20 @@ static void HttpStreamResumeCallback(LangModuleApi *, void *ctx) {
     wakeOpts.frame = state->langCoro;
     wakeOpts.ioContext = state->httpCtx;
     int delivered = LANG_WAKE_REJECTED;
-    state->api->Coro(state->api)->Wake(state->api, &wakeOpts, &delivered);
+    state->api->coro->Wake(state->api, &wakeOpts, &delivered);
     if (delivered != LANG_WAKE_DELIVERED) {
       auto *retry = new HttpStreamWakeup{w->state};
-      state->api->Loop(state->api)->Post(state->api, HttpStreamResumeCallback, retry);
+      state->api->loop->Post(state->api, HttpStreamResumeCallback, retry);
       // The posted callback owns its ctx (ProcessPostedCallbacks never
       // frees it), so the rejected wrapper must be released here: the retry
       // carries its own shared_ptr copy, and this w has no other owner.
       delete w;
       return;
     }
-    state->api->Loop(state->api)->Stop(state->api);
+    state->api->loop->Stop(state->api);
   }
   delete w;
 }
-
 static void NotifyStreamWakeup(const std::shared_ptr<HttpStreamState> &state) {
   // Skip posting once the coroutine has aborted/abandoned the stream: after
   // abort the event loop may be torn down (process exit / coroutine teardown)
@@ -768,13 +719,11 @@ static void NotifyStreamWakeup(const std::shared_ptr<HttpStreamState> &state) {
     return;
   }
   auto *w = new HttpStreamWakeup{state};
-  state->api->Loop(state->api)->Post(state->api, HttpStreamResumeCallback, w);
+  state->api->loop->Post(state->api, HttpStreamResumeCallback, w);
 }
-
 static void HttpDoPostStreamSync(HttpStreamTask *task) {
   hlogd("[HttpHv] stream worker: POST %s timeout=%dms connectTimeout=%dms", task->url.c_str(),
         (int)(task->timeoutSec * 1000), (int)(task->connectTimeoutSec * 1000));
-
   auto &state = task->state;
   auto *cli = http_client_new();
   // TLS: same contract as the synchronous path -- verify-on https requests
@@ -852,14 +801,12 @@ static void HttpDoPostStreamSync(HttpStreamTask *task) {
   // falls back to libhv defaults).
   req->timeout = static_cast<uint16_t>(std::ceil(task->timeoutSec));
   req->connect_timeout = static_cast<uint16_t>(std::ceil(task->connectTimeoutSec));
-
   if (!task->body.empty()) {
     req->body = task->body;
   }
   for (auto &h : task->headers) {
     req->headers[h.first] = h.second;
   }
-
   // Set the chunk callback BEFORE http_client_send: send + recv happen in one
   // call (http_client_exec), and body chunks are delivered to resp.http_cb
   // synchronously inside FeedRecvData on this worker thread.
@@ -896,7 +843,6 @@ static void HttpDoPostStreamSync(HttpStreamTask *task) {
       NotifyStreamWakeup(state);
     }
   };
-
   // Send request + receive response in one call. http_client_exec's recv loop
   // manages so_rcvtimeo (from req->timeout) and clean-EOF (IsEof) via the
   // stock libhv code path -- no need for the low-level split API
@@ -934,26 +880,22 @@ static void HttpDoPostStreamSync(HttpStreamTask *task) {
       state->errPort = errPort;
     }
   }
-
   {
     std::lock_guard<std::mutex> lock(state->mtx);
     state->streamDone = true;
   }
   hlogd("[HttpHv] stream worker: complete");
   NotifyStreamWakeup(state);
-
   http_client_del(cli);
   if (taskCtx != nullptr && taskCtxOwned) {
     hssl_ctx_free(taskCtx);
   }
   delete task;
 }
-
 void HttpHvPostStreamAsync(const char *url, const char *body, int bodyLen, HttpHvHeader *headers, int numHeaders,
                            double timeoutSec, double connectTimeoutSec, bool verifyPeer, const char *caBundle,
                            const std::shared_ptr<HttpStreamState> &state) {
   hlogi("[HttpHv] >>> streaming POST %s bodySize=%d headers=%d", url, bodyLen, numHeaders);
-
   auto *task = new HttpStreamTask();
   task->url = url ? url : "";
   task->timeoutSec = timeoutSec;
@@ -969,7 +911,6 @@ void HttpHvPostStreamAsync(const char *url, const char *body, int bodyLen, HttpH
       task->headers.emplace_back(headers[i].name, headers[i].value);
     }
   }
-
   std::thread thr(
     [](HttpStreamTask *t) {
       // Detached service thread: an escaping exception would terminate the
@@ -987,17 +928,13 @@ void HttpHvPostStreamAsync(const char *url, const char *body, int bodyLen, HttpH
     task);
   thr.detach();
 }
-
 // ========== Queue-mode server ==========
-
 // Type tag for HttpHvClose dispatch (the autonomous wrapper server family was
 // removed together with the data serve modes; only the queue server remains).
 enum { kServerTypeQueue = 1 };
-
 struct HttpServerBase {
   int type_;
 };
-
 struct HttpQueueRequest {
   int id;
   std::string method;
@@ -1024,7 +961,6 @@ struct HttpQueueRequest {
   bool pendingEnd{false};
   std::deque<std::string> pendingWrites;
 };
-
 struct HttpQueueServer : HttpServerBase {
   HttpQueueServer() { type_ = kServerTypeQueue; }
   // Graceful stop: accepting=false rejects NEW requests (503) while already
@@ -1045,7 +981,6 @@ struct HttpQueueServer : HttpServerBase {
   void (*wakeupCb)(void *ctx){nullptr};
   void *wakeupCtx{nullptr};
 };
-
 // Backpressure bounds for the queue server. Concurrent requests beyond the
 // pending cap get 503 (the server is overloaded, not broken); a declared
 // request body beyond the size cap gets 413 before the handler runs. A
@@ -1054,17 +989,13 @@ struct HttpQueueServer : HttpServerBase {
 // limitation, recorded in the module ticket.
 static const size_t kHttpPendingRequestCap = 256;
 static const size_t kHttpRequestBodyCap = 64 * 1024 * 1024;
-
 void *HttpHvServeQueue(const char *host, int port, void (*wakeupCb)(void *ctx), void *wakeupCtx, const char *certFile,
                        const char *keyFile) {
   hlogd("[HttpHv] serveQueue %s:%d tls=%d", host, port, certFile != nullptr);
-
   auto *qs = new HttpQueueServer();
   qs->wakeupCb = wakeupCb;
   qs->wakeupCtx = wakeupCtx;
-
   qs->service = new HttpService();
-
   // Use http_ctx_handler to get access to HttpResponseWriterPtr for SSE streaming.
   // For non-streaming requests: block until response is ready, then End().
   // For streaming requests: store writer in req, return HTTP_STATUS_NEXT (0) so
@@ -1091,10 +1022,8 @@ void *HttpHvServeQueue(const char *host, int port, void (*wakeupCb)(void *ctx), 
         }
       }
     }
-
     HttpRequest *hvReq = ctx->request.get();
     HttpResponseWriterPtr writer = ctx->writer;
-
     auto req = std::make_shared<HttpQueueRequest>();
     {
       std::lock_guard<std::mutex> lock(qs->mtx);
@@ -1104,7 +1033,6 @@ void *HttpHvServeQueue(const char *host, int port, void (*wakeupCb)(void *ctx), 
     req->path = hvReq->path;
     req->body = hvReq->body;
     req->writer = writer;  // Store writer for SSE streaming access
-
     for (auto &[name, value] : hvReq->headers) {
       req->headers.emplace_back(name, value);
     }
@@ -1122,20 +1050,16 @@ void *HttpHvServeQueue(const char *host, int port, void (*wakeupCb)(void *ctx), 
       }
       req->headers.emplace_back("Cookie", cookieHeader);
     }
-
     {
       std::lock_guard<std::mutex> lock(qs->mtx);
       qs->pendingRequests.push(req);
     }
-
     hlogd("[HttpHv] request queued: id=%d %s %s", req->id, req->method.c_str(), req->path.c_str());
-
     if (qs->wakeupCb != nullptr) {
       qs->wakeupCb(qs->wakeupCtx);
     }
     // Wake a main-context blocking dequeue (HttpHvDequeueRequestBlocking).
     qs->cv.notify_all();
-
     // Complete asynchronously for BOTH shapes (plain and SSE): return
     // HTTP_STATUS_NEXT so this thread - the only hv loop worker
     // (setThreadNum(1)) - returns to its loop immediately. The old code
@@ -1148,7 +1072,6 @@ void *HttpHvServeQueue(const char *host, int port, void (*wakeupCb)(void *ctx), 
     // its shared references (queue, handler, stream objects).
     return HTTP_STATUS_NEXT;
   };
-
   // Register catch-all routes. libhv wildcard "/*" matches multi-segment paths
   // like /events/live but NOT the root path "/" (wildcard requires at least one
   // char after the prefix). So we register both "/" and "/*" to cover all paths.
@@ -1167,7 +1090,6 @@ void *HttpHvServeQueue(const char *host, int port, void (*wakeupCb)(void *ctx), 
   qs->service->HEAD("/*", ctxHandlerFactory);
   qs->service->Handle("OPTIONS", "/", ctxHandlerFactory);
   qs->service->Handle("OPTIONS", "/*", ctxHandlerFactory);
-
   qs->server = new hv::HttpServer(qs->service);
   qs->server->setHost(host);
   if (certFile != nullptr && keyFile != nullptr) {
@@ -1190,7 +1112,6 @@ void *HttpHvServeQueue(const char *host, int port, void (*wakeupCb)(void *ctx), 
     qs->server->setPort(port);
   }
   qs->server->setThreadNum(1);
-
   int ret = qs->server->start();
   if (ret != 0) {
     hloge("[HttpHv] serveQueue start failed %s:%d ret=%d", host, port, ret);
@@ -1199,11 +1120,9 @@ void *HttpHvServeQueue(const char *host, int port, void (*wakeupCb)(void *ctx), 
     delete qs;
     return nullptr;
   }
-
   hlogi("[HttpHv] serveQueue started %s:%d", host, port);
   return (void *)qs;
 }
-
 HttpQueueRequestPtr HttpHvDequeueRequest(void *server) {
   if (server == nullptr) {
     return nullptr;
@@ -1219,7 +1138,6 @@ HttpQueueRequestPtr HttpHvDequeueRequest(void *server) {
   hlogd("[HttpHv] dequeue: id=%d %s %s", req->id, req->method.c_str(), req->path.c_str());
   return req;
 }
-
 // Blocking dequeue used by main-context handler-mode serve. Waits on qs->cv
 // until a request is queued or the server is stopped (returns NULL when
 // stopped). Each enqueue signals qs->cv; HttpHvClose sets running=false and
@@ -1247,42 +1165,36 @@ HttpQueueRequestPtr HttpHvDequeueRequestBlocking(void *server) {
   hlogd("[HttpHv] dequeue-blocking: id=%d %s %s", req->id, req->method.c_str(), req->path.c_str());
   return req;
 }
-
 const char *HttpHvRequestMethod(const HttpQueueRequestPtr &req) {
   if (req == nullptr) {
     return "";
   }
   return req->method.c_str();
 }
-
 const char *HttpHvRequestPath(const HttpQueueRequestPtr &req) {
   if (req == nullptr) {
     return "";
   }
   return req->path.c_str();
 }
-
 const char *HttpHvRequestBody(const HttpQueueRequestPtr &req) {
   if (req == nullptr) {
     return "";
   }
   return req->body.c_str();
 }
-
 int HttpHvRequestBodyLen(const HttpQueueRequestPtr &req) {
   if (req == nullptr) {
     return 0;
   }
   return static_cast<int>(req->body.size());
 }
-
 int HttpHvRequestNumHeaders(const HttpQueueRequestPtr &req) {
   if (req == nullptr) {
     return 0;
   }
   return (int)req->headers.size();
 }
-
 void HttpHvRequestReleasePayload(const HttpQueueRequestPtr &req) {
   if (req == nullptr) {
     return;
@@ -1290,7 +1202,6 @@ void HttpHvRequestReleasePayload(const HttpQueueRequestPtr &req) {
   req->body.clear();
   req->body.shrink_to_fit();
 }
-
 const char *HttpHvRequestHeaderName(const HttpQueueRequestPtr &req, int i) {
   if (req == nullptr) {
     return nullptr;
@@ -1300,7 +1211,6 @@ const char *HttpHvRequestHeaderName(const HttpQueueRequestPtr &req, int i) {
   }
   return req->headers[(size_t)i].first.c_str();
 }
-
 const char *HttpHvRequestHeaderValue(const HttpQueueRequestPtr &req, int i) {
   if (req == nullptr) {
     return nullptr;
@@ -1310,7 +1220,6 @@ const char *HttpHvRequestHeaderValue(const HttpQueueRequestPtr &req, int i) {
   }
   return req->headers[(size_t)i].second.c_str();
 }
-
 void HttpHvRespondRequest(const HttpQueueRequestPtr &req, int statusCode, const char *body, int bodyLen,
                           const char *contentType) {
   hlogd("[HttpHv] respond: id=%d status=%d bodyLen=%d", req->id, statusCode, bodyLen);
@@ -1358,7 +1267,6 @@ void HttpHvRespondRequest(const HttpQueueRequestPtr &req, int statusCode, const 
   // The request is closed for writes; it is released when the last shared
   // reference (queue, handler, stream object) drops.
 }
-
 void HttpHvStreamStart(const HttpQueueRequestPtr &req, int statusCode, const char *contentType) {
   hlogd("[HttpHv] streamStart: id=%d status=%d contentType=%s", req->id, statusCode, contentType ? contentType : "");
   {
@@ -1391,7 +1299,6 @@ void HttpHvStreamStart(const HttpQueueRequestPtr &req, int statusCode, const cha
   // The ctx_handler will see isStream=true and return HTTP_STATUS_NEXT,
   // keeping the writer active.
 }
-
 bool HttpHvStreamWrite(const HttpQueueRequestPtr &req, const char *data, int dataLen) {
   if (req == nullptr || data == nullptr) {
     return false;
@@ -1417,7 +1324,6 @@ bool HttpHvStreamWrite(const HttpQueueRequestPtr &req, const char *data, int dat
   }
   return true;
 }
-
 void HttpHvStreamEnd(const HttpQueueRequestPtr &req) {
   if (req == nullptr) {
     return;
@@ -1445,13 +1351,11 @@ void HttpHvStreamEnd(const HttpQueueRequestPtr &req) {
   }
   // The request object is released when the last shared reference drops.
 }
-
 void HttpHvClose(void *server) {
   if (server == nullptr) {
     return;
   }
   int type = *static_cast<int *>(server);
-
   if (type == kServerTypeQueue) {
     hlogd("[HttpHv] close queue server %p", server);
     auto *q = static_cast<HttpQueueServer *>(server);
@@ -1477,7 +1381,6 @@ void HttpHvClose(void *server) {
     delete q;
   }
 }
-
 void HttpHvStopAccept(void *server) {
   if (server == nullptr) {
     return;
@@ -1485,7 +1388,6 @@ void HttpHvStopAccept(void *server) {
   auto *q = static_cast<HttpQueueServer *>(server);
   q->accepting = false;
 }
-
 int HttpHvPendingCount(void *server) {
   if (server == nullptr) {
     return 0;

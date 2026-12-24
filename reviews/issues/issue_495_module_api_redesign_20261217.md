@@ -81,13 +81,13 @@
 8. 原生数据：`Wrap` 和 `Unwrap`，模块不再用属性存放原生指针。
 9. 协程表定稿：`Park` 使用带长度前缀的选项结构体，`Wake`、`CancelWake`、`ResumeContext`、`Frame`。
 
-## 未纳入本轮的候选项
+## 未纳入本轮的候选项及其后续结论
 
-- `LangSlot` 改为不透明句柄。
-- 原生类。虚拟机里已有 `RegisterNativeClass`，没有暴露给模块接口。
-- 重复定时器等事件循环扩展。
-- `Call` 支持关键字实参。
-- Windows 上的复验，需要审计方在 Windows 构建机上执行。
+- `LangSlot` 改为不透明句柄：不采纳。`LangSlot` 保持现有布局与大小，并写入接口扩展规则：新的值种类只增加类型码，载荷放在现有的联合体里（接口定版修订，2026-12-24）。
+- 原生类：已实现，形态是「ALang 声明加原生绑定」。类在 ALang 源码里声明，原生模块用 `BindMethod` 与 `BindConstructor` 把原生函数绑定到类上。编译器在编译期读取基类的属性表，只在运行时注册的类对它不可见，所以模块不能单方面注册一个可被继承的类。旧的插件接口（`lang/api/lang_native_class.h` 与 `AL_NATIVE_CLASS_PATH` 扫描）随之删除。
+- 重复定时器等事件循环扩展：未实现。类型化的 `OpenTimer`、`WatchFd`、`OpenActivity` 与带 `structSize` 的选项结构体是后续追加字段的位置。
+- `Call` 支持关键字实参：已实现，入口是 `CallEx`（选项 `LangCallOpts` 携带接收者与关键字参数）。
+- Windows 上的复验仍需审计方在 Windows 构建机上执行：接口定版修订把头文件改为合法 C11 并把导出宏改名为 `LANG_EXPORT`，这两项同样待复验。
 
 ## 修复记录
 

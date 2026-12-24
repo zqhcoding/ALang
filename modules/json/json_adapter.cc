@@ -815,9 +815,9 @@ static void EncodeValue(LangModuleApi *api, const LangSlot *slot, const std::str
     return;
   }
   // Cycle guard: a container that contains itself would recurse forever.
-  if (slot->type == LANG_SLOT_OBJECT && slot->value.objVal != nullptr) {
+  if (slot->type == LANG_SLOT_OBJECT && slot->value.ptrVal != nullptr) {
     for (const void *p : seen) {
-      if (p == slot->value.objVal) {
+      if (p == slot->value.ptrVal) {
         RaiseCircularRef(api);
         return;
       }
@@ -843,10 +843,10 @@ static void EncodeValue(LangModuleApi *api, const LangSlot *slot, const std::str
       out += "null";
       return;
     case LANG_SLOT_OBJECT: {
-      int kind = api->ContainerKind(api, slot->value.objVal);
+      int kind = api->ContainerKind(api, *slot);
       if (kind == 2) {
         // dict
-        seen.push_back(slot->value.objVal);
+        seen.push_back(slot->value.ptrVal);
         SortCtx ctx{api, unit, depth, sortKeys, seen, {}};
         LangSlot iterSlot13 = api->Iter(api, *slot, LANG_READ_HAND_OUT);
         LangSlot iterKey13{};
@@ -891,7 +891,7 @@ static void EncodeValue(LangModuleApi *api, const LangSlot *slot, const std::str
       }
       if (kind == 1 || kind == 3) {
         // list or set (set serializes as array)
-        seen.push_back(slot->value.objVal);
+        seen.push_back(slot->value.ptrVal);
         ListEncCtx ctx{api, unit, depth, sortKeys, seen, {}};
         void *iterFn = kind == 1 ? (void *)1 : (void *)2;
         (void)iterFn;
@@ -1113,8 +1113,8 @@ LangSlot JsonStringify(LangModuleApi *api, void *data, const LangSlot *args, int
   // Nested occurrences keep the documented degradation (null / skipped).
   const LangSlot &top = args[0];
   if (top.type == LANG_SLOT_FUNCTION || top.type == LANG_SLOT_ITERATOR ||
-      (top.type == LANG_SLOT_OBJECT && top.value.objVal != nullptr &&
-       api->ContainerKind(api, top.value.objVal) == LANG_CONTAINER_NONE)) {
+      (top.type == LANG_SLOT_OBJECT && top.value.ptrVal != nullptr &&
+       api->ContainerKind(api, top) == LANG_CONTAINER_NONE)) {
     RaiseErr(api, "TypeError", "stringify: value is not JSON serializable");
     return api->MakeString(api, "", 0);
   }

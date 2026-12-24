@@ -20,6 +20,7 @@ endif()
 
 
 include_directories(${PROJECT_SOURCE_DIR}/lang/api)
+include_directories(${PROJECT_SOURCE_DIR}/modules/common)
 include_directories(${CMAKE_CURRENT_SOURCE_DIR})
 
 find_package(Threads REQUIRED)

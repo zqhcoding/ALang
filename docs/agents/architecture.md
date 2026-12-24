@@ -121,18 +121,28 @@ platform-specific shared library extensions:
   helpers must free their message buffers before throwing, or assemble the
   message as `std::string` and convert only at the throw boundary.
 - Contract details and the three consumption routes are in SPEC §22.6.
-- **`lang/api/lang_module.h` is the native module ABI header — its core table
-  is frozen (enforced)**: `LangModuleApi` holds ABI data (`structSize`,
-  `version`) and function pointers only; call state stays VM-private and is
-  reached through `Receiver`, `Module` and the domain tables. Express new
-  capability with flags and length-prefixed option structs first, then by
-  appending an entry to a domain table (`LangCoroApi`, `LangVmApi`,
-  `LangDebugApi`, `LangLoopApi`); never add an entry to the core table and
-  never change an existing entry's signature or semantics. Every edit to the
-  header is a functional ABI change: say so in the commit body, update SPEC
-  §22 in both languages in the same commit, and migrate every in-tree module,
-  the test native modules and `lang/lsp/gen_stubs.cc` together with the
-  header. Document an entry's contract in the header next to the entry.
+- **`lang/api/lang_module.h` is the native module ABI header**: valid C11
+  and shared by the VM and every module, which are built from the same
+  revision. `LangModuleApi` holds ABI data (`structSize`, `version`), the
+  entries every module uses, and one pointer member per domain table
+  (`coro`, `loop`, `debug`, `vm`, `object`, `policy`); call state stays
+  VM-private and is reached through `Receiver`, `Module` and the domain
+  tables. Growth rules: an entry is appended at the end of its table and is
+  never inserted, reordered, removed or changed; a new domain table is one
+  pointer member appended at the end of `LangModuleApi`; every struct
+  crossing the module boundary starts with `structSize` and grows by
+  appending fields (the previous layout is kept as a nested first member,
+  and a receiver reads an appended field only when `structSize` covers it);
+  `LangSlot` keeps its size, and a new value kind is a new type code whose
+  payload fits the existing union. Every fallible entry returns
+  `LangStatus`; a failure of called ALang code lands in the pending-error
+  slot with `LANG_EXCEPTION_PENDING`, and no entry lets a C++ exception cross
+  the module boundary. Every header edit updates SPEC §22 in both languages
+  in the same commit and migrates every in-tree module, the test native
+  modules and `lang/lsp/gen_stubs.cc` together with the header. Document an
+  entry's contract in the header next to the entry. The header contracts are
+  guarded by the probes in `tests/native_module/` (entry guard, C11 module,
+  Import, CallEx, OnShutdown, class bindings).
 
 ### macOS Shell Scripts
 The `.sh` scripts auto-detect macOS and adapt:

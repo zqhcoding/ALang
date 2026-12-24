@@ -367,7 +367,7 @@ SPEC 修订：§13.2 新增子节（wait/waitAll/waitAny/TimeoutError）；`test
 | `CancelledError` | 新异常类，父类 `RuntimeError`。它是否像 panic 一样不走 `.result` 传递？答案是否：cancel 后的异常若未被协程内捕获，仍按普通 throw 故障语义传播，可经 `.result` 捕获，便于调用方区分"子任务被取消"与"子任务崩溃" |
 
 - 不提供硬终止取消（见 D 决定：协作式）；不提供独立的 cancelToken 类型，协程句柄本身就是取消凭据，已经够用（YAGNI）。
-- 双模式 I/O 的取消点：`CoroBlockWithCleanup` 挂起前注册取消回调，唤醒时原生模块需清理在途上下文，走既有 `CoroNativeContextEntry.cleanup` 路径。
+- 双模式 I/O 的取消点：协程表 `Park` 入口的 `abandon` 回调在挂起时注册取消回调，唤醒时原生模块需清理在途上下文，走既有 `CoroNativeContextEntry.cleanup` 路径。
 - M:N 兼容：取消是单向标志 + 唤醒，无需锁。
 
 SPEC 修订：§13.6 重写（throw/panic 双轨 + 协程边界矩阵）、§13.2 新增 cancel/cancelled、§13.11 移除"无取消"行。

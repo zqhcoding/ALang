@@ -1,44 +1,31 @@
 #include "path_adapter.h"
 #include "lang_module.h"
 
-// Borrows a raw Object pointer as a container slot for the Get/Set protocol
-// entries. The container argument is never consumed, so no pin is taken.
-static LangSlot ObjSlot(void *obj) {
-  LangSlot s{};
-  s.type = LANG_SLOT_OBJECT;
-  s.value.objVal = obj;
-  return s;
-}
-
 // NUL-terminated literal or buffer to a length-carried string slot.
 static LangSlot MkStr(LangModuleApi *api, const char *s) { return api->MakeString(api, s, strlen(s)); }
 
 static const LangFunctionReg kPathFunctions[] = {
   // Register functions (all variadic where needed)
-  {"join", PathJoin, nullptr, -1, nullptr},
-  {"normalize", PathNormalize, nullptr, 1, nullptr},
-  {"resolve", PathResolve, nullptr, -1, nullptr},
-  {"relative", PathRelative, nullptr, 2, nullptr},
-  {"dirName", PathDirName, nullptr, 1, nullptr},
-  {"baseName", PathBaseName, nullptr, -1, nullptr},
-  {"extName", PathExtName, nullptr, 1, nullptr},
-  {"parse", PathParse, nullptr, 1, nullptr},
-  {"format", PathFormat, nullptr, 1, nullptr},
-  {"isAbsolute", PathIsAbsolute, nullptr, 1, nullptr},
-  {"toSlash", PathToSlash, nullptr, 1, nullptr},
-  {"fromSlash", PathFromSlash, nullptr, 1, nullptr},
-  {"expandUser", PathExpandUser, nullptr, -1, nullptr},
-  {"commonPath", PathCommonPath, nullptr, -1, nullptr},
-  {"sameFile", PathSameFile, nullptr, 2, nullptr},
-  {"isLink", PathIsLink, nullptr, 1, nullptr},
-  {nullptr, nullptr, nullptr, 0, nullptr},
+  LANG_FUNC("join", PathJoin, nullptr, -1, nullptr),
+  LANG_FUNC("normalize", PathNormalize, nullptr, 1, nullptr),
+  LANG_FUNC("resolve", PathResolve, nullptr, -1, nullptr),
+  LANG_FUNC("relative", PathRelative, nullptr, 2, nullptr),
+  LANG_FUNC("dirName", PathDirName, nullptr, 1, nullptr),
+  LANG_FUNC("baseName", PathBaseName, nullptr, -1, nullptr),
+  LANG_FUNC("extName", PathExtName, nullptr, 1, nullptr),
+  LANG_FUNC("parse", PathParse, nullptr, 1, nullptr),
+  LANG_FUNC("format", PathFormat, nullptr, 1, nullptr),
+  LANG_FUNC("isAbsolute", PathIsAbsolute, nullptr, 1, nullptr),
+  LANG_FUNC("toSlash", PathToSlash, nullptr, 1, nullptr),
+  LANG_FUNC("fromSlash", PathFromSlash, nullptr, 1, nullptr),
+  LANG_FUNC("expandUser", PathExpandUser, nullptr, -1, nullptr),
+  LANG_FUNC("commonPath", PathCommonPath, nullptr, -1, nullptr),
+  LANG_FUNC("sameFile", PathSameFile, nullptr, 2, nullptr),
+  LANG_FUNC("isLink", PathIsLink, nullptr, 1, nullptr),
+  LANG_FUNC_END,
 };
 
-AL_API int LangModuleInit(LangModuleApi *api) {
-  if (api->version != LANG_MODULE_API_VERSION) {
-    return -1;
-  }
-
+static int ModuleInit(LangModuleApi *api) {
   // Register constants as module attributes. path.sep is always "/" for
   // cross-platform consistency — all path module functions return
   // forward-slash-normalized paths. path.fromSlash() converts to native
@@ -50,11 +37,14 @@ AL_API int LangModuleInit(LangModuleApi *api) {
 #else
   LangSlot delimSlot = MkStr(api, ":");
 #endif
-  api->Set(api, ObjSlot(api->Module(api)), api->MakeString(api, "sep", strlen("sep")), sepSlot, LANG_SET_PUT);
-  api->Set(api, ObjSlot(api->Module(api)), api->MakeString(api, "delimiter", strlen("delimiter")), delimSlot,
-           LANG_SET_PUT);
+  api->Set(api, api->Module(api), api->MakeString(api, "sep", strlen("sep")), sepSlot, LANG_SET_PUT);
+  api->Set(api, api->Module(api), api->MakeString(api, "delimiter", strlen("delimiter")), delimSlot, LANG_SET_PUT);
 
-  api->RegisterFunctions(api, kPathFunctions);
+  if (LANG_REGISTER_FUNCTIONS(api, kPathFunctions)) {
+    return 1;
+  }
 
   return 0;
 }
+
+LANG_MODULE_ENTRY(ModuleInit);

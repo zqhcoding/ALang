@@ -6,6 +6,7 @@
 
 -I modules/http
 -I modules/http/libhv-src/include
+-I modules/common
 -I lang/api
 -DENABLE_LIBHV_LOG
 $OPENSSL_INC

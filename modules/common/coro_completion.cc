@@ -45,8 +45,8 @@ void CoroCompletionHub::Initialize(void *api) {
   if (api != nullptr) {
     auto *langApi = static_cast<LangModuleApi *>(api);
     api_ = langApi;
-    loopApi_ = langApi->Loop(langApi);
-    isShuttingDownFn_ = langApi->IsVmShuttingDown;
+    loopApi_ = langApi->loop;
+    isShuttingDownFn_ = langApi->vm->IsVmShuttingDown;
 
     // Publish the captured state before announcing the event-loop mode.
     mode_.store(kModeEventLoop, std::memory_order_release);
@@ -134,7 +134,7 @@ void *CoroCompletionHub::AddTimerInternal(uint32_t delayMs, void (*cb)(void *ctx
     opts.delayMs = delayMs;
     opts.cb = HubTimerAdapter;
     opts.ctx = h;
-    h->loopHandle = loopApi_->Open(api_, LANG_LOOP_TIMER, &opts);
+    h->loopHandle = loopApi_->OpenTimer(api_, &opts);
     if (h->loopHandle == nullptr) {
       delete h;
       return nullptr;

@@ -85,7 +85,7 @@ void WakePosted(LangModuleApi *api, void *rawCtx) {
   wakeOpts.frame = nullptr;
   wakeOpts.ioContext = ctx;
   int delivered = LANG_WAKE_REJECTED;
-  api->Coro(api)->Wake(api, &wakeOpts, &delivered);
+  api->coro->Wake(api, &wakeOpts, &delivered);
   CtxRelease(ctx);
 }
 
@@ -97,7 +97,7 @@ void PostWake(FsWaitCtx *ctx) {
     CtxRelease(ctx);
     return;
   }
-  ctx->api->Loop(ctx->api)->Post(ctx->api, WakePosted, ctx);
+  ctx->api->loop->Post(ctx->api, WakePosted, ctx);
 }
 
 // Removes the context from every per-watch queue it sits in. Caller holds

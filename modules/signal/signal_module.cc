@@ -182,10 +182,10 @@ enum NameError {
 // reason or nullptr when the operation may proceed (contract via
 // CheckCapability: 0 allow, 1 gated, 2 protected).
 static const char *SignalGateDenial(LangModuleApi *api, const std::string &canonicalName) {
-  if (api->CheckCapability == nullptr) {
+  if (api->policy->CheckCapability == nullptr) {
     return nullptr;
   }
-  int verdict = api->CheckCapability(api, "signal", canonicalName.c_str());
+  int verdict = api->policy->CheckCapability(api, "signal", canonicalName.c_str());
   if (verdict == 2) {
     return "protected";
   }
@@ -232,7 +232,7 @@ void PumpWaiter(SignalWaiter *w) {
   wakeOpts.frame = w->heapFrame;
   wakeOpts.ioContext = w;
   int delivered = LANG_WAKE_REJECTED;
-  w->api->Coro(w->api)->Wake(w->api, &wakeOpts, &delivered);
+  w->api->coro->Wake(w->api, &wakeOpts, &delivered);
   if (delivered == LANG_WAKE_DELIVERED) {
     {
       SignalRegistry &r = Registry();
@@ -319,7 +319,7 @@ void OnSignalDelivery(void *) {
 }
 
 bool IsListArg(LangModuleApi *api, const LangSlot *slot) {
-  return slot->type == LANG_SLOT_OBJECT && api->ContainerKind(api, slot->value.objVal) == LANG_CONTAINER_LIST;
+  return slot->type == LANG_SLOT_OBJECT && api->ContainerKind(api, *slot) == LANG_CONTAINER_LIST;
 }
 
 // Per-element error slot for Iter/Next passes; errors are thrown by the
@@ -665,8 +665,8 @@ LangSlot SigDisableSignals(LangModuleApi *api, void *data, const LangSlot *args,
 
 LangSlot SigWaitSignal(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   // Resume path: the VM re-entered this native function after the wake.
-  if (api->Coro(api)->ResumeContext(api) != nullptr) {
-    auto *w = static_cast<SignalWaiter *>(api->Coro(api)->ResumeContext(api));
+  if (api->coro->ResumeContext(api) != nullptr) {
+    auto *w = static_cast<SignalWaiter *>(api->coro->ResumeContext(api));
     bool timedOut = w->timedOut;
     // Ownership transfers from the parked call: mark dead (an in-flight
     // pump stops re-posting) and drop its reference.
@@ -742,7 +742,7 @@ LangSlot SigWaitSignal(LangModuleApi *api, void *data, const LangSlot *args, int
 
   Hub().Initialize(api);
 
-  if (api->Coro(api)->Frame(api) == nullptr) {
+  if (api->coro->Frame(api) == nullptr) {
     // Non-coroutine context (top-level script): block this thread on the
     // registry condvar. Nothing else on the VM can progress meanwhile, the
     // same semantics as a blocking time.sleep at top level.
@@ -770,7 +770,7 @@ LangSlot SigWaitSignal(LangModuleApi *api, void *data, const LangSlot *args, int
   // callback (signal) or the event loop timer (timeout), both on VM thread.
   auto *w = new SignalWaiter();
   w->api = api;
-  w->heapFrame = api->Coro(api)->Frame(api);
+  w->heapFrame = api->coro->Frame(api);
   w->signum = signum;
   w->timedOut = false;
   w->completed = false;
@@ -800,7 +800,7 @@ LangSlot SigWaitSignal(LangModuleApi *api, void *data, const LangSlot *args, int
     parkOpts.cleanup = WaiterCleanup;
     parkOpts.abandon = WaiterCleanup;
     int resumed = LANG_RESUMED;
-    if (api->Coro(api)->Park(api, &parkOpts, &resumed) != LANG_OK) {
+    if (api->coro->Park(api, &parkOpts, &resumed) != LANG_OK) {
       RemoveAndFreeWaiter(w);
       return api->MakeVoid(api);
     }
@@ -837,27 +837,20 @@ LangSlot SigNames(LangModuleApi *api, void *data, const LangSlot *args, int argc
 }  // namespace alsignal
 
 static const LangFunctionReg kSignalFunctions[] = {
-  {"enableSignals", alsignal::SigEnableSignals, nullptr, -1, nullptr},
-  {"disableSignals", alsignal::SigDisableSignals, nullptr, -1, nullptr},
-  {"waitSignal", alsignal::SigWaitSignal, nullptr, -1, nullptr},
-  {"number", alsignal::SigNumber, nullptr, -1, nullptr},
-  {"names", alsignal::SigNames, nullptr, 0, nullptr},
-  {nullptr, nullptr, nullptr, 0, nullptr},
+  LANG_FUNC("enableSignals", alsignal::SigEnableSignals, nullptr, -1, nullptr),
+  LANG_FUNC("disableSignals", alsignal::SigDisableSignals, nullptr, -1, nullptr),
+  LANG_FUNC("waitSignal", alsignal::SigWaitSignal, nullptr, -1, nullptr),
+  LANG_FUNC("number", alsignal::SigNumber, nullptr, -1, nullptr),
+  LANG_FUNC("names", alsignal::SigNames, nullptr, 0, nullptr),
+  LANG_FUNC_END,
 };
 
-AL_API int LangModuleInit(LangModuleApi *api) {
-  if (api->version != LANG_MODULE_API_VERSION) {
-    return -1;
-  }
-
-  // Domain-table readiness: this module reads the coroutine table (Park /
-  // Wake / CancelWake). A VM built against an older header has a shorter
-  // table; refuse to load instead of reading entries it never set.
-  if (!LangTableReady(api->Coro(api), sizeof(LangCoroApi))) {
+static int ModuleInit(LangModuleApi *api) {
+  if (LANG_REGISTER_FUNCTIONS(api, kSignalFunctions)) {
     return 1;
   }
 
-  api->RegisterFunctions(api, kSignalFunctions);
-
   return 0;
 }
+
+LANG_MODULE_ENTRY(ModuleInit);

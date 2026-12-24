@@ -23,15 +23,6 @@ static void RaiseErr(LangModuleApi *api, const char *typeName, const char *msg) 
   api->RaiseError(api, &info);
 }
 
-// Borrows a raw Object pointer as a container slot for the Get/Set protocol
-// entries. The container argument is never consumed, so no pin is taken.
-static LangSlot ObjSlot(void *obj) {
-  LangSlot s{};
-  s.type = LANG_SLOT_OBJECT;
-  s.value.objVal = obj;
-  return s;
-}
-
 // NUL-terminated literal or buffer to a length-carried string slot. Lives
 // outside the platform branch so the Windows branch sees it too.
 static LangSlot MkStr(LangModuleApi *api, const char *s) { return api->MakeString(api, s, std::strlen(s)); }
@@ -286,7 +277,7 @@ LangSlot PathParse(LangModuleApi *api, void *data, const LangSlot *args, int arg
 // Fetch a dict field as a string. Missing key -> absent (present=false);
 // present but non-string -> ValueError
 static bool GetFormatField(LangModuleApi *api, void *parts, const char *name, std::string &out, bool &present) {
-  LangSlot slot = api->Get(api, ObjSlot(parts), api->MakeString(api, name, strlen(name)), LANG_READ_HAND_OUT);
+  LangSlot slot = api->Get(api, LangSlotObject(parts), api->MakeString(api, name, strlen(name)), LANG_READ_HAND_OUT);
   if (slot.type == LANG_SLOT_VOID) {
     present = false;
     out.clear();
@@ -314,12 +305,12 @@ LangSlot PathFormat(LangModuleApi *api, void *data, const LangSlot *args, int ar
   }
   // Lists and sets are objects too but not dicts: their fields all read void
   // and the result silently degraded to "".
-  if (api->ContainerKind(api, args[0].value.objVal) != LANG_CONTAINER_DICT) {
+  if (api->ContainerKind(api, args[0]) != LANG_CONTAINER_DICT) {
     RaiseErr(api, "TypeError", "format requires exactly one dict argument");
     return api->MakeVoid(api);
   }
 
-  void *parts = args[0].value.objVal;
+  void *parts = args[0].value.ptrVal;
 
   std::string base, dir, name, ext;
   bool hasBase = false, hasDir = false, hasName = false, hasExt = false;

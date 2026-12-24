@@ -14,22 +14,13 @@ static void RaiseErr(LangModuleApi *api, const char *typeName, const char *msg) 
   api->RaiseError(api, &info);
 }
 
-// Borrows a raw Object pointer as a container slot for the Get/Set protocol
-// entries. The container argument is never consumed, so no pin is taken.
-static LangSlot ObjSlot(void *obj) {
-  LangSlot s{};
-  s.type = LANG_SLOT_OBJECT;
-  s.value.objVal = obj;
-  return s;
-}
-
 LangSlot DebugBreakPoint(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   if (argc < 2 || args[0].type != LANG_SLOT_STRING || args[1].type != LANG_SLOT_INT) {
     RaiseErr(api, "TypeError", "breakPoint requires (filename: str, lineno: int)");
     return api->MakeVoid(api);
   }
   // Store breakpoint via SetBreakPoint API
-  api->Debug(api)->SetBreakPoint(api, args[0].value.strVal, static_cast<int>(args[1].value.intVal));
+  api->debug->SetBreakPoint(api, args[0].value.strVal, static_cast<int>(args[1].value.intVal));
   return api->MakeVoid(api);
 }
 
@@ -38,21 +29,21 @@ LangSlot DebugClearBreakPoint(LangModuleApi *api, void *data, const LangSlot *ar
     RaiseErr(api, "TypeError", "clearBreakPoint requires (filename: str, lineno: int)");
     return api->MakeVoid(api);
   }
-  api->Debug(api)->ClearBreakPoint(api, args[0].value.strVal, static_cast<int>(args[1].value.intVal));
+  api->debug->ClearBreakPoint(api, args[0].value.strVal, static_cast<int>(args[1].value.intVal));
   return api->MakeVoid(api);
 }
 
 LangSlot DebugClearAllBreakPoints(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
-  api->Debug(api)->ClearAllBreakPoints(api);
+  api->debug->ClearAllBreakPoints(api);
   return api->MakeVoid(api);
 }
 
 LangSlot DebugBreakPoints(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   // Return a list of [filename, lineno] pairs
   LangSlot list = api->NewContainer(api, LANG_CONTAINER_LIST);
-  int bpCount = api->Debug(api)->GetBreakPointCount(api);
+  int bpCount = api->debug->GetBreakPointCount(api);
   for (int i = 0; i < bpCount; ++i) {
-    LangSlot bp = api->Debug(api)->GetBreakPointAt(api, i);
+    LangSlot bp = api->debug->GetBreakPointAt(api, i);
     api->Set(api, list, api->MakeVoid(api), bp, LANG_SET_APPEND);
   }
   return list;
@@ -61,26 +52,26 @@ LangSlot DebugBreakPoints(LangModuleApi *api, void *data, const LangSlot *args, 
 LangSlot DebugWhere(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   // Return stack trace as a list of dicts
   LangSlot list = api->NewContainer(api, LANG_CONTAINER_LIST);
-  int depth = api->Debug(api)->GetFrameDepth(api);
+  int depth = api->debug->GetFrameDepth(api);
   for (int i = depth - 1; i >= 0; --i) {
-    LangSlot frameDict = api->Debug(api)->GetFrameInfo(api, i);
+    LangSlot frameDict = api->debug->GetFrameInfo(api, i);
     api->Set(api, list, api->MakeVoid(api), frameDict, LANG_SET_APPEND);
   }
   return list;
 }
 
 LangSlot DebugStep(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
-  api->Debug(api)->SetDebugStepMode(api, 1);  // Step into: stop at every line
+  api->debug->SetDebugStepMode(api, 1);  // Step into: stop at every line
   return api->MakeVoid(api);
 }
 
 LangSlot DebugNext(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
-  api->Debug(api)->SetDebugStepMode(api, 2);  // Step over: stop at next line in same frame
+  api->debug->SetDebugStepMode(api, 2);  // Step over: stop at next line in same frame
   return api->MakeVoid(api);
 }
 
 LangSlot DebugContinueExec(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
-  api->Debug(api)->SetDebugStepMode(api, 0);  // Continue: run until next breakpoint
+  api->debug->SetDebugStepMode(api, 0);  // Continue: run until next breakpoint
   return api->MakeVoid(api);
 }
 
@@ -95,9 +86,9 @@ LangSlot DebugPrintExpr(LangModuleApi *api, void *data, const LangSlot *args, in
   }
   // When paused in a debug callback, evaluate at the paused frame (excluding callback frames).
   // When not paused, evaluate at the topmost frame.
-  int pausedDepth = api->Debug(api)->GetPausedFrameDepth(api);
-  int evalDepth = (pausedDepth > 0) ? (pausedDepth - 1) : (api->Debug(api)->GetFrameDepth(api) - 1);
-  return api->Debug(api)->EvalInFrame(api, evalDepth, args[0].value.strVal);
+  int pausedDepth = api->debug->GetPausedFrameDepth(api);
+  int evalDepth = (pausedDepth > 0) ? (pausedDepth - 1) : (api->debug->GetFrameDepth(api) - 1);
+  return api->debug->EvalInFrame(api, evalDepth, args[0].value.strVal);
 }
 
 LangSlot DebugSetHook(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
@@ -106,26 +97,26 @@ LangSlot DebugSetHook(LangModuleApi *api, void *data, const LangSlot *args, int 
   // SetDebugCallback stores any slot, so a void drops the stored function
   // (and its reference) and deactivates the hook.
   if (argc >= 1 && args[0].type == LANG_SLOT_VOID) {
-    api->Debug(api)->SetDebugCallback(api, api->MakeVoid(api));
+    api->debug->SetDebugCallback(api, api->MakeVoid(api));
     return api->MakeVoid(api);
   }
   if (argc < 1 || args[0].type != LANG_SLOT_FUNCTION) {
     RaiseErr(api, "TypeError", "setHook requires a function argument (or void to clear)");
     return api->MakeVoid(api);
   }
-  api->Debug(api)->SetDebugCallback(api, args[0]);
+  api->debug->SetDebugCallback(api, args[0]);
   return api->MakeVoid(api);
 }
 
 LangSlot DebugClearHook(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   (void)args;
   (void)argc;
-  api->Debug(api)->SetDebugCallback(api, api->MakeVoid(api));
+  api->debug->SetDebugCallback(api, api->MakeVoid(api));
   return api->MakeVoid(api);
 }
 
 LangSlot DebugGetHook(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
-  return api->Debug(api)->GetDebugCallback(api);
+  return api->debug->GetDebugCallback(api);
 }
 
 // debug.locals(frameDepth=0) — returns dict of local variables at the
@@ -140,7 +131,7 @@ LangSlot DebugLocals(LangModuleApi *api, void *data, const LangSlot *args, int a
     depth = static_cast<int>(args[0].value.intVal);
   }
   // Use GetFrameInfo which returns a dict with a "locals" sub-dict
-  int totalDepth = api->Debug(api)->GetFrameDepth(api);
+  int totalDepth = api->debug->GetFrameDepth(api);
   if (totalDepth <= 0) {
     return api->NewContainer(api, LANG_CONTAINER_DICT);
   }
@@ -148,11 +139,11 @@ LangSlot DebugLocals(LangModuleApi *api, void *data, const LangSlot *args, int a
   if (frameIndex < 0) {
     frameIndex = 0;
   }
-  LangSlot frameInfo = api->Debug(api)->GetFrameInfo(api, frameIndex);
+  LangSlot frameInfo = api->debug->GetFrameInfo(api, frameIndex);
   // GetFrameInfo returns a dict with "locals" key
   if (frameInfo.type == LANG_SLOT_OBJECT) {
-    LangSlot locals = api->Get(api, ObjSlot(frameInfo.value.objVal), api->MakeString(api, "locals", strlen("locals")),
-                               LANG_READ_HAND_OUT);
+    LangSlot locals = api->Get(api, LangSlotObject(frameInfo.value.ptrVal),
+                               api->MakeString(api, "locals", strlen("locals")), LANG_READ_HAND_OUT);
     if (locals.type == LANG_SLOT_OBJECT) {
       return locals;
     }
@@ -162,6 +153,6 @@ LangSlot DebugLocals(LangModuleApi *api, void *data, const LangSlot *args, int a
 
 // debug.runUntilBreak() — continue execution until next breakpoint/step
 LangSlot DebugRunUntilBreak(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
-  api->Debug(api)->SetDebugStepMode(api, 0);  // Continue: run until next breakpoint
+  api->debug->SetDebugStepMode(api, 0);  // Continue: run until next breakpoint
   return api->MakeVoid(api);
 }

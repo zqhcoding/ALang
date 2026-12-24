@@ -5,9 +5,9 @@ $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $apiDir = Resolve-Path "$scriptDir\..\..\lang\api"
 
 function Build-TestModule {
-    param([string]$Name)
+    param([string]$Name, [string]$Ext = ".cc", [string]$ExtraFlags = "")
     $outFile = Join-Path $scriptDir "$Name.dll"
-    $srcFile = Join-Path $scriptDir "$Name.cc"
+    $srcFile = Join-Path $scriptDir "$Name$Ext"
     Write-Host "Building $Name.dll..."
 
     if (-not (Test-Path $srcFile)) {
@@ -16,7 +16,7 @@ function Build-TestModule {
     }
 
     # Use cmd /c to run vcvars64.bat then cl.exe
-    $cmd = "`"$vcvars`" >nul 2>&1 && cl.exe /nologo /LD /Fe:`"$outFile`" `"$srcFile`" /I`"$apiDir`""
+    $cmd = "`"$vcvars`" >nul 2>&1 && cl.exe /nologo /LD $ExtraFlags /Fe:`"$outFile`" `"$srcFile`" /I`"$apiDir`""
     $result = cmd /c "$cmd"
     if ($LASTEXITCODE -ne 0) {
         Write-Host "Failed to compile: $result"
@@ -75,3 +75,5 @@ if (-not (Test-Path $vcvars)) {
 
 Build-TestModule -Name "test_native_mod"
 Build-TestModule -Name "api_probe_mod"
+# The C11 module compiles as C: the module API header is valid C11.
+Build-TestModule -Name "c_probe_mod" -Ext ".c" -ExtraFlags "/TC /std:c11"

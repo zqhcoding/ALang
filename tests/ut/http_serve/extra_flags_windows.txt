@@ -11,6 +11,7 @@
 # prepends output\lib to PATH for UTs that carry this file.
 /I$PROJECT_ROOT\modules\http
 /I$PROJECT_ROOT\modules\http\libhv-src\include
+/I$PROJECT_ROOT\modules\common
 /I$PROJECT_ROOT\lang\api
 /I$OPENSSL_INC
 /DENABLE_LIBHV_LOG

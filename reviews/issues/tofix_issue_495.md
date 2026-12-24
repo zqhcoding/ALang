@@ -311,3 +311,58 @@ gc/json/http/fs/array/re/os 聚焦套件仅上游 RED 守卫红。`Spawn` 完成
    --spec --fresh` 四轮 451 用例，唯一红为 #525 既档 expected-red 守卫
    （test_co_channel_orphan_plain_recv_cancel.al，与本段无关），其余全绿；park 契约、wrap 契约
    与接口契约三探针直跑 PASS。
+
+## 修复记录（macOS arm64，2026-12-24，接口定版段）
+
+实施顺序之外的收尾：把接口定为后续不再变动的形态。版本号保持 1，VM 与全部模块由同一份头文件构建，不承诺
+二进制兼容。
+
+1. **头文件基础**（`lang/api/lang_module.h`）：头文件改为合法的 C11（加入 `<stdbool.h>`，内联函数里的
+   `nullptr` 改为 `NULL`，补上 `struct LangModuleApi` 的文件作用域前置声明）。导出宏 `AL_API` 改名为
+   `LANG_EXPORT`。Windows 下 7 个 libc 改名宏移到 `modules/common/posix_compat.h`。删除没有调用点的
+   `MakePtr` 与 `LANG_SLOT_PTR`，删除无人使用的 `LangFuncRef` 声明，联合体成员 `objVal` 并入 `ptrVal`。
+   新增入口宏 `LANG_MODULE_ENTRY(Init)`：生成的 `LangModuleInit` 先用 `LangModuleAbiReady` 核对版本、
+   六张表指针与各表长度，不一致时返回 `LANG_MODULE_ABI_MISMATCH`。
+2. **表结构**：领域表由取表函数改为核心结构末尾的指针成员（`coro`、`loop`、`debug`、`vm`、`object`、
+   `policy`）。核心表保留 31 个每个模块都用的入口。新表 `LangObjectApi`（`Wrap`、`Unwrap`、`RemoveWrap`
+   与类绑定两个入口）与 `LangPolicyApi`（能力门、配额、受管进程表、验证运行时共 18 个入口）从原
+   `LangVmApi` 分出。事件循环的类型擦除入口 `Open` 拆成 `OpenTimer`、`WatchFd`、`OpenActivity`，事件标志
+   改为 `LANG_LOOP_READ` / `LANG_LOOP_WRITE`，VM 在模块标志与事件循环自身的标志之间转换。`Receiver`、
+   `Module` 改为返回对象槽，`ContainerKind` 改为接收槽。
+3. **错误通道与注册**：`RegisterFunctions` 返回 `LangStatus`，整张表先校验后注册，被拒绝的行经输出参数
+   给出下标，不注册任何函数。`EnforceCapability` 返回状态码，拒绝时挂起带属性的 CapabilityError。
+   `Call` 改为状态码加输出参数。`LangFunctionReg` 增加首个字段 `structSize`，行以 `LANG_FUNC` 书写，
+   `NewFunction` 改为接收一行。选项结构体的校验规则写入头文件：接收方接受覆盖引入时布局的长度。
+   `Deref` 改名为 `ReleaseToBorrow`。此后没有入口让 C++ 异常跨过模块边界。
+4. **新入口**：`Import`（取代 `GetExport`，交出任意模块的命名空间）、`CallEx`（选项 `LangCallOpts`：
+   原生被调用方的接收者与关键字参数）、`OnShutdown`（VM 关闭时按后登记先执行运行回调，可取消）。
+5. **原生类**：`LANG_SLOT_CLASS` 把类值交给模块，`BindMethod` 与 `BindConstructor` 把原生函数绑定到
+   ALang 声明的类上。VM 侧新增按类索引的方法绑定表与构造函数表，`InstCallMethod` 与
+   `InstCallMethodKw` 在实例属性和类的 ALang 方法表都未命中时查询绑定，`InstNewObject` 在实例与属性
+   就绪后沿继承链运行构造函数。旧的插件接口（`lang/api/lang_native_class.h`、`native_class_plugin.cc`、
+   `AL_NATIVE_CLASS_PATH` 扫描及其测试）删除。
+6. **迁移**：18 个内置模块及 Windows 适配文件、`modules/common` 的两个共享头、`tests/native_module` 的
+   两个 C++ 模块、`tests/ut/resume_free` 的桩、`lang/lsp/gen_stubs.cc` 的录制桩；`tests/ut/http_serve`
+   的编译参数补上 `modules/common`。录制桩补上 `sys` 模块注册时读取的两个脚本环境入口，修复了
+   `--gen-stubs` 录制 `sys` 模块时的子进程崩溃。
+7. **守卫**（`tests/native_module/`）：`test_api_probe_entry_guard.al`（入口核对）、
+   `test_native_module_c11_module.al`（C11 编写的模块 `c_probe_mod.c`）、`test_api_probe_import.al`、
+   `test_api_probe_call_ex.al`、`test_api_probe_shutdown_callback.al`、`test_api_probe_class_binding.al`
+   （原生方法、关键字实参、继承、覆盖、构造函数与构造失败）；`test_native_module_iter_contract.al`
+   改为断言注册被拒绝时的状态码、行下标与整表不注册。
+8. **SPEC**：中英文第 22 章重写（接口结构、入口契约、扩展规则、原生类绑定一节），7.11 改写为内置原生类与
+   绑定原生代码的普通类两种形态；`AGENTS.md` 与 `docs/agents/architecture.md` 的接口规则同步。
+9. **验证**：
+   - 全部类目加套件七轮（定版段最后一次重建之前）：主轮 1770 项中 1767 项通过，3 项失败是录制桩、
+     `resume_free` 桩与 `http_serve` 编译参数三处遗留，本段内已修复；其余六轮除录制桩对应的
+     SPEC 用例外全部通过。
+   - 修复后的聚焦验证：`native_module`、`native`、`lsp`、`http` 四类目 158/158，SPEC 473/473，
+     C++ 单测全部构建并通过，GC 内存套件 30/30，缓存一致性套件通过。
+   - 最终重建后的全部类目单轮 1729 项中 1728 项通过，另有两轮 GC 模式轮各 91/91。唯一失败是
+     `coroutine/test_co_quota_more_shapes.al` 的一次偶发：第 4 段派生休眠协程时配额尚未归还而抛出
+     BudgetExceededError，同一二进制重跑 8 次与此前 6 次运行均通过，与本段改动无代码路径关联，
+     根因尚未测定。
+   - ASan 构建：`native_module`、`class`、`coroutine`、`gc` 类目 495/495 通过；随后 4 个 GC 压力用例
+     出现 `MarkPush` 读毒化对象，与 `reviews/issues/issue_552_asan_mode_gc_root_poison_family_20261223.md`
+     记录的用例和签名一致，该单立案时已在改动前的基线上复现。
+   - Windows 构建机上的复验仍待审计方执行。

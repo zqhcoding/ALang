@@ -1,3 +1,4 @@
+#include "posix_compat.h"
 #include "socket_raw.h"
 
 #include <cstdlib>
@@ -564,7 +565,7 @@ static void RunDnsResolve(DnsResolveCtx *dnsCtx, const char *hostnameCopy) {
   pd->ipStr = ipStr;
   free(dnsCtx);
 
-  api->Loop(api)->Post(api, DnsResolveCallback, pd);
+  api->loop->Post(api, DnsResolveCallback, pd);
 }
 
 void SocketDnsResolve(const char *hostname, LangModuleApi *api, void (*cb)(void *ctx, const char *result), void *ctx) {
@@ -572,7 +573,7 @@ void SocketDnsResolve(const char *hostname, LangModuleApi *api, void (*cb)(void 
   dnsCtx->cb = cb;
   dnsCtx->userCtx = ctx;
   dnsCtx->api = api;
-  dnsCtx->isShuttingDown = api->IsVmShuttingDown;
+  dnsCtx->isShuttingDown = api->vm->IsVmShuttingDown;
 
   char *hostnameCopy = strdup(hostname);
   std::thread(RunDnsResolve, dnsCtx, hostnameCopy).detach();
@@ -640,7 +641,7 @@ static void RunTcpConnectTask(TcpConnectTask *task) {
   LangModuleApi *api = task->api;
   free(task);
 
-  api->Loop(api)->Post(api, TcpConnectPostedCallback, pd);
+  api->loop->Post(api, TcpConnectPostedCallback, pd);
 }
 
 void SocketTcpConnectAsync(const char *host, int port, LangModuleApi *api, void (*cb)(void *ctx, int fd, int err),
@@ -652,7 +653,7 @@ void SocketTcpConnectAsync(const char *host, int port, LangModuleApi *api, void 
   task->host = strdup(host);
   task->port = port;
   task->cancelFlag = cancelFlag;
-  task->isShuttingDown = api->IsVmShuttingDown;
+  task->isShuttingDown = api->vm->IsVmShuttingDown;
 
   std::thread(RunTcpConnectTask, task).detach();
 }

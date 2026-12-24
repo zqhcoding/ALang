@@ -2,18 +2,18 @@
 #include "lang_module.h"
 
 static const LangFunctionReg kCodecFunctions[] = {
-  {"decode", CodecDecode, nullptr, 2, nullptr},
-  {"encode", CodecEncode, nullptr, 2, nullptr},
-  {"names", CodecNames, nullptr, 0, nullptr},
-  {nullptr, nullptr, nullptr, 0, nullptr},
+  LANG_FUNC("decode", CodecDecode, nullptr, 2, nullptr),
+  LANG_FUNC("encode", CodecEncode, nullptr, 2, nullptr),
+  LANG_FUNC("names", CodecNames, nullptr, 0, nullptr),
+  LANG_FUNC_END,
 };
 
-AL_API int LangModuleInit(LangModuleApi *api) {
-  if (api->version != LANG_MODULE_API_VERSION) {
-    return -1;
+static int ModuleInit(LangModuleApi *api) {
+  if (LANG_REGISTER_FUNCTIONS(api, kCodecFunctions)) {
+    return 1;
   }
-
-  api->RegisterFunctions(api, kCodecFunctions);
 
   return 0;
 }
+
+LANG_MODULE_ENTRY(ModuleInit);

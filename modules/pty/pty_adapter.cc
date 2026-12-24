@@ -1,12 +1,11 @@
+#include "posix_compat.h"
 #ifndef _WIN32
-
 #include "pty_adapter.h"
 #include "pty_context.h"
 #include "pty_util.h"
 #include "blocking_queue.h"
 #include "coro_completion.h"
 #include "process_options.h"
-
 #ifdef __APPLE__
 #include <util.h>
 #else
@@ -21,7 +20,6 @@
 #include <unistd.h>
 #include <ctime>
 #include <cerrno>
-
 #include <atomic>
 #include <cstdlib>
 #include <cstring>
@@ -30,35 +28,30 @@
 #include <mutex>
 #include <string>
 #include <vector>
-
 static LangSlot NewFn(LangModuleApi *api, LangNativeFunc func, void *data, int argCount, const char *const *argNames) {
   LangSlot out = api->MakeVoid(api);
-  if (api->NewFunction(api, func, data, argCount, argNames, &out) != LANG_OK) {
+  LangFunctionReg reg = LANG_FUNC("", func, data, argCount, argNames);
+  if (api->NewFunction(api, &reg, &out) != LANG_OK) {
     return api->MakeVoid(api);
   }
   return out;
 }
-
 // NUL-terminated literal or buffer to a length-carried string slot.
 static LangSlot MkStr(LangModuleApi *api, const char *s) { return api->MakeString(api, s, strlen(s)); }
-
 static void PtyEmitEvent(LangModuleApi *api, const char *type, const std::string &details) {
-  const LangVmApi *vmApi = api->Vm(api);
+  const LangPolicyApi *vmApi = api->policy;
   if (vmApi != nullptr && vmApi->EmitEvent != nullptr) {
     vmApi->EmitEvent(api, type, details.c_str());
   }
 }
-
 static std::mutex g_ptyAliveMutex;
 static std::map<pid_t, std::weak_ptr<std::atomic<bool>>> g_ptyAlive;
-
 static std::shared_ptr<std::atomic<bool>> PtyTrackAlive(pid_t pid) {
   auto state = std::make_shared<std::atomic<bool>>(true);
   std::lock_guard<std::mutex> lock(g_ptyAliveMutex);
   g_ptyAlive[pid] = state;
   return state;
 }
-
 static void PtyMarkDead(pid_t pid) {
   std::lock_guard<std::mutex> lock(g_ptyAliveMutex);
   auto it = g_ptyAlive.find(pid);
@@ -69,13 +62,10 @@ static void PtyMarkDead(pid_t pid) {
     g_ptyAlive.erase(it);
   }
 }
-
 static LangSlot PtyFinalize(LangModuleApi *api, void *data, const LangSlot *args, int argc);
-
 static const int kPtyBufSize = 65536;
 static const int kDefaultRows = 24;
 static const int kDefaultCols = 80;
-
 // Throw a typed pty error carrying .errno for syscall failures - the fs and
 // os modules attach the same attribute, so consumers branch on it the same
 // way. Validation and closed-pty failures keep the plain RaiseError
@@ -86,14 +76,12 @@ static void RaisePtyErrnoError(LangModuleApi *api, const char *msg, int err) {
   LangSlot vals[] = {errnoVal};
   RaiseErrEx(api, "OSError", msg, names, vals, 1);
 }
-
 // Monotonic clock in milliseconds for wait-window deadlines.
 static double PtyNowMs() {
   struct timespec ts;
   clock_gettime(CLOCK_MONOTONIC, &ts);
   return static_cast<double>(ts.tv_sec) * 1000.0 + static_cast<double>(ts.tv_nsec) / 1e6;
 }
-
 // Sleep ~ms with EINTR safety: nanosleep retries with the remaining time
 // the kernel fills in. poll() cannot pace these windows - it does not
 // auto-restart on EINTR (SA_RESTART does not cover it) and the host VM's
@@ -107,7 +95,6 @@ static void PtyPacedSleepMs(long ms) {
     // retry with the remaining time
   }
 }
-
 // poll() with EINTR-safe remaining-time pacing; timeoutMs < 0 waits
 // indefinitely (retrying across interrupts). Returns poll's verdict.
 static int PtyPollFd(struct pollfd *pfd, int timeoutMs) {
@@ -133,7 +120,6 @@ static int PtyPollFd(struct pollfd *pfd, int timeoutMs) {
     }
   }
 }
-
 // Free a PtyAsyncContext (resultStr + errorMsg + struct). Shared by the
 // resume path and the park release callback so
 // VM shutdown can free contexts from coroutines abandoned in CORO_WAITING.
@@ -148,7 +134,7 @@ static void PtyAsyncContextFree(PtyAsyncContext *ctx) {
   if (ctx->langCoro != nullptr && ctx->langApi != nullptr) {
     auto *api = static_cast<LangModuleApi *>(ctx->langApi);
     {
-      api->Coro(api)->CancelWake(api, ctx->langCoro, ctx);
+      api->coro->CancelWake(api, ctx->langCoro, ctx);
     }
     ctx->langCoro = nullptr;
   }
@@ -158,7 +144,6 @@ static void PtyAsyncContextFree(PtyAsyncContext *ctx) {
   free(ctx->drainedOutput);
   free(ctx);
 }
-
 // Signal an in-flight pool write on this pty to stop draining. The write
 // Wrap tags for the in-flight drain registrations. The addresses of these
 // file-statics are unique per loaded module instance, so an Unwrap with them
@@ -174,7 +159,6 @@ static uint64_t PtyReadCtxTag() {
   static const char tagStorage = 0;
   return reinterpret_cast<uint64_t>(&tagStorage);
 }
-
 // Register an in-flight drain on the pty object so the close/kill/terminate
 // paths can flag it. Re-registration under the same tag replaces the
 // previous binding (RemoveWrap first), matching the single-slot attr
@@ -187,18 +171,16 @@ static void PtyBindInFlightCtx(LangModuleApi *api, LangSlot obj, uint64_t tag, v
   opts.data = ctx;
   opts.tag = tag;
   void *dropped = nullptr;
-  api->Vm(api)->RemoveWrap(api, obj, tag, &dropped);
-  api->Vm(api)->Wrap(api, obj, &opts);
+  api->object->RemoveWrap(api, obj, tag, &dropped);
+  api->object->Wrap(api, obj, &opts);
 }
-
 // Drop the in-flight registration BEFORE the context is freed: the binding
 // must never name freed memory (a close racing this resume would flag a
 // dead context otherwise).
 static void PtyDetachInFlightCtx(LangModuleApi *api, LangSlot obj, uint64_t tag) {
   void *dropped = nullptr;
-  api->Vm(api)->RemoveWrap(api, obj, tag, &dropped);
+  api->object->RemoveWrap(api, obj, tag, &dropped);
 }
-
 // context is registered on the object for the duration of the park; close/
 // kill/terminate paths flag it BEFORE closing the master fd so the drain
 // stops at the next iteration boundary instead of racing the fd number into
@@ -207,12 +189,11 @@ static void PtyDetachInFlightCtx(LangModuleApi *api, LangSlot obj, uint64_t tag)
 // drivers are single-writer; document, don't queue).
 static void PtyCancelInFlightWrite(LangModuleApi *api, void *obj) {
   void *ptr = nullptr;
-  if (api->Vm(api)->Unwrap(api, ObjSlot(obj), PtyWriteCtxTag(), &ptr) != LANG_OK || ptr == nullptr) {
+  if (api->object->Unwrap(api, LangSlotObject(obj), PtyWriteCtxTag(), &ptr) != LANG_OK || ptr == nullptr) {
     return;
   }
   static_cast<PtyAsyncContext *>(ptr)->cancelFlag.store(1, std::memory_order_relaxed);
 }
-
 // Cancel an in-flight pool READ on this pty (single-slot registration,
 // symmetric to the write side). A parked poll/read holds the master's
 // open-file description alive past close(), which delays the tty hangup a
@@ -220,12 +201,11 @@ static void PtyCancelInFlightWrite(LangModuleApi *api, void *obj) {
 // promptly when close/kill/terminate runs.
 static void PtyCancelInFlightRead(LangModuleApi *api, void *obj) {
   void *ptr = nullptr;
-  if (api->Vm(api)->Unwrap(api, ObjSlot(obj), PtyReadCtxTag(), &ptr) != LANG_OK || ptr == nullptr) {
+  if (api->object->Unwrap(api, LangSlotObject(obj), PtyReadCtxTag(), &ptr) != LANG_OK || ptr == nullptr) {
     return;
   }
   static_cast<PtyAsyncContext *>(ptr)->cancelFlag.store(1, std::memory_order_relaxed);
 }
-
 // poll() with a cancellation escape: long and indefinite waits are sliced
 // into ~50ms poll slices with a cancelFlag check between slices, so a
 // close on another thread stops the pool job promptly and releases the fd
@@ -255,7 +235,6 @@ static int PtyPollCancellable(struct pollfd *pfd, int timeoutMs, PtyAsyncContext
     // Slice elapsed or interrupted: re-check cancel and deadline.
   }
 }
-
 // Park release callback (LangParkOpts::cleanup). VM shutdown invokes this
 // for HeapFrames abandoned in CORO_WAITING state, freeing the
 // PtyAsyncContext that would otherwise leak at process exit.
@@ -263,25 +242,22 @@ static void PtyCoroContextCleanup(LangModuleApi *api, const LangParkInfo *info) 
   (void)api;
   PtyAsyncContextFree(static_cast<PtyAsyncContext *>(info->ctx));
 }
-
 static int GetMasterFd(LangModuleApi *api, void *obj) {
   LangSlot fdSlot =
-    api->Get(api, ObjSlot(obj), api->MakeString(api, "__masterFd", strlen("__masterFd")), LANG_READ_HAND_OUT);
+    api->Get(api, LangSlotObject(obj), api->MakeString(api, "__masterFd", strlen("__masterFd")), LANG_READ_HAND_OUT);
   if (fdSlot.type != LANG_SLOT_INT) {
     return -1;
   }
   return static_cast<int>(fdSlot.value.intVal);
 }
-
 static pid_t GetChildPid(LangModuleApi *api, void *obj) {
   LangSlot pidSlot =
-    api->Get(api, ObjSlot(obj), api->MakeString(api, "__childPid", strlen("__childPid")), LANG_READ_HAND_OUT);
+    api->Get(api, LangSlotObject(obj), api->MakeString(api, "__childPid", strlen("__childPid")), LANG_READ_HAND_OUT);
   if (pidSlot.type != LANG_SLOT_INT) {
     return -1;
   }
   return static_cast<pid_t>(pidSlot.value.intVal);
 }
-
 // Drain a master fd until EOF/EIO/hangup, a quiet stretch, or the budget
 // expires. Empties the tty output queue the slave-side writer is blocked
 // on: a child can be SIGKILL-immune in an exit-path tty flush until the
@@ -331,7 +307,6 @@ static void DrainMasterQuiet(int fd, double budgetMs) {
     }
   }
 }
-
 // Terminate the child: SIGTERM, ~2s grace, then SIGKILL; reap the zombie.
 // The wait sections run inside a native wait point: a child stuck exiting
 // (its final pty write held by the kernel) makes the blocking waitpid below
@@ -343,11 +318,10 @@ static void TerminateChild(LangModuleApi *api, void *obj) {
     return;
   }
   PtyMarkDead(childPid);
-
   long pgid = 0;
   {
     LangSlot pgidSlot =
-      api->Get(api, ObjSlot(obj), api->MakeString(api, "__pgid", strlen("__pgid")), LANG_READ_HAND_OUT);
+      api->Get(api, LangSlotObject(obj), api->MakeString(api, "__pgid", strlen("__pgid")), LANG_READ_HAND_OUT);
     if (pgidSlot.type == LANG_SLOT_INT) {
       pgid = static_cast<long>(pgidSlot.value.intVal);
     }
@@ -367,7 +341,7 @@ static void TerminateChild(LangModuleApi *api, void *obj) {
   int status = 0;
   bool reaped = false;
   bool closedMaster = false;
-  api->Vm(api)->BeginNativeWait(api);
+  api->vm->BeginNativeWait(api);
   // EINTR-safe grace: poll()-paced loops collapse under the host VM's
   // signal activity (poll is not auto-restarted on EINTR), so the grace
   // deadline is monotonic-clock based and the pacing retries EINTR.
@@ -386,7 +360,7 @@ static void TerminateChild(LangModuleApi *api, void *obj) {
     }
     PtyPacedSleepMs(50);
   }
-  api->Vm(api)->EndNativeWait(api);
+  api->vm->EndNativeWait(api);
   if (!reaped) {
     if (pgid > 0) {
       kill(static_cast<pid_t>(-pgid), SIGKILL);
@@ -414,9 +388,9 @@ static void TerminateChild(LangModuleApi *api, void *obj) {
     // way.
     int currentFd = GetMasterFd(api, obj);
     if (currentFd >= 0 && currentFd == masterFd) {
-      api->Vm(api)->BeginNativeWait(api);
+      api->vm->BeginNativeWait(api);
       DrainMasterQuiet(currentFd, 1000.0);
-      api->Vm(api)->EndNativeWait(api);
+      api->vm->EndNativeWait(api);
     }
     if (currentFd >= 0 && currentFd == masterFd) {
       close(currentFd);
@@ -430,7 +404,7 @@ static void TerminateChild(LangModuleApi *api, void *obj) {
     // coordinator never heartbeats again. A child still unreaped after the
     // deadline is left to the exit-time reaper instead of pinning the VM
     // thread; the object's pid/fd attributes are reset either way.
-    api->Vm(api)->BeginNativeWait(api);
+    api->vm->BeginNativeWait(api);
     double reapDeadline = PtyNowMs() + 3000.0;
     pid_t r = 0;
     for (;;) {
@@ -443,7 +417,7 @@ static void TerminateChild(LangModuleApi *api, void *obj) {
       }
       PtyPacedSleepMs(50);
     }
-    api->Vm(api)->EndNativeWait(api);
+    api->vm->EndNativeWait(api);
     if (r == childPid) {
       reaped = true;
     }
@@ -457,21 +431,19 @@ static void TerminateChild(LangModuleApi *api, void *obj) {
     PtyEmitEvent(api, "process_reap_failed", "{\"pid\":" + std::to_string(static_cast<long>(childPid)) + "}");
   }
   if (closedMaster) {
-    api->Set(api, ObjSlot(obj), api->MakeString(api, "__masterFd", strlen("__masterFd")), api->MakeInt(api, -1),
+    api->Set(api, LangSlotObject(obj), api->MakeString(api, "__masterFd", strlen("__masterFd")), api->MakeInt(api, -1),
              LANG_SET_PUT);
   }
-  api->Set(api, ObjSlot(obj), api->MakeString(api, "__childPid", strlen("__childPid")), api->MakeInt(api, -1),
+  api->Set(api, LangSlotObject(obj), api->MakeString(api, "__childPid", strlen("__childPid")), api->MakeInt(api, -1),
            LANG_SET_PUT);
   {
-    const LangVmApi *vmApi = api->Vm(api);
+    const LangPolicyApi *vmApi = api->policy;
     if (vmApi != nullptr && vmApi->UnregisterManagedProcess != nullptr) {
       vmApi->UnregisterManagedProcess(api, static_cast<long>(childPid));
     }
   }
 }
-
 // ========== Process options helpers ==========
-
 static std::string PtyBuildEnvValue(const ProcessLaunchOptions &opts, const char *name) {
   for (const auto &kv : opts.env) {
     if (kv.first == name) {
@@ -484,7 +456,6 @@ static std::string PtyBuildEnvValue(const ProcessLaunchOptions &opts, const char
   const char *v = getenv(name);
   return v != nullptr ? v : "";
 }
-
 static std::string PtyResolveExecutable(const std::string &exe, const ProcessLaunchOptions &opts) {
   if (exe.find('/') != std::string::npos) {
     return exe;
@@ -511,7 +482,6 @@ static std::string PtyResolveExecutable(const std::string &exe, const ProcessLau
   }
   return exe;
 }
-
 static std::vector<std::string> PtyBuildEnvStrings(const ProcessLaunchOptions &opts, LangModuleApi *api) {
   std::vector<std::string> out;
   if (!opts.clearEnv) {
@@ -547,15 +517,12 @@ static std::vector<std::string> PtyBuildEnvStrings(const ProcessLaunchOptions &o
   KeepInheritedPolicyEnv(out);
   return out;
 }
-
 // ========== PtySpawn ==========
-
 LangSlot PtySpawn(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   if (argc < 1 || args[0].type != LANG_SLOT_OBJECT) {
     RaiseErr(api, "TypeError", "pty.spawn: first argument must be an array of strings");
     return api->MakeVoid(api);
   }
-
   int rows = kDefaultRows;
   int cols = kDefaultCols;
   int nextArg = 1;
@@ -581,13 +548,11 @@ LangSlot PtySpawn(LangModuleApi *api, void *data, const LangSlot *args, int argc
   if (PtyValidateSizeRange(api, static_cast<long long>(rows), static_cast<long long>(cols)) != 0) {
     return api->MakeVoid(api);
   }
-
   std::vector<std::string> argv;
   if (BuildArgvFromList(api, &args[0], argv) != 0) {
     RaiseErr(api, "TypeError", "pty.spawn: argv must be a non-empty array of strings");
     return api->MakeVoid(api);
   }
-
   ProcessLaunchOptions opts;
   if (argc > nextArg) {
     if (!ParseProcessOptions(api, args[nextArg], &opts)) {
@@ -612,7 +577,6 @@ LangSlot PtySpawn(LangModuleApi *api, void *data, const LangSlot *args, int argc
     argv.push_back("-c");
     argv.push_back(command);
   }
-
   std::vector<std::string> envStrings = PtyBuildEnvStrings(opts, api);
   std::vector<char *> envp;
   envp.reserve(envStrings.size() + 1);
@@ -621,13 +585,11 @@ LangSlot PtySpawn(LangModuleApi *api, void *data, const LangSlot *args, int argc
   }
   envp.push_back(nullptr);
   std::string resolvedExe = PtyResolveExecutable(argv[0], opts);
-
   struct winsize ws;
   ws.ws_row = static_cast<unsigned short>(rows);
   ws.ws_col = static_cast<unsigned short>(cols);
   ws.ws_xpixel = 0;
   ws.ws_ypixel = 0;
-
   int masterFd;
   const rlim_t childFsLimit = ChildFsSizeLimit(api);
   pid_t childPid = forkpty(&masterFd, nullptr, nullptr, &ws);
@@ -635,7 +597,6 @@ LangSlot PtySpawn(LangModuleApi *api, void *data, const LangSlot *args, int argc
     RaisePtyErrnoError(api, "pty.spawn: forkpty failed", errno);
     return api->MakeVoid(api);
   }
-
   if (childPid == 0) {
     if (!opts.cwd.empty() && chdir(opts.cwd.c_str()) != 0) {
       _exit(126);
@@ -655,22 +616,20 @@ LangSlot PtySpawn(LangModuleApi *api, void *data, const LangSlot *args, int argc
     execve(resolvedExe.c_str(), childArgv.data(), envp.data());
     _exit(127);
   }
-
   LangSlot obj = api->NewContainer(api, LANG_CONTAINER_NONE);
   if (obj.type != LANG_SLOT_OBJECT) {
     close(masterFd);
     kill(childPid, SIGTERM);
     return api->MakeVoid(api);
   }
-
-  api->Set(api, ObjSlot(obj.value.objVal), api->MakeString(api, "__masterFd", strlen("__masterFd")),
+  api->Set(api, LangSlotObject(obj.value.ptrVal), api->MakeString(api, "__masterFd", strlen("__masterFd")),
            api->MakeInt(api, static_cast<long>(masterFd)), LANG_SET_PUT);
-  api->Set(api, ObjSlot(obj.value.objVal), api->MakeString(api, "__childPid", strlen("__childPid")),
+  api->Set(api, LangSlotObject(obj.value.ptrVal), api->MakeString(api, "__childPid", strlen("__childPid")),
            api->MakeInt(api, static_cast<long>(childPid)), LANG_SET_PUT);
-  api->Set(api, ObjSlot(obj.value.objVal), api->MakeString(api, "__pgid", strlen("__pgid")),
+  api->Set(api, LangSlotObject(obj.value.ptrVal), api->MakeString(api, "__pgid", strlen("__pgid")),
            api->MakeInt(api, opts.newProcessGroup ? static_cast<long>(childPid) : 0), LANG_SET_PUT);
   {
-    const LangVmApi *vmApi = api->Vm(api);
+    const LangPolicyApi *vmApi = api->policy;
     if (vmApi != nullptr && vmApi->RegisterManagedProcess != nullptr) {
       vmApi->RegisterManagedProcess(api, static_cast<long>(childPid),
                                     opts.newProcessGroup ? static_cast<long>(childPid) : 0);
@@ -721,50 +680,46 @@ LangSlot PtySpawn(LangModuleApi *api, void *data, const LangSlot *args, int argc
       kill(childPid, SIGKILL);
     }).detach();
   }
-
-  api->Set(api, ObjSlot(obj.value.objVal), api->MakeString(api, "write", strlen("write")),
+  api->Set(api, LangSlotObject(obj.value.ptrVal), api->MakeString(api, "write", strlen("write")),
            NewFn(api, PtyWrite, nullptr, 1, nullptr), LANG_SET_PUT);
-  api->Set(api, ObjSlot(obj.value.objVal), api->MakeString(api, "read", strlen("read")),
+  api->Set(api, LangSlotObject(obj.value.ptrVal), api->MakeString(api, "read", strlen("read")),
            NewFn(api, PtyRead, nullptr, 0, nullptr), LANG_SET_PUT);
-  api->Set(api, ObjSlot(obj.value.objVal), api->MakeString(api, "poll", strlen("poll")),
+  api->Set(api, LangSlotObject(obj.value.ptrVal), api->MakeString(api, "poll", strlen("poll")),
            NewFn(api, PtyPoll, nullptr, 0, nullptr), LANG_SET_PUT);
-  api->Set(api, ObjSlot(obj.value.objVal), api->MakeString(api, "pid", strlen("pid")),
+  api->Set(api, LangSlotObject(obj.value.ptrVal), api->MakeString(api, "pid", strlen("pid")),
            NewFn(api, PtyPid, nullptr, 0, nullptr), LANG_SET_PUT);
-  api->Set(api, ObjSlot(obj.value.objVal), api->MakeString(api, "wait", strlen("wait")),
+  api->Set(api, LangSlotObject(obj.value.ptrVal), api->MakeString(api, "wait", strlen("wait")),
            NewFn(api, PtyWait, nullptr, 0, nullptr), LANG_SET_PUT);
-  api->Set(api, ObjSlot(obj.value.objVal), api->MakeString(api, "kill", strlen("kill")),
+  api->Set(api, LangSlotObject(obj.value.ptrVal), api->MakeString(api, "kill", strlen("kill")),
            NewFn(api, PtyKill, nullptr, 0, nullptr), LANG_SET_PUT);
-  api->Set(api, ObjSlot(obj.value.objVal), api->MakeString(api, "close", strlen("close")),
+  api->Set(api, LangSlotObject(obj.value.ptrVal), api->MakeString(api, "close", strlen("close")),
            NewFn(api, PtyClose, nullptr, 0, nullptr), LANG_SET_PUT);
-  api->Set(api, ObjSlot(obj.value.objVal), api->MakeString(api, "setSize", strlen("setSize")),
+  api->Set(api, LangSlotObject(obj.value.ptrVal), api->MakeString(api, "setSize", strlen("setSize")),
            NewFn(api, PtySetSize, nullptr, 2, nullptr), LANG_SET_PUT);
-  api->Set(api, ObjSlot(obj.value.objVal), api->MakeString(api, "getSize", strlen("getSize")),
+  api->Set(api, LangSlotObject(obj.value.ptrVal), api->MakeString(api, "getSize", strlen("getSize")),
            NewFn(api, PtyGetSize, nullptr, 0, nullptr), LANG_SET_PUT);
-  api->Set(api, ObjSlot(obj.value.objVal), api->MakeString(api, "readBytes", strlen("readBytes")),
+  api->Set(api, LangSlotObject(obj.value.ptrVal), api->MakeString(api, "readBytes", strlen("readBytes")),
            NewFn(api, PtyReadBytes, nullptr, -1, nullptr), LANG_SET_PUT);
-  api->Set(api, ObjSlot(obj.value.objVal), api->MakeString(api, "fileno", strlen("fileno")),
+  api->Set(api, LangSlotObject(obj.value.ptrVal), api->MakeString(api, "fileno", strlen("fileno")),
            NewFn(api, PtyFileno, nullptr, 0, nullptr), LANG_SET_PUT);
-  api->Set(api, ObjSlot(obj.value.objVal), api->MakeString(api, "__finalize", strlen("__finalize")),
+  api->Set(api, LangSlotObject(obj.value.ptrVal), api->MakeString(api, "__finalize", strlen("__finalize")),
            NewFn(api, PtyFinalize, nullptr, 0, nullptr), LANG_SET_PUT);
-
   return obj;
 }
-
 // ========== PtyWrite ==========
-
 LangSlot PtyWrite(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   // Resume path: the parking call's return value is discarded by the VM
   // while the coroutine sits in CORO_WAITING; the wake re-enters here with
   // resumeContext set, and this call's return becomes the real result.
-  if (api->Coro(api)->ResumeContext(api) != nullptr) {
-    PtyAsyncContext *ctx = static_cast<PtyAsyncContext *>(api->Coro(api)->ResumeContext(api));
+  if (api->coro->ResumeContext(api) != nullptr) {
+    PtyAsyncContext *ctx = static_cast<PtyAsyncContext *>(api->coro->ResumeContext(api));
     size_t total = ctx->writeTotal;
     int writeErr = ctx->writeErr;
     int writeErrno = ctx->writeErrno;
     // Drop the in-flight-write registration BEFORE freeing the context: the
     // binding must never name freed memory (a close racing this resume
     // would flag a dead context otherwise).
-    PtyDetachInFlightCtx(api, ObjSlot(api->Receiver(api)), PtyWriteCtxTag());
+    PtyDetachInFlightCtx(api, api->Receiver(api), PtyWriteCtxTag());
     PtyAsyncContextFree(ctx);
     if (writeErr == 1) {
       std::string msg = "pty.write: write failed";
@@ -792,19 +747,17 @@ LangSlot PtyWrite(LangModuleApi *api, void *data, const LangSlot *args, int argc
     }
     return api->MakeInt(api, static_cast<long>(total));
   }
-
-  void *obj = api->Receiver(api);
+  LangSlot objSlot = api->Receiver(api);
+  void *obj = LangSlotPtr(&objSlot);
   int masterFd = GetMasterFd(api, obj);
   if (masterFd < 0) {
     RaiseErr(api, "OSError", "pty: PTY is not open");
     return api->MakeVoid(api);
   }
-
   if (argc < 1 || (args[0].type != LANG_SLOT_STRING && args[0].type != LANG_SLOT_BYTES)) {
     RaiseErr(api, "TypeError", "pty.write: argument must be str or bytes");
     return api->MakeVoid(api);
   }
-
   const char *payload = nullptr;
   size_t len = 0;
   if (args[0].type == LANG_SLOT_STRING) {
@@ -817,7 +770,6 @@ LangSlot PtyWrite(LangModuleApi *api, void *data, const LangSlot *args, int argc
   if (len == 0) {
     return api->MakeInt(api, 0);
   }
-
   // Coroutine context: the master fd is blocking, so a full pty input
   // buffer with a child that never reads would stall the executor thread
   // for an unbounded time inside this native call (observed: the burst e2e
@@ -827,15 +779,14 @@ LangSlot PtyWrite(LangModuleApi *api, void *data, const LangSlot *args, int argc
   // pty.read/readBytes already use, with the pool completion probe keeping
   // the blocking pump non-quiescent for the watchdog for as long as the
   // write is in flight.
-  if (api->Coro(api)->Frame(api) != nullptr) {
+  if (api->coro->Frame(api) != nullptr) {
     CoroCompletionHub::Instance().Initialize(api);
-
     PtyAsyncContext *ctx = static_cast<PtyAsyncContext *>(calloc(1, sizeof(PtyAsyncContext)));
     if (ctx == nullptr) {
       RaiseErr(api, "OSError", "pty.write: allocation failed");
       return api->MakeInt(api, 0);
     }
-    ctx->langCoro = api->Coro(api)->Frame(api);
+    ctx->langCoro = api->coro->Frame(api);
     ctx->langApi = api;
     ctx->masterFd = masterFd;
     // The payload must be copied out before the park: a parked frame's arg
@@ -848,12 +799,10 @@ LangSlot PtyWrite(LangModuleApi *api, void *data, const LangSlot *args, int argc
     }
     memcpy(ctx->writeData, payload, len);
     ctx->writeLen = len;
-
     // Register the in-flight write on the object so the close/kill/terminate
     // paths can flag the drain before they recycle the master fd (see the
     // cancelFlag notes in pty_context.h and PtyCancelInFlightWrite).
-    PtyBindInFlightCtx(api, ObjSlot(obj), PtyWriteCtxTag(), ctx);
-
+    PtyBindInFlightCtx(api, LangSlotObject(obj), PtyWriteCtxTag(), ctx);
     BlockingWorkQueue::Instance().Submit({
       .func =
         [](void *c) {
@@ -934,19 +883,18 @@ LangSlot PtyWrite(LangModuleApi *api, void *data, const LangSlot *args, int argc
               wakeOpts.frame = pc->langCoro;
               wakeOpts.ioContext = pc;
               int delivered = LANG_WAKE_REJECTED;
-              api2->Coro(api2)->Wake(api2, &wakeOpts, &delivered);
+              api2->coro->Wake(api2, &wakeOpts, &delivered);
             },
             c);
         },
     });
-
     {
       LangParkOpts parkOpts{};
       parkOpts.structSize = sizeof(LangParkOpts);
       parkOpts.ioContext = ctx;
       parkOpts.cleanup = PtyCoroContextCleanup;
       int resumed = LANG_RESUMED;
-      if (api->Coro(api)->Park(api, &parkOpts, &resumed) != LANG_OK) {
+      if (api->coro->Park(api, &parkOpts, &resumed) != LANG_OK) {
         // A nested-native park refusal: the pending RuntimeError is raised at
         // the call boundary; return MakeVoid without further VM calls.
         return api->MakeVoid(api);
@@ -954,7 +902,6 @@ LangSlot PtyWrite(LangModuleApi *api, void *data, const LangSlot *args, int argc
     }
     return api->MakeInt(api, 0);
   }
-
   // Finalizer/embedder context: the write drains inline on the calling
   // thread inside a native wait point (a no-op inside a running collect
   // and off executors), mirroring pty.read's finalizer path. Error
@@ -963,7 +910,7 @@ LangSlot PtyWrite(LangModuleApi *api, void *data, const LangSlot *args, int argc
   size_t total = 0;
   int writeErr = 0;
   int writeErrno = 0;
-  api->Vm(api)->BeginNativeWait(api);
+  api->vm->BeginNativeWait(api);
   while (total < len) {
     ssize_t written = write(masterFd, payload + total, len - total);
     if (written < 0) {
@@ -981,7 +928,7 @@ LangSlot PtyWrite(LangModuleApi *api, void *data, const LangSlot *args, int argc
     }
     total += static_cast<size_t>(written);
   }
-  api->Vm(api)->EndNativeWait(api);
+  api->vm->EndNativeWait(api);
   if (writeErr == 1) {
     std::string msg = "pty.write: write failed";
     if (writeErrno != 0) {
@@ -1000,19 +947,16 @@ LangSlot PtyWrite(LangModuleApi *api, void *data, const LangSlot *args, int argc
     RaiseErr(api, "OSError", "pty.write: write returned 0");
     return api->MakeInt(api, 0);
   }
-
   return api->MakeInt(api, static_cast<long>(total));
 }
-
 // ========== PtyRead ==========
-
 LangSlot PtyRead(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
-  if (api->Coro(api)->ResumeContext(api) != nullptr) {
-    PtyAsyncContext *ctx = static_cast<PtyAsyncContext *>(api->Coro(api)->ResumeContext(api));
+  if (api->coro->ResumeContext(api) != nullptr) {
+    PtyAsyncContext *ctx = static_cast<PtyAsyncContext *>(api->coro->ResumeContext(api));
     // Drop the in-flight-read registration BEFORE freeing the context: the
     // binding must never name freed memory (a close racing this resume
     // would flag a dead context otherwise).
-    PtyDetachInFlightCtx(api, ObjSlot(api->Receiver(api)), PtyReadCtxTag());
+    PtyDetachInFlightCtx(api, api->Receiver(api), PtyReadCtxTag());
     if (ctx->errorMsg != nullptr) {
       // Copy the message out, free the context (and its malloc'd message),
       // then report; the boundary raises the typed error after this returns.
@@ -1030,27 +974,27 @@ LangSlot PtyRead(LangModuleApi *api, void *data, const LangSlot *args, int argc)
     if (ctx->resultStr != nullptr) {
       // NUL contract and UTF-8 carry-over both handled by the shared
       // string assembly (pending + chunk -> clean text, residual kept).
-      result = PtyMakeReadString(api, api->Receiver(api), ctx->resultStr, static_cast<size_t>(ctx->resultStrLen));
+      result = PtyMakeReadString(api, LangReceiverPtr(api), ctx->resultStr, static_cast<size_t>(ctx->resultStrLen));
     } else {
       result = api->MakeString(api, "", 0);
     }
     PtyAsyncContextFree(ctx);
     return result;
   }
-
-  void *obj = api->Receiver(api);
+  LangSlot objSlot = api->Receiver(api);
+  void *obj = LangSlotPtr(&objSlot);
   int masterFd = GetMasterFd(api, obj);
   // Return buffered output drained by a prior wait() before reading new data.
   // A bytes-form buffer means the drained output carries NULs: refuse WITHOUT
   // clearing the attribute so a readBytes call can still recover the data.
-  LangSlot drained =
-    api->Get(api, ObjSlot(obj), api->MakeString(api, "__drainedOutput", strlen("__drainedOutput")), LANG_READ_HAND_OUT);
+  LangSlot drained = api->Get(api, LangSlotObject(obj),
+                              api->MakeString(api, "__drainedOutput", strlen("__drainedOutput")), LANG_READ_HAND_OUT);
   if (drained.type == LANG_SLOT_BYTES && drained.value.ptrVal != nullptr) {
     RaiseErr(api, "ValueError", "pty.read: drained output contains NUL bytes (use readBytes)");
     return api->MakeString(api, "", 0);
   }
   if (drained.type == LANG_SLOT_STRING && drained.value.strVal != nullptr && drained.value.strVal[0] != '\0') {
-    api->Set(api, ObjSlot(obj), api->MakeString(api, "__drainedOutput", strlen("__drainedOutput")),
+    api->Set(api, LangSlotObject(obj), api->MakeString(api, "__drainedOutput", strlen("__drainedOutput")),
              api->MakeString(api, "", 0), LANG_SET_PUT);
     // Same reassembly as chunk reads: the drain itself can end mid-sequence.
     return PtyMakeReadString(api, obj, drained.value.strVal, strlen(drained.value.strVal));
@@ -1059,7 +1003,6 @@ LangSlot PtyRead(LangModuleApi *api, void *data, const LangSlot *args, int argc)
     RaiseErr(api, "OSError", "pty.read: PTY is not open");
     return api->MakeString(api, "", 0);
   }
-
   int timeoutMs = 1000;
   if (argc >= 1) {
     if (args[0].type != LANG_SLOT_INT) {
@@ -1079,8 +1022,7 @@ LangSlot PtyRead(LangModuleApi *api, void *data, const LangSlot *args, int argc)
       timeoutMs = -1;
     }
   }
-
-  if (api->Coro(api)->Frame(api) == nullptr) {
+  if (api->coro->Frame(api) == nullptr) {
     // Finalizer/embedder read: the poll can wait indefinitely with a
     // negative timeout - native wait point across the poll+read span (no-op
     // inside a running collect and off executors).
@@ -1088,9 +1030,9 @@ LangSlot PtyRead(LangModuleApi *api, void *data, const LangSlot *args, int argc)
     struct pollfd pfd;
     pfd.fd = masterFd;
     pfd.events = POLLIN;
-    api->Vm(api)->BeginNativeWait(api);
+    api->vm->BeginNativeWait(api);
     int ret = PtyPollFd(&pfd, timeoutMs);
-    api->Vm(api)->EndNativeWait(api);
+    api->vm->EndNativeWait(api);
     if (ret < 0) {
       RaisePtyErrnoError(api, "pty.read: poll failed", errno);
       return api->MakeString(api, "", 0);
@@ -1115,26 +1057,22 @@ LangSlot PtyRead(LangModuleApi *api, void *data, const LangSlot *args, int argc)
     }
     return api->MakeString(api, "", 0);
   }
-
   CoroCompletionHub::Instance().Initialize(api);
-
   PtyAsyncContext *ctx = static_cast<PtyAsyncContext *>(calloc(1, sizeof(PtyAsyncContext)));
   if (ctx == nullptr) {
     RaiseErr(api, "OSError", "pty.read: allocation failed");
     return api->MakeString(api, "", 0);
   }
-  ctx->langCoro = api->Coro(api)->Frame(api);
+  ctx->langCoro = api->coro->Frame(api);
   ctx->langApi = api;
   ctx->masterFd = masterFd;
   ctx->cancelFlag.store(0, std::memory_order_relaxed);
   ctx->timeoutMs = timeoutMs;
-
   // Register the in-flight read on the object so the close/kill/terminate
   // paths can flag it: a pool poll parked past close() holds the master's
   // open-file description and delays the tty hangup (see
   // PtyCancelInFlightRead). Single slot, symmetric to the write side.
-  PtyBindInFlightCtx(api, ObjSlot(obj), PtyReadCtxTag(), ctx);
-
+  PtyBindInFlightCtx(api, LangSlotObject(obj), PtyReadCtxTag(), ctx);
   BlockingWorkQueue::Instance().Submit({
     .func =
       [](void *c) {
@@ -1177,19 +1115,18 @@ LangSlot PtyRead(LangModuleApi *api, void *data, const LangSlot *args, int argc)
             wakeOpts.frame = pc->langCoro;
             wakeOpts.ioContext = pc;
             int delivered = LANG_WAKE_REJECTED;
-            api->Coro(api)->Wake(api, &wakeOpts, &delivered);
+            api->coro->Wake(api, &wakeOpts, &delivered);
           },
           c);
       },
   });
-
   {
     LangParkOpts parkOpts{};
     parkOpts.structSize = sizeof(LangParkOpts);
     parkOpts.ioContext = ctx;
     parkOpts.cleanup = PtyCoroContextCleanup;
     int resumed = LANG_RESUMED;
-    if (api->Coro(api)->Park(api, &parkOpts, &resumed) != LANG_OK) {
+    if (api->coro->Park(api, &parkOpts, &resumed) != LANG_OK) {
       // A nested-native park refusal: the pending RuntimeError is raised at
       // the call boundary; return MakeVoid without further VM calls.
       return api->MakeVoid(api);
@@ -1197,18 +1134,16 @@ LangSlot PtyRead(LangModuleApi *api, void *data, const LangSlot *args, int argc)
   }
   return api->MakeString(api, "", 0);
 }
-
 // ========== PtyPoll ==========
 // Returns true when the child process is still alive, false when it has
 // exited or has already been reaped by wait().
-
 LangSlot PtyPoll(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
-  void *obj = api->Receiver(api);
+  LangSlot objSlot = api->Receiver(api);
+  void *obj = LangSlotPtr(&objSlot);
   pid_t childPid = GetChildPid(api, obj);
   if (childPid < 0) {
     return api->MakeBool(api, 0);  // already reaped
   }
-
   // Probe with waitid(WNOWAIT), not kill(pid, 0): kill succeeds for a
   // ZOMBIE too, so the exited-but-unreaped child was misreported as
   // alive. waitid without reaping leaves wait() able to collect the code.
@@ -1226,17 +1161,14 @@ LangSlot PtyPoll(LangModuleApi *api, void *data, const LangSlot *args, int argc)
   }
   return api->MakeBool(api, 0);  // ECHILD: no such child, already reaped
 }
-
 // ========== PtyPid ==========
-
 LangSlot PtyPid(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
-  void *obj = api->Receiver(api);
+  LangSlot objSlot = api->Receiver(api);
+  void *obj = LangSlotPtr(&objSlot);
   pid_t childPid = GetChildPid(api, obj);
   return api->MakeInt(api, static_cast<long>(childPid));
 }
-
 // ========== PtyWait ==========
-
 // wait() blocking core: first try a non-blocking reap, then drain the master
 // fd for up to ~15s so a child stuck flushing its exit-path write can finish
 // (polling the reaper as long as the child lives); with no master fd to
@@ -1270,7 +1202,7 @@ static void PtyWaitWorker(PtyAsyncContext *ctx) {
     // signal activity interrupts every call, so a naive 300 x 50ms poll loop
     // collapses to ~0ms and hangup-aborts children that are mid-teardown.
     char buf[4096];
-    api->Vm(api)->BeginNativeWait(api);
+    api->vm->BeginNativeWait(api);
     double drainDeadline = PtyNowMs() + 15000.0;
     for (;;) {
       double remaining = drainDeadline - PtyNowMs();
@@ -1313,11 +1245,11 @@ static void PtyWaitWorker(PtyAsyncContext *ctx) {
         PtyPacedSleepMs(50);
       }
     }
-    api->Vm(api)->EndNativeWait(api);
+    api->vm->EndNativeWait(api);
   }
   if (r == 0 && masterFd < 0) {
     // No master fd to drain - bounded wait (3 seconds, EINTR-safe).
-    api->Vm(api)->BeginNativeWait(api);
+    api->vm->BeginNativeWait(api);
     double killDeadline = PtyNowMs() + 3000.0;
     for (;;) {
       r = waitpid(childPid, &status, WNOHANG);
@@ -1329,7 +1261,7 @@ static void PtyWaitWorker(PtyAsyncContext *ctx) {
       }
       PtyPacedSleepMs(50);
     }
-    api->Vm(api)->EndNativeWait(api);
+    api->vm->EndNativeWait(api);
   }
   // Save drained output for a subsequent pty.read(). Length-preserving copy:
   // terminal output may carry NUL bytes (control sequences), and a strdup
@@ -1353,7 +1285,6 @@ static void PtyWaitWorker(PtyAsyncContext *ctx) {
     ctx->waitState = 2;  // ECHILD: reaped elsewhere (e.g. a concurrent kill)
   }
 }
-
 // Apply wait() results on a VM thread: save drained output for a subsequent
 // pty.read(), run the hangup fallback for a child still alive after the drain
 // window, reset the one-shot attributes, and decode the final exit status.
@@ -1362,7 +1293,7 @@ static int PtyWaitApplyResult(LangModuleApi *api, void *obj, PtyAsyncContext *ct
     PtyMarkDead(static_cast<pid_t>(ctx->waitChildPid));
   }
   {
-    const LangVmApi *vmApi = api->Vm(api);
+    const LangPolicyApi *vmApi = api->policy;
     if (vmApi != nullptr && vmApi->UnregisterManagedProcess != nullptr && ctx->waitChildPid > 0) {
       vmApi->UnregisterManagedProcess(api, static_cast<long>(ctx->waitChildPid));
     }
@@ -1377,10 +1308,10 @@ static int PtyWaitApplyResult(LangModuleApi *api, void *obj, PtyAsyncContext *ct
     // to readBytes, and readBytes hands the raw bytes back.
     if (ctx->drainedOutputLen > 0 &&
         memchr(ctx->drainedOutput, '\0', static_cast<size_t>(ctx->drainedOutputLen)) != nullptr) {
-      api->Set(api, ObjSlot(obj), api->MakeString(api, "__drainedOutput", strlen("__drainedOutput")),
+      api->Set(api, LangSlotObject(obj), api->MakeString(api, "__drainedOutput", strlen("__drainedOutput")),
                api->MakeBytes(api, ctx->drainedOutput, static_cast<size_t>(ctx->drainedOutputLen)), LANG_SET_PUT);
     } else {
-      api->Set(api, ObjSlot(obj), api->MakeString(api, "__drainedOutput", strlen("__drainedOutput")),
+      api->Set(api, LangSlotObject(obj), api->MakeString(api, "__drainedOutput", strlen("__drainedOutput")),
                MkStr(api, ctx->drainedOutput), LANG_SET_PUT);
     }
   }
@@ -1402,12 +1333,12 @@ static int PtyWaitApplyResult(LangModuleApi *api, void *obj, PtyAsyncContext *ct
     if (currentFd >= 0 && currentFd == ctx->waitMasterFd) {
       close(currentFd);
     }
-    api->Set(api, ObjSlot(obj), api->MakeString(api, "__masterFd", strlen("__masterFd")), api->MakeInt(api, -1),
+    api->Set(api, LangSlotObject(obj), api->MakeString(api, "__masterFd", strlen("__masterFd")), api->MakeInt(api, -1),
              LANG_SET_PUT);
     // Bounded wait: up to 3 seconds instead of blocking forever (the
     // child may ignore SIGHUP). EINTR-safe pacing: the deadline is
     // monotonic-clock based and the pacing retries EINTR.
-    api->Vm(api)->BeginNativeWait(api);
+    api->vm->BeginNativeWait(api);
     double killDeadline = PtyNowMs() + 3000.0;
     pid_t r = 0;
     for (;;) {
@@ -1420,13 +1351,13 @@ static int PtyWaitApplyResult(LangModuleApi *api, void *obj, PtyAsyncContext *ct
       }
       PtyPacedSleepMs(50);
     }
-    api->Vm(api)->EndNativeWait(api);
+    api->vm->EndNativeWait(api);
     if (r == 0) {
       // Child still alive after SIGHUP + 3s: escalate to SIGKILL (the
       // abandon shape must not strand the child with a handle that lost
       // its disposal ability - the old code cleared __childPid here,
       // making kill()/close()/finalizer all no-ops on a live process).
-      api->Vm(api)->BeginNativeWait(api);
+      api->vm->BeginNativeWait(api);
       kill(static_cast<pid_t>(ctx->waitChildPid), SIGKILL);
       double reapDeadline = PtyNowMs() + 2000.0;
       pid_t k = 0;
@@ -1440,7 +1371,7 @@ static int PtyWaitApplyResult(LangModuleApi *api, void *obj, PtyAsyncContext *ct
         }
         PtyPacedSleepMs(50);
       }
-      api->Vm(api)->EndNativeWait(api);
+      api->vm->EndNativeWait(api);
       if (k != 0) {
         // Reaped after the escalation: decode the signal-death status like
         // the normal path below.
@@ -1454,14 +1385,13 @@ static int PtyWaitApplyResult(LangModuleApi *api, void *obj, PtyAsyncContext *ct
       }
     }
   } else if (ctx->waitState == 2) {
-    api->Set(api, ObjSlot(obj), api->MakeString(api, "__childPid", strlen("__childPid")), api->MakeInt(api, -1),
+    api->Set(api, LangSlotObject(obj), api->MakeString(api, "__childPid", strlen("__childPid")), api->MakeInt(api, -1),
              LANG_SET_PUT);
     return -1;
   }
   // Reap is one-shot: subsequent wait() returns -1, poll() returns false.
-  api->Set(api, ObjSlot(obj), api->MakeString(api, "__childPid", strlen("__childPid")), api->MakeInt(api, -1),
+  api->Set(api, LangSlotObject(obj), api->MakeString(api, "__childPid", strlen("__childPid")), api->MakeInt(api, -1),
            LANG_SET_PUT);
-
   int exitCode = -1;
   if (WIFEXITED(status)) {
     exitCode = WEXITSTATUS(status);
@@ -1473,20 +1403,18 @@ static int PtyWaitApplyResult(LangModuleApi *api, void *obj, PtyAsyncContext *ct
                  ",\"source\":\"wait\"}");
   return exitCode;
 }
-
 LangSlot PtyWait(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   (void)args;
   (void)argc;
-  void *obj = api->Receiver(api);
-
+  LangSlot objSlot = api->Receiver(api);
+  void *obj = LangSlotPtr(&objSlot);
   // Resume: apply the worker's results and return the exit status.
-  if (api->Coro(api)->ResumeContext(api) != nullptr) {
-    PtyAsyncContext *ctx = static_cast<PtyAsyncContext *>(api->Coro(api)->ResumeContext(api));
+  if (api->coro->ResumeContext(api) != nullptr) {
+    PtyAsyncContext *ctx = static_cast<PtyAsyncContext *>(api->coro->ResumeContext(api));
     int code = PtyWaitApplyResult(api, obj, ctx);
     PtyAsyncContextFree(ctx);
     return api->MakeInt(api, code);
   }
-
   pid_t childPid = GetChildPid(api, obj);
   if (childPid < 0) {
     return api->MakeInt(api, -1);
@@ -1494,18 +1422,16 @@ LangSlot PtyWait(LangModuleApi *api, void *data, const LangSlot *args, int argc)
   // Cancel an in-flight pool write on this pty before draining: a
   // VM-thread attribute read, done before any native wait section.
   PtyCancelInFlightWrite(api, obj);
-
   PtyAsyncContext *ctx = static_cast<PtyAsyncContext *>(calloc(1, sizeof(PtyAsyncContext)));
   if (ctx == nullptr) {
     RaiseErr(api, "OSError", "wait: allocation failed");
     return api->MakeInt(api, -1);
   }
-  ctx->langCoro = api->Coro(api)->Frame(api);
+  ctx->langCoro = api->coro->Frame(api);
   ctx->langApi = api;
   ctx->waitChildPid = static_cast<int>(childPid);
   ctx->waitMasterFd = GetMasterFd(api, obj);
-
-  if (api->Coro(api)->Frame(api) != nullptr) {
+  if (api->coro->Frame(api) != nullptr) {
     // Coroutine context: the drain window runs up to ~15s, which would
     // freeze the event loop and every other coroutine. Dispatch the
     // blocking core to the pool and park (the pty.read/write shape);
@@ -1527,7 +1453,7 @@ LangSlot PtyWait(LangModuleApi *api, void *data, const LangSlot *args, int argc)
               wakeOpts.frame = pc->langCoro;
               wakeOpts.ioContext = pc;
               int delivered = LANG_WAKE_REJECTED;
-              api2->Coro(api2)->Wake(api2, &wakeOpts, &delivered);
+              api2->coro->Wake(api2, &wakeOpts, &delivered);
             },
             c);
         },
@@ -1538,7 +1464,7 @@ LangSlot PtyWait(LangModuleApi *api, void *data, const LangSlot *args, int argc)
       parkOpts.ioContext = ctx;
       parkOpts.cleanup = PtyCoroContextCleanup;
       int resumed = LANG_RESUMED;
-      if (api->Coro(api)->Park(api, &parkOpts, &resumed) != LANG_OK) {
+      if (api->coro->Park(api, &parkOpts, &resumed) != LANG_OK) {
         // A nested-native park refusal: the pending RuntimeError is raised at
         // the call boundary; return MakeVoid without further VM calls.
         return api->MakeVoid(api);
@@ -1546,7 +1472,6 @@ LangSlot PtyWait(LangModuleApi *api, void *data, const LangSlot *args, int argc)
     }
     return api->MakeInt(api, -1);
   }
-
   // Finalizer/embedder context: run the blocking core inline on the calling
   // thread (the native wait points inside the worker register the sections
   // for the GC safepoint quorum; they no-op off executors).
@@ -1555,59 +1480,52 @@ LangSlot PtyWait(LangModuleApi *api, void *data, const LangSlot *args, int argc)
   PtyAsyncContextFree(ctx);
   return api->MakeInt(api, code);
 }
-
 // ========== PtyKill ==========
-
 LangSlot PtyKill(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
-  void *obj = api->Receiver(api);
+  LangSlot objSlot = api->Receiver(api);
+  void *obj = LangSlotPtr(&objSlot);
   TerminateChild(api, obj);
   return api->MakeVoid(api);
 }
-
 // ========== PtyClose / PtyFinalize ==========
-
 static LangSlot PtyFinalize(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
-  void *obj = api->Receiver(api);
+  LangSlot objSlot = api->Receiver(api);
+  void *obj = LangSlotPtr(&objSlot);
   PtyCancelInFlightWrite(api, obj);
   TerminateChild(api, obj);
-
   LangSlot fdSlot =
-    api->Get(api, ObjSlot(obj), api->MakeString(api, "__masterFd", strlen("__masterFd")), LANG_READ_HAND_OUT);
+    api->Get(api, LangSlotObject(obj), api->MakeString(api, "__masterFd", strlen("__masterFd")), LANG_READ_HAND_OUT);
   if (fdSlot.type == LANG_SLOT_INT && fdSlot.value.intVal >= 0) {
     close(static_cast<int>(fdSlot.value.intVal));
-    api->Set(api, ObjSlot(obj), api->MakeString(api, "__masterFd", strlen("__masterFd")), api->MakeInt(api, -1),
+    api->Set(api, LangSlotObject(obj), api->MakeString(api, "__masterFd", strlen("__masterFd")), api->MakeInt(api, -1),
              LANG_SET_PUT);
   }
   return api->MakeVoid(api);
 }
-
 LangSlot PtyClose(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
-  void *obj = api->Receiver(api);
+  LangSlot objSlot = api->Receiver(api);
+  void *obj = LangSlotPtr(&objSlot);
   PtyCancelInFlightWrite(api, obj);
   TerminateChild(api, obj);
-
   LangSlot fdSlot =
-    api->Get(api, ObjSlot(obj), api->MakeString(api, "__masterFd", strlen("__masterFd")), LANG_READ_HAND_OUT);
+    api->Get(api, LangSlotObject(obj), api->MakeString(api, "__masterFd", strlen("__masterFd")), LANG_READ_HAND_OUT);
   if (fdSlot.type == LANG_SLOT_INT && fdSlot.value.intVal >= 0) {
     int masterFd = static_cast<int>(fdSlot.value.intVal);
     close(masterFd);
-    api->Set(api, ObjSlot(obj), api->MakeString(api, "__masterFd", strlen("__masterFd")), api->MakeInt(api, -1),
+    api->Set(api, LangSlotObject(obj), api->MakeString(api, "__masterFd", strlen("__masterFd")), api->MakeInt(api, -1),
              LANG_SET_PUT);
   }
-
   return api->MakeVoid(api);
 }
-
 // ========== PtySetSize ==========
-
 LangSlot PtySetSize(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
-  void *obj = api->Receiver(api);
+  LangSlot objSlot = api->Receiver(api);
+  void *obj = LangSlotPtr(&objSlot);
   int masterFd = GetMasterFd(api, obj);
   if (masterFd < 0) {
     RaiseErr(api, "OSError", "pty.setSize: PTY is not open");
     return api->MakeVoid(api);
   }
-
   if (argc < 2 || args[0].type != LANG_SLOT_INT || args[1].type != LANG_SLOT_INT) {
     RaiseErr(api, "TypeError", "pty.setSize: arguments must be (rows, cols)");
     return api->MakeVoid(api);
@@ -1615,30 +1533,26 @@ LangSlot PtySetSize(LangModuleApi *api, void *data, const LangSlot *args, int ar
   if (PtyValidateSizeRange(api, args[0].value.intVal, args[1].value.intVal) != 0) {
     return api->MakeVoid(api);
   }
-
   struct winsize ws;
   ws.ws_row = static_cast<unsigned short>(args[0].value.intVal);
   ws.ws_col = static_cast<unsigned short>(args[1].value.intVal);
   ws.ws_xpixel = 0;
   ws.ws_ypixel = 0;
-
   if (ioctl(masterFd, TIOCSWINSZ, &ws) != 0) {
     RaisePtyErrnoError(api, "pty.setSize: ioctl failed", errno);
     return api->MakeVoid(api);
   }
   return api->MakeVoid(api);
 }
-
 // ========== PtyGetSize ==========
-
 LangSlot PtyGetSize(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
-  void *obj = api->Receiver(api);
+  LangSlot objSlot = api->Receiver(api);
+  void *obj = LangSlotPtr(&objSlot);
   int masterFd = GetMasterFd(api, obj);
   if (masterFd < 0) {
     RaiseErr(api, "OSError", "pty.getSize: PTY is not open");
     return api->NewContainer(api, LANG_CONTAINER_DICT);
   }
-
   struct winsize ws;
   if (ioctl(masterFd, TIOCGWINSZ, &ws) != 0) {
     // a failed size query is an error, never a fake
@@ -1651,19 +1565,16 @@ LangSlot PtyGetSize(LangModuleApi *api, void *data, const LangSlot *args, int ar
   api->Set(api, dict, MkStr(api, "rows"), api->MakeInt(api, static_cast<long>(ws.ws_row)), LANG_SET_PUT);
   return dict;
 }
-
 #endif  // _WIN32
-
 // ========== PtyReadBytes (new: always returns bytes) ==========
-
 LangSlot PtyReadBytes(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   // Resume: extract result bytes and return (no decode)
-  if (api->Coro(api)->ResumeContext(api) != nullptr) {
-    PtyAsyncContext *ctx = static_cast<PtyAsyncContext *>(api->Coro(api)->ResumeContext(api));
+  if (api->coro->ResumeContext(api) != nullptr) {
+    PtyAsyncContext *ctx = static_cast<PtyAsyncContext *>(api->coro->ResumeContext(api));
     // Drop the in-flight-read registration BEFORE freeing the context: the
     // binding must never name freed memory (a close racing this resume
     // would flag a dead context otherwise).
-    PtyDetachInFlightCtx(api, ObjSlot(api->Receiver(api)), PtyReadCtxTag());
+    PtyDetachInFlightCtx(api, api->Receiver(api), PtyReadCtxTag());
     if (ctx->errorMsg != nullptr) {
       // Copy the message out, free the context (and its malloc'd message),
       // then report; the boundary raises the typed error after this returns.
@@ -1680,15 +1591,15 @@ LangSlot PtyReadBytes(LangModuleApi *api, void *data, const LangSlot *args, int 
     LangSlot result;
     if (ctx->resultStr != nullptr && ctx->resultStrLen > 0) {
       // The byte stream includes any carry-over a prior pty.read held back.
-      result = PtyMakeReadBytes(api, api->Receiver(api), ctx->resultStr, static_cast<size_t>(ctx->resultStrLen));
+      result = PtyMakeReadBytes(api, LangReceiverPtr(api), ctx->resultStr, static_cast<size_t>(ctx->resultStrLen));
     } else {
       result = api->MakeBytes(api, "", 0);
     }
     PtyAsyncContextFree(ctx);
     return result;
   }
-
-  void *obj = api->Receiver(api);
+  LangSlot objSlot = api->Receiver(api);
+  void *obj = LangSlotPtr(&objSlot);
   int masterFd = GetMasterFd(api, obj);
   if (masterFd < 0) {
     RaiseErr(api, "OSError", "pty.readBytes: PTY is not open");
@@ -1697,22 +1608,21 @@ LangSlot PtyReadBytes(LangModuleApi *api, void *data, const LangSlot *args, int 
   // Consume output drained by a prior wait() first (same queue pty.read
   // serves): a bytes-form buffer carries NULs verbatim, a string form is
   // NUL-free text. Clearing before the return mirrors pty.read.
-  LangSlot drainedB =
-    api->Get(api, ObjSlot(obj), api->MakeString(api, "__drainedOutput", strlen("__drainedOutput")), LANG_READ_HAND_OUT);
+  LangSlot drainedB = api->Get(api, LangSlotObject(obj),
+                               api->MakeString(api, "__drainedOutput", strlen("__drainedOutput")), LANG_READ_HAND_OUT);
   if (drainedB.type == LANG_SLOT_BYTES && drainedB.value.ptrVal != nullptr) {
     auto *payload = static_cast<LangBytesBuffer *>(drainedB.value.ptrVal);
     LangSlot out = PtyMakeReadBytes(api, obj, payload->data, static_cast<size_t>(payload->len));
-    api->Set(api, ObjSlot(obj), api->MakeString(api, "__drainedOutput", strlen("__drainedOutput")),
+    api->Set(api, LangSlotObject(obj), api->MakeString(api, "__drainedOutput", strlen("__drainedOutput")),
              api->MakeString(api, "", 0), LANG_SET_PUT);
     return out;
   }
   if (drainedB.type == LANG_SLOT_STRING && drainedB.value.strVal != nullptr && drainedB.value.strVal[0] != '\0') {
     LangSlot out = PtyMakeReadBytes(api, obj, drainedB.value.strVal, strlen(drainedB.value.strVal));
-    api->Set(api, ObjSlot(obj), api->MakeString(api, "__drainedOutput", strlen("__drainedOutput")),
+    api->Set(api, LangSlotObject(obj), api->MakeString(api, "__drainedOutput", strlen("__drainedOutput")),
              api->MakeString(api, "", 0), LANG_SET_PUT);
     return out;
   }
-
   int timeoutMs = 1000;
   if (argc >= 1) {
     if (args[0].type != LANG_SLOT_INT) {
@@ -1730,18 +1640,16 @@ LangSlot PtyReadBytes(LangModuleApi *api, void *data, const LangSlot *args, int 
       timeoutMs = -1;
     }
   }
-
   // Coroutine context: dispatch the blocking poll+read to the worker pool so
   // the event loop is not starved (parity with pty.read).
-  if (api->Coro(api)->Frame(api) != nullptr) {
+  if (api->coro->Frame(api) != nullptr) {
     CoroCompletionHub::Instance().Initialize(api);
-
     PtyAsyncContext *ctx = static_cast<PtyAsyncContext *>(calloc(1, sizeof(PtyAsyncContext)));
     if (ctx == nullptr) {
       RaiseErr(api, "OSError", "pty.readBytes: allocation failed");
       return api->MakeBytes(api, "", 0);
     }
-    ctx->langCoro = api->Coro(api)->Frame(api);
+    ctx->langCoro = api->coro->Frame(api);
     ctx->langApi = api;
     ctx->masterFd = masterFd;
     ctx->timeoutMs = timeoutMs;
@@ -1749,8 +1657,7 @@ LangSlot PtyReadBytes(LangModuleApi *api, void *data, const LangSlot *args, int 
     // paths can flag it: a pool poll parked past close() holds the master's
     // open-file description and delays the tty hangup (see
     // PtyCancelInFlightRead). Single slot, symmetric to the write side.
-    PtyBindInFlightCtx(api, ObjSlot(obj), PtyReadCtxTag(), ctx);
-
+    PtyBindInFlightCtx(api, LangSlotObject(obj), PtyReadCtxTag(), ctx);
     BlockingWorkQueue::Instance().Submit({
       .func =
         [](void *c) {
@@ -1798,19 +1705,18 @@ LangSlot PtyReadBytes(LangModuleApi *api, void *data, const LangSlot *args, int 
               wakeOpts.frame = pc->langCoro;
               wakeOpts.ioContext = pc;
               int delivered = LANG_WAKE_REJECTED;
-              api2->Coro(api2)->Wake(api2, &wakeOpts, &delivered);
+              api2->coro->Wake(api2, &wakeOpts, &delivered);
             },
             c);
         },
     });
-
     {
       LangParkOpts parkOpts{};
       parkOpts.structSize = sizeof(LangParkOpts);
       parkOpts.ioContext = ctx;
       parkOpts.cleanup = PtyCoroContextCleanup;
       int resumed = LANG_RESUMED;
-      if (api->Coro(api)->Park(api, &parkOpts, &resumed) != LANG_OK) {
+      if (api->coro->Park(api, &parkOpts, &resumed) != LANG_OK) {
         // A nested-native park refusal: the pending RuntimeError is raised at
         // the call boundary; return MakeVoid without further VM calls.
         return api->MakeVoid(api);
@@ -1818,7 +1724,6 @@ LangSlot PtyReadBytes(LangModuleApi *api, void *data, const LangSlot *args, int 
     }
     return api->MakeBytes(api, "", 0);
   }
-
   char buf[kPtyBufSize];
   struct pollfd pfd;
   pfd.fd = masterFd;
@@ -1845,11 +1750,10 @@ LangSlot PtyReadBytes(LangModuleApi *api, void *data, const LangSlot *args, int 
   }
   return api->MakeBytes(api, "", 0);
 }
-
 // ========== PtyFileno (new: return master fd) ==========
-
 LangSlot PtyFileno(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
-  void *obj = api->Receiver(api);
+  LangSlot objSlot = api->Receiver(api);
+  void *obj = LangSlotPtr(&objSlot);
   int masterFd = GetMasterFd(api, obj);
   if (masterFd < 0) {
     RaiseErr(api, "OSError", "pty.fileno: PTY is not open");

@@ -29,7 +29,7 @@ static void RaiseErr(LangModuleApi *api, const char *typeName, const char *msg) 
 static LangSlot MkStr(LangModuleApi *api, const char *s) { return api->MakeString(api, s, strlen(s)); }
 
 static int64_t WallNowNsApi(LangModuleApi *api) {
-  const LangVmApi *vmApi = api->Vm(api);
+  const LangPolicyApi *vmApi = api->policy;
   if (vmApi != nullptr && vmApi->WallNowNs != nullptr) {
     return vmApi->WallNowNs(api);
   }
@@ -38,7 +38,7 @@ static int64_t WallNowNsApi(LangModuleApi *api) {
 }
 
 static int64_t MonoNowNsApi(LangModuleApi *api) {
-  const LangVmApi *vmApi = api->Vm(api);
+  const LangPolicyApi *vmApi = api->policy;
   if (vmApi != nullptr && vmApi->MonotonicNowNs != nullptr) {
     return vmApi->MonotonicNowNs(api);
   }
@@ -47,7 +47,7 @@ static int64_t MonoNowNsApi(LangModuleApi *api) {
 }
 
 static bool VirtualClockOn(LangModuleApi *api) {
-  const LangVmApi *vmApi = api->Vm(api);
+  const LangPolicyApi *vmApi = api->policy;
   return vmApi != nullptr && vmApi->IsVirtualClock != nullptr && vmApi->IsVirtualClock(api) != 0;
 }
 
@@ -129,11 +129,11 @@ static void OnTimeSleepExpired(void *ctx) {
   wakeOpts.frame = tc->langCoro;
   wakeOpts.ioContext = tc;
   int delivered = LANG_WAKE_REJECTED;
-  api->Coro(api)->Wake(api, &wakeOpts, &delivered);
+  api->coro->Wake(api, &wakeOpts, &delivered);
   // Stop the event loop so the blocking pump returns to RunCoroUntilDone.
   // The fired one-shot still owns tc->handle; the resume/cleanup paths
   // DelTimer it (which frees it) before the context is released.
-  api->Loop(api)->Stop(api);
+  api->loop->Stop(api);
 }
 
 LangSlot TimeSleep(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
@@ -141,8 +141,8 @@ LangSlot TimeSleep(LangModuleApi *api, void *data, const LangSlot *args, int arg
   // parked coroutine before the timer fires, so the resume path may own an
   // ARMED wake source - cancel it or the late fire dereferences freed
   // memory.
-  if (api->Coro(api)->ResumeContext(api) != nullptr) {
-    TimeAsyncContext *ctx = (TimeAsyncContext *)api->Coro(api)->ResumeContext(api);
+  if (api->coro->ResumeContext(api) != nullptr) {
+    TimeAsyncContext *ctx = (TimeAsyncContext *)api->coro->ResumeContext(api);
     if (ctx->handle != nullptr) {
       CoroCompletionHub::Instance().DelTimer(ctx->handle.exchange(nullptr));
     }
@@ -182,8 +182,8 @@ LangSlot TimeSleep(LangModuleApi *api, void *data, const LangSlot *args, int arg
   }
 
   // Virtual clock mode: synchronous wait is host-driven; never real sleep.
-  if (VirtualClockOn(api) && api->Coro(api)->Frame(api) == nullptr) {
-    const LangVmApi *vmApi = api->Vm(api);
+  if (VirtualClockOn(api) && api->coro->Frame(api) == nullptr) {
+    const LangPolicyApi *vmApi = api->policy;
     if (vmApi != nullptr && vmApi->WaitVirtualMs != nullptr) {
       uint64_t ms = static_cast<uint64_t>(secs * 1000.0 + 0.5);
       if (ms == 0) {
@@ -195,7 +195,7 @@ LangSlot TimeSleep(LangModuleApi *api, void *data, const LangSlot *args, int arg
   }
 
   // Not in coroutine context — synchronous fallback
-  if (api->Coro(api)->Frame(api) == nullptr) {
+  if (api->coro->Frame(api) == nullptr) {
     std::this_thread::sleep_for(std::chrono::duration<double>(secs));
     return api->MakeVoid(api);
   }
@@ -207,7 +207,7 @@ LangSlot TimeSleep(LangModuleApi *api, void *data, const LangSlot *args, int arg
   double secsMs = secs * 1000.0;
   if (secsMs > static_cast<double>(UINT32_MAX)) {
     TimeAsyncContext *ctxLong = TimeAsyncContextNew();
-    ctxLong->langCoro = api->Coro(api)->Frame(api);
+    ctxLong->langCoro = api->coro->Frame(api);
     ctxLong->langApi = api;
     // The fallback closure sleeps on THIS field: it was never assigned (a
     // calloc zero), so the documented full-precision long sleep actually
@@ -232,7 +232,7 @@ LangSlot TimeSleep(LangModuleApi *api, void *data, const LangSlot *args, int arg
               wakeOpts.frame = tc->langCoro;
               wakeOpts.ioContext = tc;
               int delivered = LANG_WAKE_REJECTED;
-              api2->Coro(api2)->Wake(api2, &wakeOpts, &delivered);
+              api2->coro->Wake(api2, &wakeOpts, &delivered);
             },
             c);
         },
@@ -243,7 +243,7 @@ LangSlot TimeSleep(LangModuleApi *api, void *data, const LangSlot *args, int arg
       parkOpts.ioContext = ctxLong;
       parkOpts.cleanup = TimeCoroContextCleanup;
       int resumed = LANG_RESUMED;
-      if (api->Coro(api)->Park(api, &parkOpts, &resumed) != LANG_OK) {
+      if (api->coro->Park(api, &parkOpts, &resumed) != LANG_OK) {
         // A nested-native park refusal: the pending RuntimeError is raised at
         // the call boundary; return MakeVoid without further VM calls.
         return api->MakeVoid(api);
@@ -259,7 +259,7 @@ LangSlot TimeSleep(LangModuleApi *api, void *data, const LangSlot *args, int arg
   }
 
   TimeAsyncContext *ctx = TimeAsyncContextNew();
-  ctx->langCoro = api->Coro(api)->Frame(api);
+  ctx->langCoro = api->coro->Frame(api);
   ctx->langApi = api;
   ctx->delayMs = delayMs;
 
@@ -275,7 +275,7 @@ LangSlot TimeSleep(LangModuleApi *api, void *data, const LangSlot *args, int arg
       sleepOpts.cleanup = TimeCoroContextCleanup;
       sleepOpts.abandon = TimeParkAbandon;
       int sleepResumed = LANG_RESUMED;
-      if (api->Coro(api)->Park(api, &sleepOpts, &sleepResumed) != LANG_OK) {
+      if (api->coro->Park(api, &sleepOpts, &sleepResumed) != LANG_OK) {
         return api->MakeVoid(api);
       }
     }
@@ -301,7 +301,7 @@ LangSlot TimeSleep(LangModuleApi *api, void *data, const LangSlot *args, int arg
             wakeOpts.frame = tc->langCoro;
             wakeOpts.ioContext = tc;
             int delivered = LANG_WAKE_REJECTED;
-            api->Coro(api)->Wake(api, &wakeOpts, &delivered);
+            api->coro->Wake(api, &wakeOpts, &delivered);
           },
           c);
       },
@@ -313,7 +313,7 @@ LangSlot TimeSleep(LangModuleApi *api, void *data, const LangSlot *args, int arg
     parkOpts.ioContext = ctx;
     parkOpts.cleanup = TimeCoroContextCleanup;
     int resumed = LANG_RESUMED;
-    if (api->Coro(api)->Park(api, &parkOpts, &resumed) != LANG_OK) {
+    if (api->coro->Park(api, &parkOpts, &resumed) != LANG_OK) {
       return api->MakeVoid(api);
     }
   }

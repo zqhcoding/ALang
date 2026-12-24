@@ -104,7 +104,7 @@ inline bool ParseProcessOptions(LangModuleApi *api, const LangSlot &optsSlot, Pr
 // governed run withholds each variable its env.read rules deny, so a child
 // never receives more of the host environment than the run may read.
 inline std::function<bool(const std::string &)> MakeEnvInheritFilter(LangModuleApi *api) {
-  const LangVmApi *vmApi = api != nullptr ? api->Vm(api) : nullptr;
+  const LangPolicyApi *vmApi = api != nullptr ? api->policy : nullptr;
   if (vmApi == nullptr || vmApi->MayInheritEnv == nullptr || vmApi->IsGovernedRun == nullptr ||
       vmApi->IsGovernedRun(api) == 0) {
     return nullptr;
@@ -142,10 +142,10 @@ inline bool FilterInheritedEnv(std::vector<std::string> &envStrings,
 // quota for a program the run starts: no single file it writes may exceed
 // the quota. Applied in the forked child before exec.
 inline rlim_t ChildFsSizeLimit(LangModuleApi *api) {
-  if (api == nullptr || api->GetQuota == nullptr) {
+  if (api == nullptr || api->policy->GetQuota == nullptr) {
     return 0;
   }
-  const long budget = api->GetQuota(api, "fs");
+  const long budget = api->policy->GetQuota(api, "fs");
   return budget > 0 ? static_cast<rlim_t>(budget) : 0;
 }
 

@@ -1,3 +1,4 @@
+#include "posix_compat.h"
 #include <stddef.h>
 
 #include <atomic>

@@ -233,12 +233,10 @@ int BackendStart(WatchEntry *entry, LangModuleApi *api, std::string &errText) {
   // from declaring a program that only waits for file changes wedged. The
   // handle is opened through the loop table captured here (a static shared
   // table) and closed by BackendStop; the per-call api pointer is not kept.
-  const LangLoopApi *loopApi = api->Loop(api);
+  const LangLoopApi *loopApi = api->loop;
   if (loopApi != nullptr) {
-    LangLoopActivityOpts ao;
-    ao.structSize = sizeof(LangLoopActivityOpts);
     entry->loopApi = loopApi;
-    entry->activityHandle = loopApi->Open(api, LANG_LOOP_ACTIVITY, &ao);
+    entry->activityHandle = loopApi->OpenActivity(api);
   }
   return 0;
 }

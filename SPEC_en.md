@@ -3816,7 +3816,9 @@ Rules:
 
 ### 7.11 Native Classes
 
-Native classes are special classes registered at runtime by the C++ backend. They are used like ordinary classes: instances are created with `ClassName(args)`, and their attributes are readable and assignable.
+A native class comes in two forms.
+
+**A VM built-in native class** is registered by the VM at startup and is used like an ordinary class: instances are created with the `ClassName(args)` constructor syntax, their attributes can be read and assigned, and an instance can be assigned to a variable.
 
 The currently built-in native class:
 
@@ -3839,9 +3841,11 @@ throw Exception("fail")
 ```
 
 Limitations:
-- Native classes can only be defined and registered on the C++ side; user code cannot define new ones
-- Ordinary classes inheriting native classes are unsupported today: the compiler rejects them at compile time with a guiding error (e.g. `class 'MyErr' cannot inherit native class 'Exception' (not supported yet)`); there is no segfault and no runtime exception
-- Native class constructors accept positional and named arguments (e.g. `Exception(message="kw")`); unprovided attributes take their default or void
+- Built-in native classes can only be defined and registered inside the VM; neither user code nor a native module can define a new built-in native class
+- Ordinary classes inheriting a built-in native class are unsupported: the compiler rejects them at compile time with a guiding error (e.g. `class 'MyErr' cannot inherit native class 'Exception' (not supported yet)`), without a segfault or a runtime exception
+- Built-in native class constructors accept positional and named arguments (e.g. `Exception(message="kw")`); unprovided attributes take their default or void
+
+**An ordinary class with bound native code** is declared in ALang source. After the class is defined, a native module binds native methods or a native constructor to it (see §22.12). Instances are created with `ClassName(args)`, `type(x).name` is the declared class name, bound methods are inherited, and an ALang method of a derived class with the same name overrides a binding.
 
 ---
 
@@ -8477,7 +8481,7 @@ Exceptions:
 
 Behavior:
 - Sets `SO_REUSEADDR` for fast rebinding
-- The socket is non-blocking, registered with the event loop as `LANG_EVENT_READ`
+- The socket is non-blocking, registered with the event loop as `LANG_LOOP_READ`
 - Echo service (default): accepted client connections echo received data verbatim (built-in, cannot be overridden)
 - Manual accept mode (`manual=true`): no echo; accepted connections enter a pending queue of capacity 16 waiting for `tcpAccept`; connections beyond the queue capacity are closed (rejected). Manual listeners must use `tcpAccept` — calling `tcpAccept` on an echo handle throws `TypeError`
 - The listener container registers in the module-level registry (GC-reachable), guaranteeing "create and drop the handle" listeners keep working; the fd and native context are freed by explicit `udpClose` or the exit cleanup. Closing a manual listener also closes the connections queued in its pending queue
@@ -12757,7 +12761,7 @@ Edge cases:
 - stderr is not redirected (passes through to the terminal).
 - A child's non-zero exit does not throw from `write`/`read` (the read side presents EOF); `wait()`'s return code carries the exit status.
 
-Platforms: consistent everywhere. POSIX uses `pipe`/`fork`/`execvp`/`poll`; Windows uses `CreateProcessW` + two anonymous pipes (`PeekNamedPipe` for non-blocking reads, `WaitForSingleObject`/`TerminateProcess` for reaping, handles stored via `MakePtr`), stderr passing through to the parent in both, and the same GC-reap contract (SIGTERM grace ↔ TerminateProcess).
+Platforms: consistent everywhere. POSIX uses `pipe`/`fork`/`execvp`/`poll`; Windows uses `CreateProcessW` + two anonymous pipes (`PeekNamedPipe` for non-blocking reads, `WaitForSingleObject`/`TerminateProcess` for reaping, handles bound to their objects through `Wrap`), stderr passing through to the parent in both, and the same GC-reap contract (SIGTERM grace ↔ TerminateProcess).
 
 Examples:
 ```al
@@ -14953,7 +14957,7 @@ Guard: `tests/SPEC/17_memory_governance/1_pure_rc/`.
 
 #### 17.1.2 Lifecycle and Finalizers
 
-Objects may define a `__finalize` method, which runs at destruction (at most once) to return native resources (handles, sockets, temporary files). Implementation note: the effective path today is the attrs-registered `__finalize` (the native-handle registration form); the class-method form is not wired up yet (a mirror RED case is committed: `tests/SPEC/17_memory_governance/2_lifecycle_finalize/`). A native module can also bind its own native data to an object with the API's `Wrap` entry (§22, the `LangVmApi` domain table) and supply a finalize callback: the callback runs exactly once per binding when the object dies or at VM teardown, and `RemoveWrap` detaches a binding without running it; inside the callback only the value constructors and `Release` may be used, and exceptions are swallowed and logged.
+Objects may define a `__finalize` method, which runs at destruction (at most once) to return native resources (handles, sockets, temporary files). Implementation note: the effective path today is the attrs-registered `__finalize` (the native-handle registration form); the class-method form is not wired up yet (a mirror RED case is committed: `tests/SPEC/17_memory_governance/2_lifecycle_finalize/`). A native module can also bind its own native data to an object with the API's `Wrap` entry (§22, the `LangObjectApi` domain table) and supply a finalize callback: the callback runs exactly once per binding when the object dies or at VM teardown, and `RemoveWrap` detaches a binding without running it; inside the callback only the value constructors and `Release` may be used, and exceptions are swallowed and logged.
 
 A finalizer must not resurrect objects or create new cycle dependencies; exceptions thrown inside a finalizer are swallowed and logged (exceptions in finalizer context cannot be caught by user code).
 
@@ -15329,7 +15333,6 @@ Default rule for the forensics switches: the memory-forensics/crash-attribution 
 | Variable | Default | Description |
 |----------|--------|------|
 | `AL_MODULE_PATH` | unset | extra module search directories, inserted into the search path (after the entry directory, before the binary-relative `../lib/`). A list: `:`-separated on POSIX, `;`-separated on Windows; empty entries are skipped; searched in order, the first match wins. See §13.1.13. |
-| `AL_NATIVE_CLASS_PATH` | unset | the directory of native-class plugin `.so`/`.dll` files. When set, all native-class plugins in it load at startup (`lang/cli/main.cc`). A non-directory value prints a warning. |
 | `AL_SFX_CACHE_DIR` | unset | overrides the self-extracting single-file app's (§18.5) payload cache root (the platform cache directory by default). Owner/permission validation and invalidation rules in §18.5. |
 | `AL_KERNEL_LIB_PATH` | unset | the kernel-library search path (comma-separated) for tensor graph execution. Only with a `RUN_TENSOR` build. |
 | `AL_KERNEL_LIB_NAME` | `"Mindspore"` | the kernel-library name for tensor graph execution (looked up in `KernelLibRegistry`). Only with a `RUN_TENSOR` build. |
@@ -16830,84 +16833,120 @@ Data races:
 
 A native module is a dynamic library (`.so`) written in C/C++, loaded into ALang via `import`. Native modules can provide high-performance computation, system calls, networking, and similar capabilities.
 
-Native modules talk to the VM through the C API, version `LANG_MODULE_API_VERSION = 1` (`lang/api/lang_module.h`). The module entry is `AL_API int LangModuleInit(LangModuleApi *api)`, called by the VM after `dlopen`. The API's function pointers are grouped by purpose below. The core table `LangModuleApi` has 39 function pointers; the coroutine, debug, script-environment and event-loop entries live in their own domain tables, reached through table getters in the core table (see "Domain tables" below). The grouping is only an overview; per-function details appear in this chapter's later sections:
+Native modules talk to the VM through the C interface, version `LANG_MODULE_API_VERSION = 1` (`lang/api/lang_module.h`). The header is valid C11, so modules written in C and in C++ use the same interface. The module entry `int LangModuleInit(LangModuleApi *api)` is generated by the macro `LANG_MODULE_ENTRY` (see §22.1) and called by the VM after the dynamic library is loaded.
 
-| Group | Functions | Purpose |
+The interface is one core struct and six domain tables. The core struct `LangModuleApi` starts with `structSize` and `version`, followed by the entries every module uses (registration, values and containers, calls, references, error reporting, call context) and, at the end, one pointer member per domain table: `coro` (coroutines), `loop` (event loop), `debug` (debugging), `vm` (script environment, module lifecycle and threads), `object` (native data on objects and native bindings on classes) and `policy` (capability gate, quotas and the verification runtime). Every entry takes `api` as its first parameter, inside the domain tables too, for example `api->loop->Post(api, cb, ctx)`. The table below is an overview; the complete contract of each entry is written next to the entry in the header:
+
+| Group | Entries | Purpose |
 |------|------|------|
-| **Value creation** | `MakeInt` / `MakeFloat` / `MakeBool` / `MakeString` / `MakeVoid` / `MakePtr` / `MakeBytes` | create basic-type Slots (always use these to return values; never alias args[i] directly, see §22.4) |
-| **Container protocol** | `NewContainer` / `ContainerKind` / `Len` / `Get` / `Set` / `Has` / `Delete` / `Iter` / `Next` | one protocol covers list/dict/set/plain object: a list's key is the index, a dict's key is the key name, a set's key and value are both the member, and a plain object's key is the attribute name; keys and values are all LangSlots. `NewContainer` creates an empty container of a kind (`LANG_CONTAINER_NONE` creates a plain object whose attributes are read and written through `Get`/`Set` with the attribute name as the key); `Set` stores with the container taking its own reference: object/iterator/function slots store as borrows (a borrowed argument slot may be stored directly) and string/bytes staging is one-shot (every store takes a fresh `MakeString`/`MakeBytes` slot); `Iter` returns an iterator and `Next` produces key-value pairs with read events. Each `Next` releases the pair the previous call handed out (callback-scope discipline; copy or `Retain` anything kept longer); an iterator slot stays alive until the native call that created it ends, unless returned to the VM or `Retain`'d |
-| **Native iterators** | `NewIterator` | wraps a C callback pair (next/destroy functions) into an ALang lazy iterator (`LANG_SLOT_ITERATOR`), consumable by for-in and by `Next` |
-| **Function registration** | `RegisterFunctions` | register functions in the module namespace from a table. Each row is a `LangFunctionReg` (function name, C function, bound context pointer, argument count, argument-name array) and the table ends with a row whose name is empty. The row's `data` pointer reaches the function as its `data` argument on every call (module-level state arrives through it instead of globals). `argNames` is a C-string array or `nullptr` for positional-only functions; an empty or duplicate name raises `RuntimeError` |
-| **Function values** | `NewFunction` | create a function value (`LANG_SLOT_FUNCTION`) from a C callback: `NewFunction(api, callback, data, argCount, argNames, &out)`; `data` is bound into the value and handed to the callback as its `data` argument on every call. The typical use stores the value on an object with `Set`, making it a method (`api->Receiver(api)` then returns the object during the call); `argCount`/`argNames` carry the same keyword-argument metadata as `LangFunctionReg` (pass `0`/`nullptr` when the function takes no named parameters). The callback signature is `(api, data, args, argc)` with read-only `args` and a `LangSlot` return. The function-value slot is a call-scope borrow: a slot not handed to the VM by the call's end is freed by the call-end sweep; keep one across calls with `Retain` |
-| **Call context** | `Receiver` / `Module` | the object the current native call is invoked on (the receiver of a method call, the object a finalizer runs for, the module namespace for a module-level call and while `LangModuleInit` runs) / the namespace of the module that registered the running function |
-| **Function calls** | `Call` / `Spawn` | `Call` invokes an ALang function and returns its result (func and argument slots are borrows; the call takes its own references and the result is a call-scope borrow; main VM thread only); `Spawn` starts a child coroutine on the parallel scheduler, and the completion callback receives the completing thread's api and the result slot (`faulted` marks an uncaught-exception end) |
-| **References and scopes** | `Retain` / `Release` / `Deref` / `OpenScope` / `CloseScope` | `Retain` adds one module-owned reference to a GC-backed value so it survives across calls (a retained string or bytes keeps its payload readable past the handing call) and returns a persistent handle slot; `Release` drops one reference per value (an unpaired release is a safe no-op); `Deref` gives up a persistent reference and returns the same value as a call-scope borrow; `OpenScope`/`CloseScope` open and close a release scope inside the call, where CloseScope releases the values handed out since OpenScope in one batch (scopes nest) |
-| **Coroutines** | `api->Coro(api)` | returns the coroutine table (see "Domain tables"). Parking a coroutine to wait for I/O, resuming it when the I/O completes, waking by wait context without a frame pointer, and reading the current coroutine frame and resume context are all entries of that table |
-| **The shutdown latch** | `IsVmShuttingDown(api)` | the process-level flag set once VM destruction begins; background threads check it before posting, preventing post-destruction touches of the api/event loop |
-| **The event loop** | `api->Loop(api)` | returns the event-loop table (see "Domain tables"). Timer, fd watch, activity source, callback posting, non-blocking processing and stop entries live in the table |
-| **Execution governance** | `CheckCapability` / `EnforceCapability` / `GetQuota` | query or enforce a capability verdict for a resource the module computed itself (audit mode logs the event line and proceeds; protected signals return the protected verdict to the caller), and read the current quota ceiling for fs write accounting |
-| **Debugging** | `api->Debug(api)` | returns the debug table (see "Domain tables"): installing and clearing the trace hook, breakpoints, stepping, frame info and expression evaluation (details in §16.15's debug module) |
-| **Script environment** | `api->Vm(api)` | returns the VM environment table (see "Domain tables"): the `sys.argv` list and the `sys.opts` dict (details in §16.14), the entry directory, the loaded module names, the coroutine id and thread id, the native-wait bracket around blocking system calls, and the console window-resize hook; `Wrap` / `Unwrap` / `RemoveWrap` bind module-owned native data to objects and notify the module when the object dies (see "Native data" below) |
-| **Errors** | `RaiseError(api, info)` / `PendingError(api, out)` | report a failure via "store + return" (no C++ exception crosses the boundary): `info` is the length-prefixed `LangErrorInfo` (a `nullptr` type name gives the plain RuntimeError shape; extension attributes ride the struct's arrays), and the VM raises the equivalent typed exception within its own frames at the call boundary; `PendingError` queries and consumes the current call's pending report — an ALang exception escaping a nested `Call` also lands there, and the module reads it out (type name, message, extension attributes) or lets the outer boundary raise it as usual |
-| **Cross-module calls** | `GetExport` | load a native module by name (when not cached) and look up a function in its namespace; success returns the function slot (a call-scope borrow; keep it with `Retain`); a module that cannot be loaded raises a catchable ImportError and a module without the function raises a catchable NameError, both with `LANG_EXCEPTION_PENDING`; pass the slot to `Call` |
+| **Registration** | `RegisterFunctions` / `NewFunction` | `RegisterFunctions(api, regs, &failedIndex)` registers a `LangFunctionReg` table terminated by `LANG_FUNC_END` into the module namespace. The table is validated before anything is registered: a row that breaks the contract (a struct shorter than the layout, an empty name, a null function, a name repeated in the table or already registered) yields `LANG_INVALID_ARG`, the index of the row is delivered through `failedIndex`, and nothing is registered. The `data` pointer of a row reaches the native function as its `data` argument on every call; `argNames` is a C array of parameter names, `NULL` for a function that takes positional arguments only; `argCount` is the number of declared parameters, and a negative value marks a function that accepts any number of arguments. `NewFunction(api, reg, &out)` creates a function value (`LANG_SLOT_FUNCTION`) from one `LangFunctionReg` row: `data` is bound into the value and handed to the callback as its `data` argument on every call. Stored on an object with `Set`, the value becomes a method and `Receiver` returns that object during the call. The function value slot is a call-scope borrow; keep it across calls with `Retain` |
+| **Value creation** | `MakeInt` / `MakeFloat` / `MakeBool` / `MakeString` / `MakeVoid` / `MakeBytes` | Create slots of the primitive types (a returned value must come from these functions and must not alias `args[i]`; see §22.4) |
+| **Container protocol** | `NewContainer` / `ContainerKind` / `Len` / `Get` / `Set` / `Has` / `Delete` / `Iter` / `Next` | One protocol covers list/dict/set/plain object: a list's key is the int index, a dict's key is the key name, a set's key and value are both the member, a plain object's key is the attribute name; every key and value is a LangSlot. `NewContainer` creates an empty container by kind code (`LANG_CONTAINER_NONE` creates a plain object whose attributes are read and written through `Get`/`Set` with the attribute name as the key); on a store the container takes its own reference: object/iterator/function slots are stored as borrows (a borrowed argument slot may be stored directly), string/bytes slots are consumed once (every store takes a fresh `MakeString`/`MakeBytes` slot); `Iter` returns an iterator and `Next` produces key-value pairs and fires read events. Each `Next` releases the pair the previous call handed out (callback-scope discipline; copy or `Retain` a value to keep it longer); an iterator slot lives until the end of the native call that created it (unless it is returned to the VM or `Retain`ed) |
+| **Native iterators** | `NewIterator` | Wraps a C callback pair (next/destroy) into a lazy ALang iterator (`LANG_SLOT_ITERATOR`) consumable by for-in and by `Next` |
+| **Call context** | `Receiver` / `Module` | Return, as an object slot, the object the current native call is invoked on (the receiver of a method call, the object a finalizer runs for, the module namespace while `LangModuleInit` runs and for a module-level function call; a Void slot when the call has no receiver) / the namespace of the module that registered the running function. Both slots borrow their object for the lifetime of the call they belong to; read a raw pointer with `LangSlotPtr` or `LangReceiverPtr` |
+| **Calls** | `Call` / `CallEx` / `Spawn` | `Call(api, func, args, argc, &out)` calls an ALang function or a native function and writes the result to `out`. `LANG_OK` means `out` is filled; when the callee fails with an ALang exception the entry returns `LANG_EXCEPTION_PENDING`, the report is read with `PendingError`, and `out` holds a Void slot; a null `out`, a `func` that is not a function slot or a negative `argc` yield `LANG_INVALID_ARG`. The callee runs without a receiver. `CallEx(api, func, args, argc, &opts, &out)` calls under the options in `LangCallOpts`: `receiver` names the receiver of a native callee; `argNames` corresponds to `args` element by element, and a non-null entry fills the parameter of that name as a keyword argument while a positional argument fills the parameter at its own index; an unfilled parameter of an ALang callee takes its declared default and a native callee receives a Void slot; a parameter filled twice, an unknown name or a missing required parameter raises a pending TypeError and returns `LANG_EXCEPTION_PENDING`. `Spawn` starts a child coroutine on the parallel scheduler; the completion callback receives the api of the thread that ran the final slice and the result slot (`faulted` marks an end by an uncaught exception) |
+| **References and scopes** | `Retain` / `Release` / `ReleaseToBorrow` / `OpenScope` / `CloseScope` | `Retain` adds one module-owned reference to a GC-backed value so the value survives across calls (a retained string or bytes payload stays readable past the call that handed it out) and returns a persistent handle slot; `Release` decrements per value (an unbalanced release is a safe no-op); `ReleaseToBorrow` gives up one persistent reference and takes the same value back as a call-scope borrow (return or store a retained value without leaking the pin); `OpenScope`/`CloseScope` open and close a release scope inside a call, and `CloseScope` releases every value handed out since the matching `OpenScope` in one batch (a call that creates many intermediate values keeps a flat memory peak); scopes nest |
+| **Errors** | `RaiseError(api, info)` / `PendingError(api, out)` | A failure is reported by storing and returning; no C++ exception crosses the module boundary: `info` is the length-prefixed `LangErrorInfo` (the type name may be `nullptr` for the plain runtime error shape, and extension attributes may be attached), and the VM raises the equivalent typed exception at the call boundary. `PendingError` queries and consumes the pending report of the current call: an exception raised by the callee of a nested `Call` lands in the pending slot too, and the module either takes the report and handles it or lets the call boundary raise it. Every fallible entry returns a `LangStatus` code and delivers its result through an out parameter |
+| **Domain tables** | `coro` / `loop` / `debug` / `vm` / `object` / `policy` | Reach the domain tables (see "Domain tables" below) |
 
-Call context: the struct has no public data fields. A module reaches the context of the running native call through functions: `Receiver(api)` is the object the call is invoked on, `Module(api)` is the module namespace, `Frame(api)` in the coroutine table is the HeapFrame of the current coroutine (`nullptr` outside a coroutine context), and `ResumeContext(api)` is the context pointer the VM hands to the call when it resumes a parked native function (`nullptr` on the first call). These values change with every native call; under the parallel runtime each thread works with its own copy of the API struct.
+Call context: the struct has no public data fields. While a native call runs, the module reaches its context through entries: `Receiver(api)` is the receiver object of the current call, `Module(api)` is the module namespace, `Frame(api)` in the coroutine table is the HeapFrame of the current coroutine (`nullptr` outside a coroutine context), and `ResumeContext(api)` is the context pointer the VM hands to this call when it resumes a coroutine (`nullptr` on the first call). These values change with every native call; under the parallel runtime each thread uses its own copy of the interface struct.
 
-Domain tables: besides the core table there are four domain tables, `LangCoroApi` (6 entries), `LangDebugApi` (13 entries), `LangVmApi` (26 entries) and `LangLoopApi` (5 entries). Each table starts with `structSize`, the number of bytes of the table the VM filled in. A module gets a table with `api->Coro(api)`, `api->Debug(api)`, `api->Vm(api)` or `api->Loop(api)`, and the entries of a table still take `api` as their first parameter:
+Domain tables: besides the core struct there are six domain tables, `LangCoroApi` (6 entries), `LangLoopApi` (7 entries), `LangDebugApi` (13 entries), `LangVmApi` (12 entries), `LangObjectApi` (5 entries) and `LangPolicyApi` (18 entries). Each table starts with `structSize`, the number of bytes of the table the VM filled in. A module reaches a table through the pointer member of the core struct (`api->coro`, `api->loop`, `api->debug`, `api->vm`, `api->object`, `api->policy`), and the entries of a table still take `api` as their first parameter:
 
 | Table | Entries | Purpose |
 |---|---|---|
-| `LangCoroApi` | `Frame` / `ResumeContext` / `SetResumeContext` | the HeapFrame of the current coroutine; the resume context carried by the current call; replacing it. A native function that handled a resume and parks again in the same invocation clears it to `nullptr` first, otherwise the park entries treat the call as the resume of the earlier wait |
-| `LangCoroApi` | `Park` | park the coroutine awaiting I/O: `LangParkOpts` (`ioContext`, the release callbacks `cleanup` and `abandon`, both nullable), `LANG_OK` + `resumed` reports `LANG_PARKED` (yielded - save state and return promptly) or `LANG_RESUMED` (the wait completed; the context comes back through `ResumeContext`); a park inside a nested native call raises a catchable `RuntimeError` and reports `LANG_EXCEPTION_PENDING`. `cleanup` runs when VM teardown reaches a still-parked coroutine, `abandon` when the coroutine was cancelled (revoking the module's wake sources); both receive the `api` captured at Park time and a `LangParkInfo` |
-| `LangCoroApi` | `Wake` | resume on I/O completion: a non-null `frame` wakes that one coroutine (`LANG_WAKE_DELIVERED` / `LANG_WAKE_REJECTED` - a rejected wakeup must be re-delivered or dropped), a null `frame` wakes every coroutine parked on `ioContext`, holding no frame pointer |
-| `LangCoroApi` | `CancelWake` | before freeing a wait context, drop the staged wake matching (coroutine frame, context) |
-| `LangDebugApi` | `SetTraceHook` | install or clear the `sys.setTrace` callback (the `frame`/`event`/`arg` triple) |
-| `LangDebugApi` | `SetBreakPoint` / `ClearBreakPoint` / `ClearAllBreakPoints` / `GetBreakPointCount` / `GetBreakPointAt` / `GetFrameDepth` / `GetPausedFrameDepth` / `GetFrameInfo` / `EvalInFrame` / `SetDebugStepMode` / `SetDebugCallback` / `GetDebugCallback` | breakpoints, stepping, frame info, expression evaluation (details in §16.15's debug module) |
-| `LangVmApi` | `GetScriptArgv` / `GetScriptOpts` / `GetEntryDirectory` / `GetLoadedModules` | the `sys.argv` list, the `sys.opts` dict, the entry directory of the script and the names of the loaded modules |
-| `LangVmApi` | `GetCoroutineId` / `GetThreadId` | the current coroutine id (0 outside a coroutine) and a per-process-stable thread id, for log correlation |
-| `LangVmApi` | `BeginNativeWait` / `EndNativeWait` | bracket a long blocking system call that runs inline on an executor thread: while blocked the thread counts toward the GC safepoint quorum, and afterwards a collection round requested or started during the wait is drained first |
-| `LangVmApi` | `SetWindowResizeHook` | register the console window-resize callback (fired by the VM's console input drain on Windows; never fires on POSIX) |
-| `LangVmApi` | `Wrap` / `Unwrap` / `RemoveWrap` | bind module-owned native data to an object created with `NewContainer` (keyed by object plus a module-defined kind tag; one object carries several tags side by side), read it back under the tag (a mismatch reports `LANG_TYPE_ERROR` with no pending exception), and detach it with `RemoveWrap` without running the finalize (see "Native data" below) |
-| `LangLoopApi` | `Open` / `Close` | open a handle of one kind and release it: `LANG_LOOP_TIMER` (one-shot timer, `LangLoopTimerOpts`), `LANG_LOOP_FD` (non-blocking fd watch, `LangLoopFdOpts`; several handles may stack on one fd, each callback receives the union of the registered interests), `LANG_LOOP_ACTIVITY` (fd-less activity source, `LangLoopActivityOpts`). Option structs start with `structSize`; a failed open returns null. Closing a fired one-shot timer only frees the handle |
-| `LangLoopApi` | `Post` / `RunOnce` / `Stop` | post a callback into the event loop (thread-safe; the callback receives the `api` captured at post time); process posted callbacks without blocking; stop the loop so blocking waits return to their drive loop. All callbacks run on the event-loop thread and receive the `api` captured at `Open`/`Post` time |
+| `LangCoroApi` | `Frame` / `ResumeContext` / `SetResumeContext` | HeapFrame of the current coroutine; the resume context this call carries; replace it. A native function that handles a resume and then parks again in the same invocation clears it to `nullptr` first, otherwise the park entry treats the call as the resume of the earlier wait |
+| `LangCoroApi` | `Park` | Park the calling coroutine to wait for I/O: the option struct `LangParkOpts` (`ioContext` and the release callbacks `cleanup` and `abandon`, both optional); `LANG_OK` plus `resumed` reports `LANG_PARKED` (the yield happened; save the state and return promptly) or `LANG_RESUMED` (the wait completed; the context is read back through `ResumeContext`); a park inside a nested native call raises a catchable `RuntimeError` and returns `LANG_EXCEPTION_PENDING`. `cleanup` runs when the process exits with the coroutine still parked, `abandon` runs when the coroutine is cancelled (the module cancels its wake sources); both receive the `api` captured at `Park` time and a `LangParkInfo` |
+| `LangCoroApi` | `Wake` | Resume a coroutine after an I/O completion: a non-null `frame` wakes that coroutine (the result is `LANG_WAKE_DELIVERED` / `LANG_WAKE_REJECTED`, and a rejected wake must be re-posted or dropped deliberately); a null `frame` wakes every coroutine parked on the context (no frame pointer is held) |
+| `LangCoroApi` | `CancelWake` | Drop the staged early wakes matching (coroutine frame, context) before the wait context is freed |
+| `LangLoopApi` | `OpenTimer` / `WatchFd` / `OpenActivity` / `Close` | `OpenTimer(api, &opts)` opens a one-shot timer (option struct `LangLoopTimerOpts`); `WatchFd(api, &opts)` watches a non-blocking fd for readiness (option struct `LangLoopFdOpts`, events `LANG_LOOP_READ` / `LANG_LOOP_WRITE`; several handles may stack on one fd and each callback receives the union of the registered interests); `OpenActivity(api)` registers an fd-less activity source. Option structs start with `structSize`; a failed open returns null. `Close(api, handle)` releases a handle (an fd leaves the loop when its last handle closes; closing a fired one-shot timer only frees the handle) |
+| `LangLoopApi` | `Post` / `RunOnce` / `Stop` | Post a callback into the event loop (thread-safe; the callback receives the `api` captured at Post time); process the posted callbacks without blocking; stop the event loop so blocking waits return to their drive loop. Every callback runs on the event-loop thread with the `api` captured when the handle was opened or the callback was posted |
+| `LangDebugApi` | `SetTraceHook` | Install or clear the `sys.setTrace` callback (`frame`/`event`/`arg`) |
+| `LangDebugApi` | `SetBreakPoint` / `ClearBreakPoint` / `ClearAllBreakPoints` / `GetBreakPointCount` / `GetBreakPointAt` / `GetFrameDepth` / `GetPausedFrameDepth` / `GetFrameInfo` / `EvalInFrame` / `SetDebugStepMode` / `SetDebugCallback` / `GetDebugCallback` | Breakpoints, stepping, frame information, expression evaluation (see §16.15, the debug module) |
+| `LangVmApi` | `GetScriptArgv` / `GetScriptOpts` / `GetEntryDirectory` / `GetLoadedModules` | Return the `sys.argv` list, the `sys.opts` dict, the entry directory of the script and the names of the loaded modules |
+| `LangVmApi` | `GetCoroutineId` / `GetThreadId` | The current coroutine id (0 outside a coroutine) and a per-process-stable thread id, for log correlation |
+| `LangVmApi` | `BeginNativeWait` / `EndNativeWait` | Wrap a long blocking syscall executed inline on an executor thread: while blocked the thread counts toward the GC safepoint quorum, and afterwards the collection rounds requested during the wait are handled first |
+| `LangVmApi` | `SetWindowResizeHook` | Register a callback for console window resizes (fired by the console input path of the VM on Windows; never fired on POSIX) |
+| `LangVmApi` | `IsVmShuttingDown` | True once the VM began shutting down. A background thread checks it before posting, so that nothing touches the api or the event loop after the VM is gone; the entry is safe to call from any thread |
+| `LangVmApi` | `Import` | `Import(api, moduleName, &out)` loads a module by name and delivers its namespace object through `out` as a call-scope borrow (keep it longer with `Retain`): a native module and a VM-bound module load on demand, and a source or precompiled module resolves to the namespace the VM already initialized. `Get` with an export name reads a function, a class or a constant, and `Call` runs a function read this way. A module that cannot be loaded raises a catchable ImportError and returns `LANG_EXCEPTION_PENDING`; a null `out` or `moduleName` returns `LANG_INVALID_ARG` |
+| `LangVmApi` | `OnShutdown` | `OnShutdown(api, cb, ctx)` registers a callback the VM runs when it shuts down: on the VM thread, last registered first, before any GC object is freed. Modules release process-wide resources here (retained values, worker threads, handles). Passing the same `ctx` with a null `cb` cancels the registration; a callback registered after the VM began shutting down does not run |
+| `LangObjectApi` | `Wrap` / `Unwrap` / `RemoveWrap` | Bind module-owned native data to an object (the key is the object plus a module-defined kind tag; one object carries one binding per tag), read it back by tag (a missing binding returns `LANG_TYPE_ERROR` with no pending exception), and detach a binding without running its finalize callback (see "Native data" below) |
+| `LangObjectApi` | `BindMethod` / `BindConstructor` | Bind native functions to a class declared in ALang: `BindMethod(api, cls, reg)` makes the function of the row a method of the class, `BindConstructor(api, cls, reg)` makes it the constructor of the class (see §22.12) |
+| `LangPolicyApi` | `CheckCapability` / `EnforceCapability` / `GetQuota` | Query or enforce a capability verdict for a resource the module computed itself, and read the current quota ceiling (the fs write accounting). `CheckCapability` returns the verdict (0 proceed, 1 denied, 2 a protected signal) without raising; `EnforceCapability` raises a pending CapabilityError carrying `.capability` and `.resource` on a denial and returns `LANG_EXCEPTION_PENDING`, and reports an unknown capability name as a pending TypeError the same way |
+| `LangPolicyApi` | `WallNowNs` / `MonotonicNowNs` / `IsVirtualClock` / `WaitVirtualMs` / `NextRandomU64` / `SeedRandom` | The wall clock and monotonic clock injected by the verification runtime, the virtual-clock flag with the synchronous wait, and the VM-local random source |
+| `LangPolicyApi` | `GetTempRoot` / `GetCacheRoot` / `EmitEvent` / `FaultCheck` | The verification temp and cache roots, structured JSON event emission, and the fault-injection probe |
+| `LangPolicyApi` | `RegisterManagedProcess` / `UnregisterManagedProcess` / `IsManagedProcess` / `IsGovernedRun` / `MayInheritEnv` | The managed child-process registry; `IsGovernedRun` reports whether an enforcing capability policy governs the run (the `os.kill` target restrictions are enforced at the native-call boundary, and a module uses the flag to accept the process-group form for a managed child); `MayInheritEnv` decides whether a child process may inherit one host environment variable — process creation calls it once per inherited variable, it emits no audit record or event, and a lost permission broker still fails closed |
 
-Native data: `Wrap` attaches module-owned native memory to an object created with `NewContainer`. A binding is keyed by the object plus a kind tag: one object carries several payloads under different tags, a repeated (object, tag) pair reports `LANG_INVALID_ARG`, and `flags != 0` or an option struct shorter than what the VM knows is rejected the same way. The payload is not traced by the GC: references to GC values inside it are held with `Retain` and released in the finalize callback. `Unwrap` reads the payload back under its tag; an object without that tag reports `LANG_TYPE_ERROR` (no pending exception, so Unwrap doubles as a query) - that is also the answer for "not this module's handle". `RemoveWrap` detaches a binding and hands the data back without running its finalize: the explicit-close path takes the pointer back and frees it itself. The finalize callback runs exactly once per binding when the object dies (refcount zero, cycle reclaim or sweep free) or at VM teardown, possibly on any worker thread; the callback receives a `structSize`-prefixed `LangWrapInfo` (the bound data and hint), may only use the value constructors and `Release`, must not `Call`, `Park` or `Retain` the dying object, and its exceptions are swallowed with a diagnostic line. Modules must not store pointers in object attributes with `MakePtr` - attributes are visible to ALang code and carry no type check; native data goes through `Wrap`.
+Native data: `Wrap` binds module-owned native data to an object. A binding is keyed by the object plus a kind tag — one object can carry several payloads under different tags, a repeated (object, tag) pair reports `LANG_INVALID_ARG`, and a non-zero `flags` or an option struct that does not meet the requirements is rejected the same way. The payload is not traced by the GC: references to GC values inside it are held with `Retain` and released in the finalize callback. `Unwrap` reads the payload back under its tag; an object without that tag reports `LANG_TYPE_ERROR` (no pending exception, so Unwrap doubles as a query) — which is also the answer for "not this module's handle". `RemoveWrap` detaches a binding and hands the data back without running its finalize callback: the explicit-close path takes the pointer back and frees it itself. The finalize callback runs exactly once per binding when the object dies (refcount zero, cycle reclaim or sweep free) or at process exit, possibly on any worker thread; it receives the `structSize`-prefixed `LangWrapInfo` (the data and the hint bound at Wrap time), may only call the value constructors and `Release`, must not `Call`, `Park` or `Retain` the dying object, and an exception escaping it is ignored with a diagnostic line. Native data always goes through `Wrap`: object attributes are the shape ALang code sees, they carry no type check, and they do not hold module-private pointers.
 
-Event-loop integration: every `LangLoopApi` entry drives the VM-default loop. `Open` handles the `LANG_LOOP_TIMER` / `LANG_LOOP_FD` / `LANG_LOOP_ACTIVITY` kinds (timers, fd watches for `LANG_EVENT_READ` / `LANG_EVENT_WRITE`, activity sources); `Close` releases a handle (when the last fd handle on an fd closes, the fd is unregistered from the loop); `Post` is thread-safe and may post callbacks from background threads to the event-loop thread.
-| `LangVmApi` | `WallNowNs` / `MonotonicNowNs` / `IsVirtualClock` / `WaitVirtualMs` / `NextRandomU64` / `SeedRandom` | injected wall/monotonic clock, virtual-clock marker and synchronous wait, VM-local random source |
-| `LangVmApi` | `GetTempRoot` / `GetCacheRoot` / `EmitEvent` / `FaultCheck` | verification temp/cache roots, JSON structured event emission and fault-injection probes |
-| `LangVmApi` | `RegisterManagedProcess` / `UnregisterManagedProcess` / `IsManagedProcess` / `IsGovernedRun` / `MayInheritEnv` | managed child-process registry; `IsGovernedRun` reports whether an enforcing capability policy governs the run (the `os.kill` target restrictions are enforced at the native-call boundary, and a module uses the flag to accept the process-group form for a managed child); `MayInheritEnv` reports whether a child process may inherit a host environment variable, the process creation interfaces call it once per inherited variable, it never audits or emits an event, and a lost permission broker still fails closed |
+Event loop integration: every entry of `LangLoopApi` drives the VM-default event loop. A timer, an fd watch (`LANG_LOOP_READ` / `LANG_LOOP_WRITE`) and an activity source each open through their own entry, and `Close` releases the handle; `Post` is thread-safe and hands a callback from a background thread over to the event-loop thread.
 
 ### 22.1 Module Structure
 
-Each native module is a dynamic library exporting `LangModuleInit` as its entry point:
+Each native module is a dynamic library exporting `LangModuleInit` as its entry point. The module writes its initialization as a plain function and generates the entry with the macro `LANG_MODULE_ENTRY`:
 
-```cpp
+```c
 #include "lang_module.h"
 
 static LangSlot MyFunc(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
+  (void)data;
   return api->MakeInt(api, args[0].value.intVal + args[1].value.intVal);
 }
 
 static const LangFunctionReg kMyModuleFunctions[] = {
-    {"my_func", MyFunc, nullptr, 2, nullptr},
-    {nullptr, nullptr, nullptr, 0, nullptr},
+    LANG_FUNC("myFunc", MyFunc, NULL, 2, NULL),
+    LANG_FUNC_END,
 };
 
-AL_API int LangModuleInit(LangModuleApi *api) {
-  if (api->structSize < sizeof(LangModuleApi)) {
-    return -1;  // the VM was built against an older header
+static int Init(LangModuleApi *api) {
+  if (LANG_REGISTER_FUNCTIONS(api, kMyModuleFunctions)) {
+    return 1;  // a rejected row: nothing was registered
   }
-  api->RegisterFunctions(api, kMyModuleFunctions);
   return 0;  // 0 = success
 }
+
+LANG_MODULE_ENTRY(Init);
 ```
 
-The VM calls `LangModuleInit` once when the module is imported. The module lists its exposed functions in a `LangFunctionReg` table that ends with an empty name and registers them with one `RegisterFunctions` call.
+`LANG_MODULE_ENTRY(Init)` generates `LangModuleInit`. The generated entry first checks the interface the VM handed over with `LangModuleAbiReady` — the version matches, the six table pointers are set, and the core struct and every table are at least as long as the layout the module knows. When the check fails the entry returns `LANG_MODULE_ABI_MISMATCH`, and the VM reports with an ImportError that the module and the VM were not built from the same interface header. Only after the check passes is the module's `Init` called. Each `LangFunctionReg` row is written as `LANG_FUNC(name, function, data, argument count, argument names)`; a negative `argCount` marks a function that accepts any number of arguments and reads `argc` itself. Exported function names use lower camel case.
 
-> Error-channel contract: modules report failures with `RaiseError` and return normally, and the VM raises the equivalent typed exception at the native-call boundary within its own frames — no C++ exception crosses the module boundary, so a module may build with a compiler family and standard-library ABI different from the VM's. The pending slot is per-call: cleared before each native call and consumed at call completion; it cannot combine with a coroutine park (the coroutine table's `Park`: a parked call discards the pending slot, and the re-dispatched call reports again).
+`LangModuleInit` is called once when the module is imported, once per VM instance. The module lists the functions it exports in a `LangFunctionReg` table terminated by `LANG_FUNC_END` and registers them with one `RegisterFunctions` call.
+
+> Error channel: a module reports a failure with `RaiseError` and returns
+> normally; the VM raises the equivalent typed exception at the native-call
+> boundary, inside its own frames. No C++ exception crosses the module
+> boundary: the module and the VM may be built with different compiler
+> families and standard library ABIs, and a module may be written in C or in
+> C++ with exceptions disabled. Every fallible entry returns a `LangStatus`
+> code and delivers its result through an out parameter. An ALang failure of
+> the called code (an exception raised by a nested call, a module that cannot
+> be loaded) is reported in the pending slot of the current call together with
+> `LANG_EXCEPTION_PENDING`; a call that breaks its own contract (a null out
+> parameter, a negative argument count, an option struct that does not meet
+> the requirements) returns `LANG_INVALID_ARG`. The pending slot lives for one
+> call: it is cleared before every native call and consumed when the call
+> completes; it cannot be combined with a coroutine park (the `Park` entry of
+> the coroutine table) — a yielded call discards the slot, and the
+> re-dispatched invocation reports again.
 >
-> The module ABI layout contract: `LangModuleApi` and every domain table start with `structSize` (in `LangModuleApi` it is the first member, followed by `version`), holding the number of bytes of the structure the VM filled in. A module built against a newer header compares `api->structSize` with `sizeof(LangModuleApi)` in `LangModuleInit`, and likewise for a domain table; when the VM's structure is shorter the module refuses to load instead of reading members the VM never set. The core table stays frozen: new capability is expressed with flags and length-prefixed option structs first, then by appending entries at the end of a domain table, never by adding an entry to the core table. The `LangSlot` layout is defined in the same header and a module compiles against that header.
+> Interface growth rules: `lang/api/lang_module.h` is shared by the VM and
+> every module. Four rules keep it extendable:
+> 1. An entry is appended at the end of its table. Entries are never inserted,
+>    reordered, removed, or changed in signature or meaning.
+> 2. A new domain table is reached through one pointer member appended at the
+>    end of `LangModuleApi`.
+> 3. Every struct that crosses the module boundary starts with `structSize`. A
+>    later revision appends fields at the end of such a struct: the revision
+>    keeps the previous layout as a nested first member, a receiver accepts
+>    every `structSize` that covers that layout, and it reads an appended
+>    field only when `structSize` covers it.
+> 4. `LangSlot` keeps its size and field order. A new value kind is a new
+>    `LangSlotType` value whose payload fits the existing union: a scalar of at
+>    most 8 bytes, or a pointer.
+>
+> The module and the VM are built from the same header; when they differ, the
+> check of `LANG_MODULE_ENTRY` makes the module refuse to load instead of
+> reading members the VM never set.
 
 ### 22.2 Function Signatures
 
@@ -16937,8 +16976,7 @@ typedef struct {
     int64_t intVal;        // LANG_SLOT_INT
     double floatVal;       // LANG_SLOT_FLOAT
     const char *strVal;    // LANG_SLOT_STRING (the VM frees via ConvertLangSlotToVmSlot; modules must not)
-    void *ptrVal;          // LANG_SLOT_PTR / LANG_SLOT_FUNCTION
-    void *objVal;          // LANG_SLOT_OBJECT (a GC-managed object)
+    void *ptrVal;          // LANG_SLOT_OBJECT / LANG_SLOT_FUNCTION / LANG_SLOT_BYTES / LANG_SLOT_ITERATOR / LANG_SLOT_CLASS
   } value;
   size_t strLen;           // string payload byte length (see below)
 } LangSlot;
@@ -16960,12 +16998,11 @@ The available type constants:
 - `LANG_SLOT_INT` — an integer (`value.intVal`)
 - `LANG_SLOT_FLOAT` — a float (`value.floatVal`)
 - `LANG_SLOT_STRING` — a string (`value.strVal`, a length-preserving copy staged by the VM; the VM frees it when consuming the return value — modules must not, see §22.6. Byte length lives in the `strLen` tail field / `LangSlotStrLen`; embedded NULs are preserved)
-- `LANG_SLOT_PTR` — an opaque pointer (`value.ptrVal`, outside the GC)
-- `LANG_SLOT_OBJECT` — a GC-managed object (`value.objVal`, an `Object*`)
+- value.ptrVal, an `Object*`)
 - `LANG_SLOT_VOID` — no value
 - `LANG_SLOT_FUNCTION` — an ALang function reference (`value.ptrVal`, a `LangFuncRef*`)
 - `LANG_SLOT_BYTES` — a byte string (`value.ptrVal` pointing at a `LangBytesBuffer`; created by `MakeBytes`, freed by the VM when consuming the return value)
-- `LANG_SLOT_ITERATOR` — a native iterator (`value.ptrVal`; created by `NewIterator`)
+- `LANG_SLOT_CLASS` — an ALang class (`value.ptrVal`; reaches a module as an argument, or through `Import` and `Get`; see §22.12)
 
 ### 22.4 Return Values: Make* Factories and Borrow Hand-off
 
@@ -16979,12 +17016,11 @@ static LangSlot MyFunc(LangModuleApi *api, void *data, const LangSlot *args, int
   return api->MakeInt(api, 42);                          // an integer
   return api->MakeFloat(api, 3.14);                      // a float
   return api->MakeString(api, "hello", strlen("hello"));                  // a string
-  return api->MakeBool(api, true);                       // a bool
+  return api->MakeBool(api, 1);                       // a bool
   return api->MakeVoid(api);                           // void
   return api->NewContainer(api, LANG_CONTAINER_LIST);  // a new list
   return api->NewContainer(api, LANG_CONTAINER_DICT);  // a new dict
   return api->NewContainer(api, LANG_CONTAINER_SET);   // a new set
-  return api->MakePtr(api, ptr);                         // an opaque pointer
 }
 ```
 
@@ -17016,7 +17052,8 @@ Every value-taking entry (`Set` stores, `Call` arguments, the return hand-off) r
 ```cpp
 // Borrow store: the container holds an independent reference and selfSlot
 // stays usable after the store.
-api->Set(api, ObjSlot(matchObj), api->MakeString(api, "re", strlen("re")), selfSlot, LANG_SET_PUT);
+LangSlot matchObj = api->Receiver(api);
+api->Set(api, matchObj, api->MakeString(api, "re", strlen("re")), selfSlot, LANG_SET_PUT);
 // One-shot string payload: a fresh slot for every store.
 api->Set(api, list, api->MakeVoid(api), api->MakeString(api, text, len), LANG_SET_APPEND);
 ```
@@ -17121,51 +17158,57 @@ The ownership discipline (mandatory): values never handed to the VM do not go th
 
 `LANG_SLOT_OBJECT` objects are GC-managed. Under the borrow model (object/iterator/function slots hand out as borrows) the VM manages references uniformly and the module no longer adjusts GC references by hand:
 
-1. Objects in arguments: `args[i].value.objVal` is a call-scope borrow — the VM adds a temporary pin at argument staging and registers it; the call's end (return/yield/throw) releases it in the unified sweep, and GC cannot collect the object in between. Reading, storing (`Set` borrow store) and keeping across calls (`Retain`) are all safe
+1. Objects in arguments: `args[i].value.ptrVal` is a call-scope borrow — the VM adds a temporary pin at argument staging and registers it; the call's end (return/yield/throw) releases it in the unified sweep, and GC cannot collect the object in between. Reading, storing (`Set` borrow store) and keeping across calls (`Retain`) are all safe
 2. Objects from `NewContainer`: creation holds one reference and registers the handout. Once the object reaches the VM (return value / `Set`), the VM side owns the lifecycle; intermediate objects created and never handed out within the call are released by the call-end sweep
 3. Iterator slots: an iterator from `Iter` stays valid until the native call that created it ends (unless returned to the VM or `Retain`'d); a walk must finish inside the call that created the iterator
-4. Keeping across calls or on async paths: take a persistent handle with `Retain` (see §22.8) and give it back with `Release` or `Deref`; never call `GcRef`/`GcUnref` directly — they are internal APIs
+4. Keeping across calls or on async paths: take a persistent handle with `Retain` (see §22.8) and give it back with `Release` or `ReleaseToBorrow`; never call `GcRef`/`GcUnref` directly — they are internal APIs
 
-### 22.8 Call/Spawn and Retain/Release/Deref
+### 22.8 Call/Spawn and Retain/Release/ReleaseToBorrow
 
-A module calls ALang functions through `api->Call`, spawns child coroutines through `api->Spawn`, and reaches other modules' functions through `api->GetExport`:
+A module calls ALang functions or native functions through `api->Call`, calls with a receiver or keyword arguments through `api->CallEx`, spawns child coroutines through `api->Spawn`, and reaches the namespace of another module through `api->vm->Import`:
 
 ```cpp
 static LangSlot CallLangFunc(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   // args[0] is an ALang function (a borrow slot, callable directly)
   LangSlot callArgs[2] = { api->MakeInt(api, 1), api->MakeInt(api, 2) };
-  LangSlot result = api->Call(api, args[0], callArgs, 2);
-  // Call deep-copied the arguments (string staging consumed); the result is
-  // a call-scope borrow
+  LangSlot result = api->MakeVoid(api);
+  if (api->Call(api, args[0], callArgs, 2, &result) != LANG_OK) {
+    // the callee failed: its report sits in the pending slot; returning lets
+    // the call boundary raise it
+    return result;
+  }
+  // the result is a call-scope borrow
   return result;
 }
 ```
 
 Ownership contract (the borrow model): `func` and every slot in the argument array are borrows — the call takes its own references, the caller's slots stay valid and reusable across calls, and the result is a call-scope borrow (keep it longer with `Retain`). String argument slots are one-shot: `Call` deep-copies the argument array and the original slots are consumed after the call returns (object/iterator/function slots are borrows and reuse safely).
 
-Reaching a function in another module (replacing the old `EnsureNativeModuleLoaded` + `CallModuleFunction`):
+Calling into another module: `api->vm->Import` delivers the namespace of the target module, `Get` reads a function by its export name, and `Call` runs it. A native module loads on demand; a loaded source module resolves to the namespace the VM initialized:
 
 ```cpp
-LangSlot fn{};
-if (api->GetExport(api, "json", "parse", &fn) != LANG_OK) {
-  // ImportError/NameError landed in the pending slot (LANG_EXCEPTION_PENDING);
-  // the outer boundary raises it
+LangSlot jsonModule = api->MakeVoid(api);
+if (api->vm->Import(api, "json", &jsonModule) != LANG_OK) {
+  // the ImportError sits in the pending slot (LANG_EXCEPTION_PENDING); the
+  // call boundary raises it
   return api->MakeVoid(api);
 }
-LangSlot parsed = api->Call(api, fn, args, argc);
+LangSlot parseFn = api->Get(api, jsonModule, api->MakeString(api, "parse", 5), LANG_READ_HAND_OUT);
+LangSlot parsed = api->MakeVoid(api);
+api->Call(api, parseFn, args, argc, &parsed);
 ```
 
-Spawning a child coroutine: `Spawn(api, func, args, argc, onCompleteCtx, onComplete)` starts `func` on the parallel scheduler. The completion callback fires exactly once (at CORO_DONE); its first parameter is the api clone of the thread that ran the final slice (safe to call api entries from inside the callback), and the result slot is a borrow of the callback's own scope; `faulted` is true when the coroutine ended with an uncaught exception (the result slot must not be used as a value). A negative `argc` returns a TypeError instead of asking the allocator for a huge argument vector.
+Spawning a child coroutine: `Spawn(api, func, args, argc, onCompleteCtx, onComplete)` starts `func` on the parallel scheduler. The completion callback fires exactly once (at CORO_DONE); its first parameter is the api clone of the thread that ran the final slice (safe to call api entries from inside the callback), and the result slot is a borrow of the callback's own scope; `faulted` is true when the coroutine ended with an uncaught exception (the result slot must not be used as a value). negative `argc` returns `LANG_INVALID_ARG` instead of asking the allocator for a huge argument vector.
 
 Delivery discipline for the completion callback: do not `Call` back into ALang directly from the completion — a `Call` on a foreign thread's api clone joins the GC safepoint quorum and mutual-waits with the parked caller (the process hangs). Deliver by waking the parked caller coroutine with the coroutine table's `Wake` (store the result in the wait context while parked; the resume path reads it back through `ResumeContext`), or post the delivery through the event loop's `Post`. Parking the caller also yields the executor to the child, which is how the child gets runtime under the single-executor form.
 
-The `Retain`/`Release`/`Deref` contracts:
+The `Retain`/`Release`/`ReleaseToBorrow` contracts:
 
-1. `Retain(api, slot, &out)`: adds one module-owned reference to a GC-backed value (objects, containers, iterators, functions, strings, bytes) so the value survives across calls; a retained string or bytes keeps its payload readable past the call that handed it out. Returns `LANG_OK` and delivers the persistent handle slot (feed it to `Release`/`Deref`/`Call`) through `out`; non-GC slots (int/float/bool/void/ptr) are accepted and no-op (the handle is the input slot)
+1. `Retain(api, slot, &out)`: adds one module-owned reference to a GC-backed value (objects, containers, iterators, functions, strings, bytes) so the value survives across calls; a retained string or bytes keeps its payload readable past the call that handed it out. Returns `LANG_OK` and delivers the persistent handle slot (feed it to `Release`/`ReleaseToBorrow`/`Call`) through `out`; non-GC slots (int/float/bool/void/ptr) are accepted and no-op (the handle is the input slot)
 2. `Release(api, slot)`: drops one module-owned reference added by `Retain`, per-value counting (releases must balance retains). Releasing a value with no outstanding module reference is a safe no-op
-3. `Deref(api, slot, &out)`: gives up one module-owned reference on a retained value and takes the same value back as a call-scope borrow (valid until the call ends) — return or store a retained value without leaking the persistent pin. `LANG_TYPE_ERROR` when the slot holds no module reference
+3. `ReleaseToBorrow(api, slot, &out)`: gives up one module-owned reference on a retained value and takes the same value back as a call-scope borrow (valid until the call ends) — return or store a retained value without leaking the persistent pin. `LANG_TYPE_ERROR` when the slot holds no module reference
 
-The typical pattern: a module keeps an object across calls by storing the `Retain` handle in its own state, and uses `Deref` to give the persistent reference back before returning or storing the value:
+The typical pattern: a module keeps an object across calls by storing the `Retain` handle in its own state, and uses `ReleaseToBorrow` to give the persistent reference back before returning or storing the value:
 
 ```cpp
 // Keep long-term: Retain, then store the handle in the module's context
@@ -17175,14 +17218,14 @@ ctx->heldObj = handle;                 // persistent handle in module state
 
 // Give back: return a retained value without leaking the pin
 LangSlot borrow{};
-if (api->Deref(api, ctx->heldObj, &borrow) == LANG_OK) {
+if (api->ReleaseToBorrow(api, ctx->heldObj, &borrow) == LANG_OK) {
   return borrow;                       // the borrow slot goes to the VM
 }
 ```
 
 `OpenScope`/`CloseScope` open and close a release scope inside the call: values handed out after OpenScope (Make*/Get/Next/Call results) release in one batch at CloseScope instead of waiting for the call's end — a module that creates many intermediate values inside one call (json parsing) keeps its memory peak flat. Scopes nest; CloseScope closes the innermost open scope and releases its handouts.
 
-The thread and GC-safepoint contract: `Call` must run on the main VM thread (not from libhv worker threads or other non-executor threads); coroutine spawning goes through `Spawn`, and background threads' completion callbacks post through the event loop. The host must stop its threads' ALang calls after `Run()` returns and before VM destruction.
+The thread and GC-safepoint contract: `Call`, `CallEx` and `Spawn` must run on an executor thread (never on a thread the module owns); coroutine spawning goes through `Spawn`, and background threads' completion callbacks post through the event loop. From a thread the module owns only three entries are safe: `Post` in the event-loop table, `Wake` in the coroutine table and `IsVmShuttingDown` in the `vm` table; every other entry runs on an executor thread or inside an event-loop callback. The host must stop its threads' ALang calls after `Run()` returns and before VM destruction.
 
 ### 22.9 Coroutine Support (yield)
 
@@ -17192,40 +17235,40 @@ Native modules can support coroutine yield for asynchronous operations. The basi
 // the async context struct (the callback's first parameter is the api
 // captured at post time, so no copy is stored here)
 struct MyAsyncCtx {
-  void *coro;       // api->Coro(api)->Frame(api)
+  void *coro;       // api->coro->Frame(api)
   int someData;
 };
 
 // the callback: resumes the coroutine when the operation completes
 static void OnComplete(LangModuleApi *api, void *ctx) {
   auto *mc = (MyAsyncCtx *)ctx;
-  LangWakeOpts wakeOpts{};
-  wakeOpts.structSize = sizeof(LangWakeOpts);
+  LangWakeOpts wakeOpts;
+  LANG_STRUCT_INIT(wakeOpts);  // zeroed, with structSize filled in
   wakeOpts.frame = mc->coro;
   wakeOpts.ioContext = mc;
   int delivered = LANG_WAKE_REJECTED;
-  api->Coro(api)->Wake(api, &wakeOpts, &delivered);
-  api->Loop(api)->Stop(api);
+  api->coro->Wake(api, &wakeOpts, &delivered);
+  api->loop->Stop(api);
 }
 
 // the native function
-static LangSlot MyAsyncFunc(LangModuleApi *api, LangSlot *args, int argc) {
+static LangSlot MyAsyncFunc(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   // the resume path: return the result
-  if (api->Coro(api)->ResumeContext(api) != nullptr) {
-    auto *ctx = (MyAsyncCtx *)api->Coro(api)->ResumeContext(api);
+  if (api->coro->ResumeContext(api) != nullptr) {
+    auto *ctx = (MyAsyncCtx *)api->coro->ResumeContext(api);
     LangSlot result = ctx->someData ? api->MakeString(api, "done", strlen("done")) : api->MakeString(api, "", 0);
     delete ctx;
     return result;
   }
 
   // the first call: start the async operation and yield
-  auto *ctx = new MyAsyncCtx{api->Coro(api)->Frame(api), 42};
+  auto *ctx = new MyAsyncCtx{api->coro->Frame(api), 42};
   StartAsyncOperation(ctx);            // start async
-  LangParkOpts parkOpts{};
-  parkOpts.structSize = sizeof(LangParkOpts);
+  LangParkOpts parkOpts;
+  LANG_STRUCT_INIT(parkOpts);
   parkOpts.ioContext = ctx;
   int resumed = LANG_RESUMED;
-  api->Coro(api)->Park(api, &parkOpts, &resumed);  // LANG_PARKED = yielded
+  api->coro->Park(api, &parkOpts, &resumed);  // LANG_PARKED = yielded
   return api->MakeVoid(api);              // the yield path's return value
 }
 ```
@@ -17233,7 +17276,7 @@ static LangSlot MyAsyncFunc(LangModuleApi *api, LangSlot *args, int argc) {
 How the yield path works:
 - `Park` sets the coroutine state to `CORO_WAITING`, pausing the current coroutine
 - The `LangSlot` returned afterwards (usually `MakeVoid()` or `MakeString("", 0)`) is discarded by the VM (the yield path). When the coroutine resumes, the instruction re-dispatches and the function is called again
-- On the second call `api->Coro(api)->ResumeContext(api) != nullptr`, so the function takes the resume path and returns the real result
+- On the second call `api->coro->ResumeContext(api) != nullptr`, so the function takes the resume path and returns the real result
 
 ### 22.10 Error Handling
 
@@ -17242,15 +17285,15 @@ Modules report errors with `RaiseError(api, info)` and return normally; `info` i
 ```cpp
 static LangSlot SafeDivide(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   if (argc < 2 || args[0].type != LANG_SLOT_INT || args[1].type != LANG_SLOT_INT) {
-    LangErrorInfo info{};
-    info.structSize = sizeof(LangErrorInfo);
+    LangErrorInfo info;
+    LANG_STRUCT_INIT(info);
     info.msg = "divide requires two integers";
     api->RaiseError(api, &info);  // the VM raises the equivalent exception at the call boundary
     return api->MakeVoid(api);
   }
   if (args[1].value.intVal == 0) {
-    LangErrorInfo info{};
-    info.structSize = sizeof(LangErrorInfo);
+    LangErrorInfo info;
+    LANG_STRUCT_INIT(info);
     info.typeName = "ZeroDivisionError";
     info.msg = "division by zero";
     api->RaiseError(api, &info);
@@ -17290,15 +17333,19 @@ static LangSlot MakePerson(LangModuleApi *api, void *data, const LangSlot *args,
 }
 
 static const LangFunctionReg kExampleFunctions[] = {
-    {"hello", Hello, nullptr, 1, nullptr},
-    {"makePerson", MakePerson, nullptr, 1, nullptr},
-    {nullptr, nullptr, 0, nullptr},
+    LANG_FUNC("hello", Hello, nullptr, 1, nullptr),
+    LANG_FUNC("makePerson", MakePerson, nullptr, 1, nullptr),
+    LANG_FUNC_END,
 };
 
-AL_API int LangModuleInit(LangModuleApi *api) {
-  api->RegisterFunctions(api, kExampleFunctions);
+static int Init(LangModuleApi *api) {
+  if (LANG_REGISTER_FUNCTIONS(api, kExampleFunctions)) {
+    return 1;
+  }
   return 0;
 }
+
+LANG_MODULE_ENTRY(Init);
 ```
 
 Compiling:
@@ -17317,6 +17364,37 @@ p = my_module.makePerson("Bob")
 assert(p.name == "Bob")
 assert(p.score == 100)
 ```
+
+### 22.12 Native Classes: ALang Declaration and Native Bindings
+
+An ALang class is declared in source. A native module binds native functions to the class after the class is defined: the module that declares the class calls a bind function the native module provides, at module level, with the class as an argument. The class argument reaches the native function as a `LANG_SLOT_CLASS` slot; reading a class export through `Import` and `Get` yields the same kind of slot.
+
+```al
+# shapes.al
+import shapes_native
+
+class Point {
+  x = 0
+  y = 0
+}
+
+shapes_native.bindPoint(Point)
+```
+
+The bind function uses two entries of the object table:
+
+| Entry | Purpose |
+|---|---|
+| `BindMethod(api, cls, reg)` | Makes the native function of the row a method of the class under the name `reg->name`. A call `obj.name(args)` on an instance of the class, or of a class that inherits from it, runs the native function with `Receiver` returning the instance; keyword arguments resolve through `reg->argNames`. The ALang methods of the class win over a binding: when the class chain of the instance has an ALang method of that name, that method is called, so a class that inherits from the bound class overrides the binding with an ALang method of the same name. Returns `LANG_INVALID_ARG` when `cls` is not a class slot, when `cls` or one of its ALang base classes already has an ALang method of that name, or when `cls` already carries a binding under that name |
+| `BindConstructor(api, cls, reg)` | Makes the native function of the row the constructor of the class. Constructing an instance of the class, or of a class that inherits from it, binds the declared attributes first and then runs the constructor of every bound class in the inheritance chain, base classes first; the arguments are the construction arguments and `Receiver` returns the new instance. A constructor attaches native data with `Wrap` and reports a failure with `RaiseError`; the failure is raised at the construction site. Returns `LANG_INVALID_ARG` when the class already carries a constructor |
+
+Rules:
+- The class is declared in ALang source. The compiler reads the attribute table of a base class at compile time and cannot see a class that is only registered at runtime, so a module cannot register an inheritable class on its own.
+- The binding happens once, after the class is defined. The module that declares the class is the place to bind: it imports the native module and calls the bind function at module level, and every other module imports that module to obtain the same bound class.
+- A bound function follows the rules of a module-level function: its signature is `(api, data, args, argc)`, it must not let a C++ exception escape, and it must not park a coroutine.
+- Users inherit a bound class with the existing syntax (`class ColoredPoint(Point) { ... }`), and `type(x).name` reports the name of the declaring class of the instance.
+
+
 
 ---
 

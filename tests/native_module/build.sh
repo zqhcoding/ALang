@@ -46,3 +46,18 @@ else
   echo "Failed to build api_probe_mod${SHARED_LIB_EXT}"
   exit 1
 fi
+
+# The C11 module compiles as C: the module API header is valid C11.
+echo "Building c_probe_mod${SHARED_LIB_EXT}..."
+
+cc -std=c11 -shared -fPIC -o "$SCRIPT_DIR/c_probe_mod${SHARED_LIB_EXT}" \
+    "$SCRIPT_DIR/c_probe_mod.c" \
+    -I"$API_DIR" \
+    -Wall -Werror
+
+if [ $? -eq 0 ]; then
+  echo "Success: $SCRIPT_DIR/c_probe_mod${SHARED_LIB_EXT}"
+else
+  echo "Failed to build c_probe_mod${SHARED_LIB_EXT}"
+  exit 1
+fi

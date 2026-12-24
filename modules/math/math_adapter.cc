@@ -393,7 +393,7 @@ static std::mt19937 &Rng() {
 }
 
 LangSlot MathRandom(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
-  const LangVmApi *vmApi = api->Vm(api);
+  const LangPolicyApi *vmApi = api->policy;
   if (vmApi != nullptr && vmApi->NextRandomU64 != nullptr) {
     const uint64_t r = vmApi->NextRandomU64(api);
     return api->MakeFloat(api, static_cast<double>(r >> 11) * (1.0 / 9007199254740992.0));
@@ -408,7 +408,7 @@ LangSlot MathSeed(LangModuleApi *api, void *data, const LangSlot *args, int argc
     RaiseErr(api, "TypeError", "seed requires exactly 1 int argument");
     return api->MakeVoid(api);
   }
-  const LangVmApi *vmApi = api->Vm(api);
+  const LangPolicyApi *vmApi = api->policy;
   if (vmApi != nullptr && vmApi->SeedRandom != nullptr) {
     vmApi->SeedRandom(api, static_cast<uint64_t>(args[0].value.intVal));
   }
@@ -826,7 +826,7 @@ static bool GetNumList(LangModuleApi *api, const LangSlot *args, int argc, const
   // Dicts and sets iterate zero elements through the list iterator, which
   // used to read as an empty list (sum 0, mean "empty list" error); require
   // a real list.
-  if (api->ContainerKind(api, args[0].value.objVal) != LANG_CONTAINER_LIST) {
+  if (api->ContainerKind(api, args[0]) != LANG_CONTAINER_LIST) {
     RaiseErr(api, "TypeError", funcName);
     return false;
   }

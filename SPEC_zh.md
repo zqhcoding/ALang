@@ -3841,7 +3841,9 @@ acc.SetId(42)
 
 ### 7.11 原生类（Native Classes）
 
-原生类是由 C++ 后端在运行时注册的特殊类。它们与普通类的使用方式相同：通过 `ClassName(args)` 构造语法创建实例，实例的属性可以读取和赋值，实例本身也可以赋给变量。
+原生类有两种形态。
+
+**VM 内置的原生类**由 VM 在启动时注册，与普通类的使用方式相同：通过 `ClassName(args)` 构造语法创建实例，实例的属性可以读取和赋值，实例本身也可以赋给变量。
 
 当前内置的原生类：
 
@@ -3864,9 +3866,11 @@ throw Exception("fail")
 ```
 
 限制：
-- 原生类的定义和注册只能在 C++ 侧完成，用户代码无法定义新的原生类
-- 普通类继承原生类当前不受支持：编译期直接拒绝并报指引性错误（如 `class 'MyErr' cannot inherit native class 'Exception' (not supported yet)`），不产生段错误或运行期异常
-- 原生类的构造函数支持位置参数和命名参数（如 `Exception(message="kw")`）；未提供的参数对应属性使用默认值或 void
+- 内置原生类只能在 VM 内部定义和注册，用户代码和原生模块不能定义新的内置原生类
+- 普通类继承内置原生类不受支持：编译期直接拒绝并报指引性错误（如 `class 'MyErr' cannot inherit native class 'Exception' (not supported yet)`），不产生段错误或运行期异常
+- 内置原生类的构造函数支持位置参数和命名参数（如 `Exception(message="kw")`）；未提供的参数对应属性使用默认值或 void
+
+**绑定了原生代码的普通类**由 ALang 源码声明。原生模块在类定义之后把原生方法或构造函数绑定到类上（见 §22.12）。实例由 `ClassName(args)` 构造，`type(x).name` 是声明的类名；绑定的方法随继承传递，也可以被派生类的同名 ALang 方法覆盖。
 
 ---
 
@@ -8558,7 +8562,7 @@ c = co BadResolve()
 
 行为：
 - 设置 `SO_REUSEADDR`，允许快速重绑定
-- 套接字设为非阻塞，注册到事件循环 `LANG_EVENT_READ`
+- 套接字设为非阻塞，注册到事件循环（`LANG_LOOP_READ`）
 - 回显服务（缺省）：接受的客户端连接会原样回显收到的数据（内置，无法覆盖）
 - 手动 accept 模式（`manual=true`）：不启动回显；接受的连接进入容量 16 的待接队列等待 `tcpAccept`，队列溢出的连接被关闭（拒绝）。手动模式下必须用 `tcpAccept` 取连接；在回显句柄上调用 `tcpAccept` 抛 `TypeError`
 - 监听容器登记进模块级注册表（GC 可达），保证「创建后丢弃句柄」的监听器持续工作；fd 与原生上下文由显式 `udpClose` 或退出清理释放。手动监听器被关闭时，待接队列中的连接一并关闭
@@ -12891,7 +12895,7 @@ try {
 - stderr 不重定向（透传终端）。
 - 子进程非零退出不在 `write/read` 抛错（读取端表现为 EOF）；`wait()` 返回码承载退出状态。
 
-平台：全平台一致。POSIX 使用 `pipe`/`fork`/`execvp`/`poll`；Windows 使用 `CreateProcessW` + 双匿名管道（`PeekNamedPipe` 非阻塞读、`WaitForSingleObject`/`TerminateProcess` 回收子进程，句柄经 `MakePtr` 存储），stderr 都透传父进程，句柄被 GC 时的回收契约一致（SIGTERM 宽限 ↔ TerminateProcess）。
+平台：全平台一致。POSIX 使用 `pipe`/`fork`/`execvp`/`poll`；Windows 使用 `CreateProcessW` + 双匿名管道（`PeekNamedPipe` 非阻塞读、`WaitForSingleObject`/`TerminateProcess` 回收子进程，句柄经 `Wrap` 绑定到对象上），stderr 都透传父进程，句柄被 GC 时的回收契约一致（SIGTERM 宽限 ↔ TerminateProcess）。
 
 用例：
 ```al
@@ -15132,7 +15136,7 @@ ALang 的内存管理在生产环境中仅以引用计数（pure RC）作为回�
 
 #### 17.1.2 生命周期与终结器
 
-对象可以定义 `__finalize` 方法，析构时自动调用（至多一次），用于归还原生资源（句柄、socket、临时文件）。两种形态语义一致：类内方法形式经延迟终结队列在下一个 mutator 安全点运行（队列的保留单元在运行期间钉住对象及其属性可达子图）；原生注册形式（attrs 注册的 `__finalize`，原生句柄对象的形态）在归零析构路径内联运行。原生模块还可用接口表的 `Wrap`（§22 领域表 `LangVmApi`）把自有原生数据绑定到对象上并给出终结回调：回调在对象死亡或进程退出时对每个绑定恰好运行一次，`RemoveWrap` 解除绑定不触发回调；回调内只可调用值构造与 `Release`，异常被忽略并记录诊断。
+对象可以定义 `__finalize` 方法，析构时自动调用（至多一次），用于归还原生资源（句柄、socket、临时文件）。两种形态语义一致：类内方法形式经延迟终结队列在下一个 mutator 安全点运行（队列的保留单元在运行期间钉住对象及其属性可达子图）；原生注册形式（attrs 注册的 `__finalize`，原生句柄对象的形态）在归零析构路径内联运行。原生模块还可用对象表的 `Wrap`（§22 领域表 `LangObjectApi`）把自有原生数据绑定到对象上并给出终结回调：回调在对象死亡或进程退出时对每个绑定恰好运行一次，`RemoveWrap` 解除绑定不触发回调；回调内只可调用值构造与 `Release`，异常被忽略并记录诊断。
 
 复活规则：终结器内对对象自身建立新的强引用（如原生模块在 `__finalize` 里 `Retain` 自存，或把对象自身写回自身/其他可达对象的属性槽），使引用计数恢复为正时，本次析构被取消，对象复活并继续可用；该终结器本次生命周期内已运行完毕（至多一次），对象下次真正失去全部引用时直接析构，不再再次运行终结器。注意：属性槽持有真实引用，把对象写回自身即构成一个单节点自环（与用户自建环一样，纯 RC 模式不可回收，需自行解除自引用）。
 
@@ -15508,7 +15512,6 @@ ALang 运行时通过环境变量控制多种行为。所有环境变量都是�
 | 环境变量 | 默认值 | 说明 |
 |----------|--------|------|
 | `AL_MODULE_PATH` | 未设置 | 额外的模块搜索目录列表，插入到搜索路径中（入口目录之后、二进制相对 `../lib/` 之前）。多路径列表：POSIX 用 `:` 分隔，Windows 用 `;` 分隔；空条目忽略；按序搜索，首个命中生效。见 §13.1.13。 |
-| `AL_NATIVE_CLASS_PATH` | 未设置 | 原生类插件 `.so`/`.dll` 文件目录。设置后在启动阶段加载该目录下所有原生类插件（`lang/cli/main.cc`）。若值不是目录则打印警告。 |
 | `AL_SFX_CACHE_DIR` | 未设置 | 覆盖自解压单文件应用（§18.5）payload 缓存根目录（默认为平台缓存目录）。目录属主/权限校验与失效重建规则见 §18.5。 |
 | `AL_KERNEL_LIB_PATH` | 未设置 | tensor 图执行所需的 kernel 库搜索路径（逗号分隔）。仅在 `RUN_TENSOR` 编译时启用。 |
 | `AL_KERNEL_LIB_NAME` | `"Mindspore"` | tensor 图执行的 kernel 库名称（在 `KernelLibRegistry` 中查找）。仅在 `RUN_TENSOR` 编译时启用。 |
@@ -17014,30 +17017,25 @@ ALang VM 主线程是单线程的，字节码解释执行、JIT 编译、GC 收�
 
 原生模块是用 C/C++ 编写的动态链接库（`.so`），通过 `import` 语法加载到 ALang 中。原生模块可以提供高性能计算、系统调用、网络操作等能力。
 
-原生模块通过 C API 与 VM 交互，API 版本 `LANG_MODULE_API_VERSION = 1`（`lang/api/lang_module.h`）。模块入口为 `AL_API int LangModuleInit(LangModuleApi *api)`，在 `dlopen` 后由 VM 调用。完整 API 的函数指针按功能分组列出如下。核心表 `LangModuleApi` 有 39 个函数指针；协程、调试、脚本环境和事件循环这四类入口放在各自的领域表里，经核心表的取表函数取得，见下文“领域表”。该分组只是功能概览，各函数的细节见本章后续小节：
+原生模块通过 C 接口与 VM 交互，接口版本 `LANG_MODULE_API_VERSION = 1`（`lang/api/lang_module.h`）。该头文件是合法的 C11 头文件，C 与 C++ 编写的模块使用同一份接口。模块入口 `int LangModuleInit(LangModuleApi *api)` 由宏 `LANG_MODULE_ENTRY` 生成（见 §22.1），在动态库加载后由 VM 调用。
 
-| 分组 | 函数 | 用途 |
+接口由一个核心结构和六张领域表组成。核心结构 `LangModuleApi` 以 `structSize` 与 `version` 开头，随后是每个模块都会用到的入口（注册、值与容器、调用、引用、错误报告、调用上下文），末尾是指向六张领域表的指针成员：`coro`（协程）、`loop`（事件循环）、`debug`（调试）、`vm`（脚本环境、模块生命周期与线程）、`object`（对象上的原生数据与类的原生绑定）、`policy`（能力门、配额与验证运行时）。每个入口的第一个参数都是 `api`，领域表内的入口同样如此，例如 `api->loop->Post(api, cb, ctx)`。下表是功能概览，每个入口的完整契约写在头文件中该入口的注释里：
+
+| 分组 | 入口 | 用途 |
 |------|------|------|
-| **值创建** | `MakeInt` / `MakeFloat` / `MakeBool` / `MakeString` / `MakeVoid` / `MakePtr` / `MakeBytes` | 创建基本类型 Slot（返回值必须由这些函数创建，不能直接以别名方式返回 args[i]，见 §22.4） |
+| **注册** | `RegisterFunctions` / `NewFunction` | `RegisterFunctions(api, regs, &failedIndex)` 把一张以 `LANG_FUNC_END` 结尾的 `LangFunctionReg` 表注册进模块命名空间。整张表先校验后注册：某一行不合规（结构体长度不足、名字为空、函数为空、名字在表内重复或已被注册）时返回 `LANG_INVALID_ARG`，经 `failedIndex` 给出该行的下标，并且不注册任何函数。行上的 `data` 指针在每次调用时作为原生函数的 `data` 实参传入；`argNames` 是参数名的 C 字符串数组，只接受位置参数的函数传 `NULL`；`argCount` 是声明的参数个数，负数表示接受任意个数的参数。`NewFunction(api, reg, &out)` 用一行 `LangFunctionReg` 创建函数值（`LANG_SLOT_FUNCTION`）：`data` 绑定进值并在每次调用时作为 `data` 实参交给回调。用 `Set` 把函数值存为对象属性后它成为方法，调用时 `Receiver` 返回该对象。函数值槽是调用作用域借用，跨调用保留需 `Retain` |
+| **值创建** | `MakeInt` / `MakeFloat` / `MakeBool` / `MakeString` / `MakeVoid` / `MakeBytes` | 创建基本类型的 Slot（返回值必须由这些函数创建，不能直接以别名方式返回 args[i]，见 §22.4） |
 | **容器协议** | `NewContainer` / `ContainerKind` / `Len` / `Get` / `Set` / `Has` / `Delete` / `Iter` / `Next` | 一套协议覆盖 list/dict/set/plain object：list 的 key 是下标，dict 的 key 是键名，set 的 key 与 value 都是成员，plain object 的 key 是属性名；全部键值都是 LangSlot。`NewContainer` 按种类码创建空容器（`LANG_CONTAINER_NONE` 创建 plain object，属性用属性名作 key 经 `Get`/`Set` 读写）；`Set` 存储时容器自己取引用：对象/迭代器/函数槽按借用存入（借用的参数槽可直接存），字符串/字节槽一次性消费（每次存入都要新造的 `MakeString`/`MakeBytes` 槽）；`Iter` 返回迭代器、`Next` 逐条产出键值对并触发读事件。`Next` 每次推进释放上一次交接的键值引用（回调作用域纪律，要保留更久需复制或 `Retain`）；迭代器槽在创建它的原生调用结束前有效（返回给 VM 或被 `Retain` 除外） |
 | **原生迭代器** | `NewIterator` | 将 C 回调（next/destroy 函数对）包装为 ALang 惰性迭代器（`LANG_SLOT_ITERATOR`），for-in 与 `Next` 均可消费 |
-| **函数注册** | `RegisterFunctions` | 按表在模块命名空间注册函数。表的每一行是一个 `LangFunctionReg`（函数名、C 函数、绑定上下文指针、参数个数、参数名数组），以函数名为空的行结尾。行上的 `data` 指针在每次调用时作为原生函数的 `data` 实参传入（模块级状态经它到达函数，不再依赖全局变量）；`argNames` 为 C 字符串数组，仅位置参数的函数传 `nullptr`；函数名重复或为空时抛出 `RuntimeError` |
-| **函数值** | `NewFunction` | 用 C 回调创建函数值（`LANG_SLOT_FUNCTION`）：`NewFunction(api, 回调, data, argCount, argNames, &out)`，`data` 绑定进值并在每次调用时作为 `data` 实参交给回调。典型用法是用 `Set` 把函数值存为对象属性，使其成为方法（调用时 `api->Receiver(api)` 返回该对象）；`argCount`/`argNames` 携带与 `LangFunctionReg` 相同的关键字实参元数据（无命名参数传 `0`/`nullptr`）。回调签名为 `(api, data, args, argc)`，`args` 只读，返回 `LangSlot`。函数值槽是调用作用域借用：调用结束前未交给 VM 的槽由调用末清理释放，跨调用保留需 `Retain` |
-| **调用上下文** | `Receiver` / `Module` | 当前原生调用的接收对象（方法调用时是接收者，终结器运行时是被终结的对象，模块级函数和 `LangModuleInit` 期间是模块命名空间）/ 注册当前函数的模块的命名空间 |
-| **函数调用** | `Call` / `Spawn` | `Call` 调用 ALang 函数并返回结果（func 与实参槽都是借用，调用自取引用，结果是调用作用域借用，仅限 VM 主线程）；`Spawn` 在并行调度器上派生子协程，完成回调携带完成线程的 api 与结果槽（faulted 标记未捕获异常结束） |
-| **引用与作用域** | `Retain` / `Release` / `Deref` / `OpenScope` / `CloseScope` | `Retain` 给 GC 背书的值加一个模块自有的引用，值跨调用存活（保留的字符串/字节载荷越过交接调用仍可读），返回持久句柄槽；`Release` 按值递减（不成对的释放是安全 no-op）；`Deref` 交还一个持久引用并取回调用作用域借用（不泄漏 pin 地返回/存储保留值）；`OpenScope`/`CloseScope` 在调用内开/关释放作用域，CloseScope 批量释放自 OpenScope 起交接的值（大量中间值的调用内存峰值平坦），作用域可嵌套 |
-| **协程** | `api->Coro(api)` | 取协程表（见下文“领域表”）。停泊协程等待 I/O、I/O 完成后恢复协程、按等待上下文唤醒（不持有帧指针）、读取当前协程帧与恢复上下文的入口都在表内 |
-| **关机闩锁** | `IsVmShuttingDown(api)` | VM 销毁开始后置位的进程级标志；后台线程在投递前检查该标志，防止在 VM 销毁之后触碰 api 与事件循环 |
-| **事件循环** | `api->Loop(api)` | 取事件循环表（见下文“领域表”）。定时器、文件描述符监听、活动源、回调投递、非阻塞处理与停止的入口都在表内 |
-| **执行治理** | `CheckCapability` / `EnforceCapability` / `GetQuota` | 对模块内部算出的资源查询/强制能力判定（审计模式记录事件行后放行；保护信号向调用方返回受保护判定），并读取当前配额上限（fs 写量核算） |
-| **调试** | `api->Debug(api)` | 取调试表（见下文“领域表”）。trace 钩子的安装与清除、断点、单步、帧信息、表达式求值的入口都在表内（详见 §16.15 debug 模块） |
-| **脚本环境** | `api->Vm(api)` | 取虚拟机环境表（见下文“领域表”）。`sys.argv` 列表与 `sys.opts` 字典（详见 §16.14）、入口目录、已加载模块、协程 id 与线程 id、阻塞系统调用前后的原生等待登记、控制台窗口大小变化钩子都在表内；`Wrap` / `Unwrap` / `RemoveWrap` 把模块自有的原生数据绑定到对象上并在对象死亡时得到通知（见下文「原生数据」） |
-| **错误** | `RaiseError(api, info)` / `PendingError(api, out)` | 以「存储 + 返回」报告失败（无 C++ 异常跨界）：`info` 是带长度前缀的 `LangErrorInfo`（类型名可为 `nullptr` 即普通运行时错误，可带扩展属性数组），VM 在调用边界内以等价类型化异常抛出；`PendingError` 查询并消费当前调用的挂起错误——嵌套 `Call` 里 ALang 函数抛出的异常也落在挂起槽，模块检查后可取出（类型名、消息、扩展属性）或让其在外层边界照常抛出 |
-| **跨模块调用** | `GetExport` | 按名加载原生模块（未缓存时）并在其命名空间查找函数，成功返回函数槽（调用作用域借用，保留需 `Retain`）；模块加载失败抛可捕获 ImportError、无此函数抛可捕获 NameError，均返回 `LANG_EXCEPTION_PENDING`；拿到的槽交给 `Call` 调用 |
+| **调用上下文** | `Receiver` / `Module` | 以对象槽返回当前原生调用的接收对象（方法调用时是接收者，终结器运行时是被终结的对象，模块级函数和 `LangModuleInit` 期间是模块命名空间；调用没有接收对象时为 Void 槽）/ 注册当前函数的模块的命名空间。两个槽在所属调用的生命周期内借用对象；需要裸指针时用 `LangSlotPtr` 或 `LangReceiverPtr` 读取 |
+| **函数调用** | `Call` / `CallEx` / `Spawn` | `Call(api, func, args, argc, &out)` 调用 ALang 函数或原生函数并把结果写入 `out`。`LANG_OK` 表示 `out` 已填充；被调用方以 ALang 异常失败时返回 `LANG_EXCEPTION_PENDING`，报告经 `PendingError` 读取，`out` 为 Void 槽；`out` 为空、`func` 不是函数槽或 `argc` 为负时返回 `LANG_INVALID_ARG`。被调用方不带接收者运行。`CallEx(api, func, args, argc, &opts, &out)` 按选项 `LangCallOpts` 调用：`receiver` 指定原生被调用方的接收者；`argNames` 与 `args` 一一对应，非空项以关键字形式填充同名参数，位置实参填在自己的下标上；ALang 被调用方未填充的参数取声明默认值，原生被调用方收到 Void 槽；参数填充两次、名字未知或缺少必填参数时挂起 TypeError 并返回 `LANG_EXCEPTION_PENDING`。`Spawn` 在并行调度器上派生子协程，完成回调携带完成线程的 api 与结果槽（`faulted` 标记未捕获异常结束） |
+| **引用与作用域** | `Retain` / `Release` / `ReleaseToBorrow` / `OpenScope` / `CloseScope` | `Retain` 给 GC 背书的值加一个模块自有的引用，值跨调用存活（保留的字符串/字节载荷越过交接调用仍可读），返回持久句柄槽；`Release` 按值递减（不成对的释放是安全 no-op）；`ReleaseToBorrow` 交还一个持久引用并取回调用作用域借用（不泄漏 pin 地返回/存储保留值）；`OpenScope`/`CloseScope` 在调用内开/关释放作用域，`CloseScope` 批量释放自 `OpenScope` 起交接的值（大量中间值的调用内存峰值平坦），作用域可嵌套 |
+| **错误** | `RaiseError(api, info)` / `PendingError(api, out)` | 以「存储 + 返回」报告失败，没有 C++ 异常跨越模块边界：`info` 是带长度前缀的 `LangErrorInfo`（类型名可为 `nullptr`，即普通运行时错误，可带扩展属性数组），VM 在调用边界内以等价类型化异常抛出。`PendingError` 查询并消费当前调用的挂起报告：嵌套 `Call` 里被调用方抛出的异常也落在挂起槽，模块可以取出报告自行处置，或让它在调用边界照常抛出。可失败的入口一律返回 `LangStatus` 状态码，结果经输出参数交付 |
+| **领域表** | `coro` / `loop` / `debug` / `vm` / `object` / `policy` | 取各领域表（见下文「领域表」） |
 
-调用上下文：结构体里没有公开的数据字段。原生调用运行期间模块通过函数取得上下文：`Receiver(api)` 是当前调用的接收对象，`Module(api)` 是模块命名空间，协程表里的 `Frame(api)` 是当前协程的 HeapFrame（非协程上下文中为 `nullptr`），`ResumeContext(api)` 是 VM 在协程恢复时交给本次调用的上下文指针（首次调用为 `nullptr`）。这些值随每次原生调用变化；并行运行时每个线程使用自己的一份接口结构体。
+调用上下文：结构体里没有公开的数据字段。原生调用运行期间模块通过入口取得上下文：`Receiver(api)` 是当前调用的接收对象，`Module(api)` 是模块命名空间，协程表里的 `Frame(api)` 是当前协程的 HeapFrame（非协程上下文中为 `nullptr`），`ResumeContext(api)` 是 VM 在协程恢复时交给本次调用的上下文指针（首次调用为 `nullptr`）。这些值随每次原生调用变化；并行运行时每个线程使用自己的一份接口结构体。
 
-领域表：核心表之外有四张领域表，`LangCoroApi`（6 个入口）、`LangDebugApi`（13 个入口）、`LangVmApi`（26 个入口）和 `LangLoopApi`（5 个入口）。每张表以 `structSize` 开头，是 VM 填写的那部分表的字节数。模块用 `api->Coro(api)`、`api->Debug(api)`、`api->Vm(api)`、`api->Loop(api)` 取表，表内入口的第一个参数仍是 `api`：
+领域表：核心结构之外有六张领域表，`LangCoroApi`（6 个入口）、`LangLoopApi`（7 个入口）、`LangDebugApi`（13 个入口）、`LangVmApi`（12 个入口）、`LangObjectApi`（5 个入口）和 `LangPolicyApi`（18 个入口）。每张表以 `structSize` 开头，是 VM 填写的那部分表的字节数。模块通过核心结构的指针成员取表（`api->coro`、`api->loop`、`api->debug`、`api->vm`、`api->object`、`api->policy`），表内入口的第一个参数仍是 `api`：
 
 | 领域表 | 入口 | 用途 |
 |---|---|---|
@@ -17045,65 +17043,82 @@ ALang VM 主线程是单线程的，字节码解释执行、JIT 编译、GC 收�
 | `LangCoroApi` | `Park` | 停泊协程等待 I/O：选项 `LangParkOpts`（`ioContext`、释放回调 `cleanup` 与 `abandon`，都可空），`LANG_OK` + `resumed` 报告 `LANG_PARKED`（已让出，保存状态后立即返回）或 `LANG_RESUMED`（等待完成，经 `ResumeContext` 取回上下文）；嵌套原生调用里停泊挂起可捕获 `RuntimeError` 并返回 `LANG_EXCEPTION_PENDING`。`cleanup` 在进程退出而协程仍停泊时运行，`abandon` 在协程被取消时运行（撤销模块的唤醒源），都收到 `Park` 时捕获的 `api` 和 `LangParkInfo` |
 | `LangCoroApi` | `Wake` | I/O 完成后恢复协程：`frame` 非空时唤醒指定协程（结果 `LANG_WAKE_DELIVERED` / `LANG_WAKE_REJECTED`，被拒的唤醒必须重投或明确丢弃），`frame` 为空时按上下文唤醒所有停泊在该上下文上的协程（不持有帧指针） |
 | `LangCoroApi` | `CancelWake` | 释放等待上下文之前，撤销与（协程帧，上下文）匹配的暂存唤醒 |
+| `LangLoopApi` | `OpenTimer` / `WatchFd` / `OpenActivity` / `Close` | `OpenTimer(api, &opts)` 打开一次性定时器（选项 `LangLoopTimerOpts`）；`WatchFd(api, &opts)` 监听非阻塞 fd 的就绪（选项 `LangLoopFdOpts`，事件为 `LANG_LOOP_READ` / `LANG_LOOP_WRITE`，同一 fd 可叠多个句柄，回调收到的是登记兴趣的并集）；`OpenActivity(api)` 登记无 fd 的活动源。选项结构体以 `structSize` 开头；打开失败返回空。`Close(api, handle)` 释放句柄（最后一个 fd 句柄关闭时该 fd 从循环注销；关闭已触发的一次性定时器只释放句柄） |
+| `LangLoopApi` | `Post` / `RunOnce` / `Stop` | 把回调投递进事件循环（线程安全，回调收到投递时捕获的 `api`）；不带阻塞地处理已投递的回调；停止事件循环让阻塞等待返回驱动循环。所有回调运行在事件循环线程上，收到打开句柄或 `Post` 时捕获的 `api` |
 | `LangDebugApi` | `SetTraceHook` | 安装或清除 `sys.setTrace` 回调（`frame`/`event`/`arg` 三参数） |
 | `LangDebugApi` | `SetBreakPoint` / `ClearBreakPoint` / `ClearAllBreakPoints` / `GetBreakPointCount` / `GetBreakPointAt` / `GetFrameDepth` / `GetPausedFrameDepth` / `GetFrameInfo` / `EvalInFrame` / `SetDebugStepMode` / `SetDebugCallback` / `GetDebugCallback` | 断点、单步、帧信息、表达式求值（详见 §16.15 debug 模块） |
 | `LangVmApi` | `GetScriptArgv` / `GetScriptOpts` / `GetEntryDirectory` / `GetLoadedModules` | 返回 `sys.argv` 列表、`sys.opts` 字典、脚本的入口目录和已加载模块的名字列表 |
 | `LangVmApi` | `GetCoroutineId` / `GetThreadId` | 当前的协程 id（不在协程里时为 0）和进程内稳定的线程 id，用于日志关联 |
 | `LangVmApi` | `BeginNativeWait` / `EndNativeWait` | 包住执行线程上内联执行的长阻塞系统调用：阻塞期间该线程计入 GC 安全点的静默配额，结束后先处理这段时间里触发或请求的回收轮次 |
 | `LangVmApi` | `SetWindowResizeHook` | 登记控制台窗口大小变化的回调（Windows 上由 VM 的控制台输入读取路径触发；POSIX 上不触发） |
-| `LangVmApi` | `Wrap` / `Unwrap` / `RemoveWrap` | 把模块自有的原生数据绑定到 `NewContainer` 创建的对象上（键为「对象加模块自定义的类型标记」，一个对象可按不同标记绑定多份），按标记取回（不匹配返回 `LANG_TYPE_ERROR`，不挂起异常），`RemoveWrap` 解除绑定不触发终结回调（详见下文「原生数据」） |
-| `LangLoopApi` | `Open` / `Close` | 按种类打开一个句柄并释放它：`LANG_LOOP_TIMER`（一次性定时器，选项 `LangLoopTimerOpts`）、`LANG_LOOP_FD`（非阻塞 fd 监听，选项 `LangLoopFdOpts`，同一 fd 可叠多个句柄，回调收到的是登记兴趣的并集）、`LANG_LOOP_ACTIVITY`（无 fd 活动源，选项 `LangLoopActivityOpts`）。选项结构体以 `structSize` 开头；打开失败返回空。关闭已触发的一次性定时器只释放句柄 |
-| `LangLoopApi` | `Post` / `RunOnce` / `Stop` | 把回调投递进事件循环（线程安全，回调收到投递时捕获的 `api`）；不带阻塞地处理已投递的回调；停止事件循环让阻塞等待返回驱动循环。所有回调运行在事件循环线程上，收到 `Open`/`Post` 时捕获的 `api` |
+| `LangVmApi` | `IsVmShuttingDown` | VM 销毁开始后返回真。后台线程在投递前检查该标志，防止在 VM 销毁之后触碰 api 与事件循环；该入口可以在任意线程上调用 |
+| `LangVmApi` | `Import` | `Import(api, moduleName, &out)` 按名称加载模块并以调用作用域借用交出它的命名空间对象（保留需 `Retain`）：原生模块与 VM 内置模块按需加载，源码模块与预编译模块解析为 VM 已经初始化的命名空间。用 `Get` 按导出名读取函数、类或常量，再交给 `Call` 调用。模块无法加载时挂起可捕获的 ImportError 并返回 `LANG_EXCEPTION_PENDING`；`out` 或 `moduleName` 为空时返回 `LANG_INVALID_ARG` |
+| `LangVmApi` | `OnShutdown` | `OnShutdown(api, cb, ctx)` 登记 VM 关闭时运行的回调：回调在 VM 线程上运行，后登记的先执行，早于任何 GC 对象的释放。模块在这里释放进程级资源（保留的值、工作线程、句柄）。以相同的 `ctx` 传入空的 `cb` 取消登记；VM 开始关闭后登记的回调不再运行 |
+| `LangObjectApi` | `Wrap` / `Unwrap` / `RemoveWrap` | 把模块自有的原生数据绑定到对象上（键为「对象加模块自定义的类型标记」，一个对象可按不同标记绑定多份），按标记取回（不匹配返回 `LANG_TYPE_ERROR`，不挂起异常），`RemoveWrap` 解除绑定不触发终结回调（详见下文「原生数据」） |
+| `LangObjectApi` | `BindMethod` / `BindConstructor` | 把原生函数绑定到 ALang 声明的类：`BindMethod(api, cls, reg)` 把行上的函数绑定为类的方法，`BindConstructor(api, cls, reg)` 把它绑定为类的构造函数（详见 §22.12） |
+| `LangPolicyApi` | `CheckCapability` / `EnforceCapability` / `GetQuota` | 对模块内部算出的资源查询或强制能力判定，并读取当前配额上限（fs 写量核算）。`CheckCapability` 返回判定（0 放行、1 拒绝、2 受保护信号），不抛出；`EnforceCapability` 在拒绝时挂起带 `.capability` 与 `.resource` 属性的 CapabilityError 并返回 `LANG_EXCEPTION_PENDING`，能力名未知时同样挂起 TypeError |
+| `LangPolicyApi` | `WallNowNs` / `MonotonicNowNs` / `IsVirtualClock` / `WaitVirtualMs` / `NextRandomU64` / `SeedRandom` | 验证运行时注入的墙钟/单调时钟、虚拟时钟标记与同步等待、VM 级随机源 |
+| `LangPolicyApi` | `GetTempRoot` / `GetCacheRoot` / `EmitEvent` / `FaultCheck` | 验证临时与缓存根、JSON 结构化事件发射、故障注入探测 |
+| `LangPolicyApi` | `RegisterManagedProcess` / `UnregisterManagedProcess` / `IsManagedProcess` / `IsGovernedRun` / `MayInheritEnv` | 受管子进程登记；`IsGovernedRun` 报告能力策略是否正在强制执行，`os.kill` 的目标限制在原生调用边界判定，模块据此接受受管子进程的进程组形式；`MayInheritEnv` 判定子进程能否继承某个宿主环境变量，进程创建接口对每个继承变量调用一次，它不产生审计与事件，权限代理失联时仍失败封闭 |
 
-原生数据：`Wrap` 把模块自有的原生数据绑定到 `NewContainer` 创建的对象上。绑定以「对象加类型标记」为键——一个对象可按不同标记绑定多份数据，重复使用同一「对象，标记」对返回 `LANG_INVALID_ARG`，`flags` 非 0 或选项结构体比 VM 认识的短同样拒绝。数据不参与 GC 追踪：数据里引用 GC 值时模块须用 `Retain` 持有，并在终结回调里 `Release`。`Unwrap` 按标记取回数据；对象没有该标记的绑定时返回 `LANG_TYPE_ERROR`（不挂起异常，因此也可作查询用）——这正是「不是本模块句柄」时的答案。`RemoveWrap` 解除绑定并交出数据，不触发终结回调：显式关闭路径用它取回指针自行释放。终结回调在对象死亡（引用计数归零、环回收或清扫释放）或进程退出时对每个绑定恰好运行一次，可能在任意工作线程上运行；回调收到以 `structSize` 开头的 `LangWrapInfo`（数据与绑定时的 hint），内部只可调用值构造与 `Release`，不得 `Call`、`Park` 或对正在死亡的对象 `Retain`，异常被忽略并记录诊断。模块不要用 `MakePtr` 把指针存进对象属性——属性是 ALang 代码可见的形状，也没有类型校验；原生数据一律走 `Wrap`。
+原生数据：`Wrap` 把模块自有的原生数据绑定到对象上。绑定以「对象加类型标记」为键——一个对象可按不同标记绑定多份数据，重复使用同一「对象，标记」对返回 `LANG_INVALID_ARG`，`flags` 非 0 或选项结构体不满足要求同样拒绝。数据不参与 GC 追踪：数据里引用 GC 值时模块须用 `Retain` 持有，并在终结回调里 `Release`。`Unwrap` 按标记取回数据；对象没有该标记的绑定时返回 `LANG_TYPE_ERROR`（不挂起异常，因此也可作查询用）——这正是「不是本模块句柄」时的答案。`RemoveWrap` 解除绑定并交出数据，不触发终结回调：显式关闭路径用它取回指针自行释放。终结回调在对象死亡（引用计数归零、环回收或清扫释放）或进程退出时对每个绑定恰好运行一次，可能在任意工作线程上运行；回调收到以 `structSize` 开头的 `LangWrapInfo`（数据与绑定时的 hint），内部只可调用值构造与 `Release`，不得 `Call`、`Park` 或对正在死亡的对象 `Retain`，异常被忽略并记录诊断。原生数据一律走 `Wrap`：对象属性是 ALang 代码可见的形状，没有类型校验，不承载模块私有的指针。
 
-事件循环集成：`LangLoopApi` 的所有入口都驱动 VM 默认事件循环。`Open` 按 `LANG_LOOP_TIMER` / `LANG_LOOP_FD` / `LANG_LOOP_ACTIVITY` 三种句柄打开定时器、fd 监听（`LANG_EVENT_READ` / `LANG_EVENT_WRITE`）或活动源，`Close` 释放句柄（最后一个 fd 句柄关闭时该 fd 从循环注销）；`Post` 是线程安全的，可从后台线程提交回调到事件循环线程。
-| `LangVmApi` | `WallNowNs` / `MonotonicNowNs` / `IsVirtualClock` / `WaitVirtualMs` / `NextRandomU64` / `SeedRandom` | 验证运行时注入的墙钟/单调时钟、虚拟时钟标记与同步等待、VM 级随机源 |
-| `LangVmApi` | `GetTempRoot` / `GetCacheRoot` / `EmitEvent` / `FaultCheck` | 验证临时与缓存根、JSON 结构化事件发射、故障注入探测 |
-| `LangVmApi` | `RegisterManagedProcess` / `UnregisterManagedProcess` / `IsManagedProcess` / `IsGovernedRun` / `MayInheritEnv` | 受管子进程登记；`IsGovernedRun` 报告能力策略是否正在强制执行，`os.kill` 的目标限制在原生调用边界判定，模块据此接受受管子进程的进程组形式；`MayInheritEnv` 判定子进程能否继承某个宿主环境变量，进程创建接口对每个继承变量调用一次，它不产生审计与事件，权限代理失联时仍失败封闭 |
-
+事件循环集成：`LangLoopApi` 的所有入口都驱动 VM 默认事件循环。定时器、fd 监听（`LANG_LOOP_READ` / `LANG_LOOP_WRITE`）和活动源各由自己的入口打开，`Close` 释放句柄；`Post` 是线程安全的，可从后台线程提交回调到事件循环线程。
 ### 22.1 模块结构
 
-每个原生模块是一个动态库，导出 `LangModuleInit` 函数作为入口点：
+每个原生模块是一个动态库，导出 `LangModuleInit` 函数作为入口点。模块把自己的初始化写成一个普通函数，用宏 `LANG_MODULE_ENTRY` 生成入口：
 
-```cpp
+```c
 #include "lang_module.h"
 
 static LangSlot MyFunc(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
+  (void)data;
   return api->MakeInt(api, args[0].value.intVal + args[1].value.intVal);
 }
 
 static const LangFunctionReg kMyModuleFunctions[] = {
-    {"my_func", MyFunc, nullptr, 2, nullptr},
-    {nullptr, nullptr, nullptr, 0, nullptr},
+    LANG_FUNC("myFunc", MyFunc, NULL, 2, NULL),
+    LANG_FUNC_END,
 };
 
-AL_API int LangModuleInit(LangModuleApi *api) {
-  if (api->structSize < sizeof(LangModuleApi)) {
-    return -1;  // the VM was built against an older header
+static int Init(LangModuleApi *api) {
+  if (LANG_REGISTER_FUNCTIONS(api, kMyModuleFunctions)) {
+    return 1;  // a rejected row: nothing was registered
   }
-  api->RegisterFunctions(api, kMyModuleFunctions);
   return 0;  // 0 = success
 }
+
+LANG_MODULE_ENTRY(Init);
 ```
 
-`LangModuleInit` 在模块被 `import` 时调用一次。模块把对外暴露的函数写进一张以空名字结尾的 `LangFunctionReg` 表，用 `RegisterFunctions` 一次注册。
+`LANG_MODULE_ENTRY(Init)` 生成 `LangModuleInit`：它先用 `LangModuleAbiReady` 核对 VM 交来的接口——版本号一致、六张领域表的指针都已填写、核心结构与每张表都不短于模块所认识的布局——核对失败时返回 `LANG_MODULE_ABI_MISMATCH`，VM 以 ImportError 报告该模块与 VM 不是由同一份接口头文件构建的；核对通过后才调用模块的 `Init`。`LangFunctionReg` 的每一行以 `LANG_FUNC(名字, 函数, data, 参数个数, 参数名数组)` 书写，`argCount` 为负数表示该函数接受任意个数的参数并自行读取 `argc`。模块导出的函数名使用小驼峰形式。
+
+`LangModuleInit` 在模块被 `import` 时调用一次，VM 为每个 VM 实例各调用一次。模块把对外暴露的函数写进一张以 `LANG_FUNC_END` 结尾的 `LangFunctionReg` 表，用 `RegisterFunctions` 一次注册。
 
 > 错误通道约定：模块用 `RaiseError` 报告失败并正常返回，VM 在原生调用
 > 边界（自身栈帧）抛出等价类型化异常——没有 C++ 异常跨越模块边界，模块
-> 与 VM 可以使用不同编译器家族与标准库 ABI 构建。pending 槽以一次调用为
-> 周期：每次原生调用开始前先清除，调用完成时消费；与协程停泊
-> （协程表 `Park`）不可并用（已停车的调用会丢弃 pending 槽，
-> 重新派发的调用再次报告）。
+> 与 VM 可以使用不同编译器家族与标准库 ABI 构建，模块也可以用 C 或关闭
+> 异常的 C++ 编写。可失败的入口一律返回 `LangStatus` 状态码，结果经输出
+> 参数交付：被调用代码的 ALang 失败（嵌套调用抛出的异常、无法加载的模块）
+> 报告在当前调用的挂起槽里并返回 `LANG_EXCEPTION_PENDING`；调用本身违反
+> 契约（输出参数为空、参数个数为负、选项结构体不满足要求）返回
+> `LANG_INVALID_ARG`。pending 槽以一次调用为周期：每次原生调用开始前先
+> 清除，调用完成时消费；与协程停泊（协程表 `Park`）不可并用（已停车的
+> 调用会丢弃 pending 槽，重新派发的调用再次报告）。
 >
-> 模块 ABI 布局契约：`LangModuleApi` 和各领域表都以 `structSize` 开头
-> （`LangModuleApi` 里是前两个成员 `structSize` 与 `version`），值是 VM
-> 填写的那部分结构的字节数。按较新头文件编译的模块在 `LangModuleInit`
-> 里比较 `api->structSize` 与 `sizeof(LangModuleApi)`，领域表同理；VM 的
-> 结构较短时模块拒绝加载，不去读 VM 没有填写的成员。`LangModuleApi`
-> 的核心表保持冻结：新能力优先用标志位和带长度前缀的选项结构体表达，
-> 其次在领域表末尾追加入口，不向核心表加入口。`LangSlot` 的布局在
-> 同一个头文件里定义，模块按该头文件编译。
+> 接口扩展规则：`lang/api/lang_module.h` 由 VM 与全部模块共用，四条规则
+> 保证它可以扩展：
+> 1. 入口只在所在表的末尾追加，不插入、不重排、不删除，不改变已有入口
+>    的签名或含义。
+> 2. 新的领域表通过在 `LangModuleApi` 末尾追加一个指针成员到达。
+> 3. 跨越模块边界的结构体都以 `structSize` 开头。后续修订在这样的结构体
+>    末尾追加字段：修订把原布局保留为嵌套的首个成员，接收方接受所有覆盖
+>    该布局的 `structSize`，只在 `structSize` 覆盖某字段时才读取它。
+> 4. `LangSlot` 保持大小与字段顺序不变。新的值种类是新的 `LangSlotType`
+>    取值，其载荷放在现有的联合体里：不超过 8 字节的标量，或指针。
+>
+> 模块与 VM 由同一份头文件构建；两者不一致时 `LANG_MODULE_ENTRY` 的核对
+> 使模块拒绝加载，而不是读取 VM 没有填写的成员。
 
 ### 22.2 函数签名
 
@@ -17134,8 +17149,7 @@ typedef struct {
     int64_t intVal;        // LANG_SLOT_INT
     double floatVal;       // LANG_SLOT_FLOAT
     const char *strVal;    // LANG_SLOT_STRING（VM 通过 ConvertLangSlotToVmSlot 释放，模块不得释放）
-    void *ptrVal;          // LANG_SLOT_PTR / LANG_SLOT_FUNCTION
-    void *objVal;          // LANG_SLOT_OBJECT（GC 管理对象）
+    void *ptrVal;          // LANG_SLOT_OBJECT / LANG_SLOT_FUNCTION / LANG_SLOT_BYTES / LANG_SLOT_ITERATOR / LANG_SLOT_CLASS
   } value;
   size_t strLen;           // 字符串载荷字节长度（见下）
 } LangSlot;
@@ -17156,12 +17170,12 @@ C-string 指针无法表达长度）。VM 在分期原生调用参数（`Convert
 - `LANG_SLOT_INT` — 整数值（`value.intVal`）
 - `LANG_SLOT_FLOAT` — 浮点值（`value.floatVal`）
 - `LANG_SLOT_STRING` — 字符串（`value.strVal`，VM 分期的长度保全副本；VM 在消费返回值时释放，模块不得释放，见 §22.6。字节长度见 `strLen` 尾域 / `LangSlotStrLen`，内嵌 NUL 完整保留）
-- `LANG_SLOT_PTR` — 不透明指针（`value.ptrVal`，不参与 GC）
-- `LANG_SLOT_OBJECT` — GC 管理对象（`value.objVal`，`Object*`）
+- `LANG_SLOT_OBJECT` — GC 管理对象（`value.ptrVal`，`Object*`）
 - `LANG_SLOT_VOID` — 空值
 - `LANG_SLOT_FUNCTION` — ALang 函数引用（`value.ptrVal`，`LangFuncRef*`）
 - `LANG_SLOT_BYTES` — 字节串（`value.ptrVal` 指向 `LangBytesBuffer`；`MakeBytes` 创建，VM 在消费返回值时释放）
 - `LANG_SLOT_ITERATOR` — 原生迭代器（`value.ptrVal`；`NewIterator` 创建）
+- `LANG_SLOT_CLASS` — ALang 类（`value.ptrVal`；作为实参，或经 `Import` 加 `Get` 到达模块，见 §22.12）
 
 ### 22.4 返回值：Make* 工厂与借用交接
 
@@ -17176,13 +17190,12 @@ C-string 指针无法表达长度）。VM 在分期原生调用参数（`Convert
 static LangSlot MyFunc(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   return api->MakeInt(api, 42);                          // 整数
   return api->MakeFloat(api, 3.14);                      // 浮点
-  return api->MakeString(api, "hello");                  // 字符串
-  return api->MakeBool(api, true);                       // 布尔
+  return api->MakeString(api, "hello", 5);              // 字符串
+  return api->MakeBool(api, 1);                          // 布尔
   return api->MakeVoid(api);                           // 空
   return api->NewContainer(api, LANG_CONTAINER_LIST);  // 新列表
   return api->NewContainer(api, LANG_CONTAINER_DICT);  // 新字典
   return api->NewContainer(api, LANG_CONTAINER_SET);   // 新集合
-  return api->MakePtr(api, ptr);                         // 不透明指针
 }
 ```
 
@@ -17212,7 +17225,8 @@ static LangSlot EchoArg(LangModuleApi *api, void *data, const LangSlot *args, in
 
 ```cpp
 // 借用存储：容器持有独立引用，selfSlot 在存储后仍可继续使用
-api->Set(api, ObjSlot(matchObj), api->MakeString(api, "re", strlen("re")), selfSlot, LANG_SET_PUT);
+LangSlot matchObj = api->Receiver(api);
+api->Set(api, matchObj, api->MakeString(api, "re", strlen("re")), selfSlot, LANG_SET_PUT);
 // 字符串载荷一次性：每次存入新造槽
 api->Set(api, list, api->MakeVoid(api), api->MakeString(api, text, len), LANG_SET_APPEND);
 ```
@@ -17339,7 +17353,7 @@ fs/json 错误辅助函数）。后台线程/任务对象中的原生缓冲区�
 `LANG_SLOT_OBJECT` 类型的对象由 GC 管理。T4a 借用模型下（对象/迭代器/函数槽
 按借用交接）引用由 VM 统一管理，模块不再手动加減 GC 引用：
 
-1. 参数中的对象：`args[i].value.objVal` 是调用作用域借用——VM 在参数分期时加了
+1. 参数中的对象：`args[i].value.ptrVal` 是调用作用域借用——VM 在参数分期时加了
    临时 pin 并登记，调用结束（返回/让出/抛出）时统一释放，期间 GC 不会回收该对象。
    模块可以安全读取、存储（`Set` 借用存入）、或跨调用保留（`Retain`）
 2. `NewContainer` 创建的对象：创建即持有一次引用并登记为 handout。把对象交给 VM
@@ -17352,15 +17366,19 @@ fs/json 错误辅助函数）。后台线程/任务对象中的原生缓冲区�
 
 ### 22.8 Call/Spawn 与 Retain/Release/Deref
 
-模块用 `api->Call` 调用 ALang 函数，用 `api->Spawn` 派生子协程，用
-`api->GetExport` 跨模块取函数：
+模块用 `api->Call` 调用 ALang 函数或原生函数，用 `api->CallEx` 带接收者或关键字参数调用，
+用 `api->Spawn` 派生子协程，用 `api->vm->Import` 取得其他模块的命名空间：
 
 ```cpp
 static LangSlot CallLangFunc(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   // args[0] 是一个 ALang 函数（借用槽可直接调用）
   LangSlot callArgs[2] = { api->MakeInt(api, 1), api->MakeInt(api, 2) };
-  LangSlot result = api->Call(api, args[0], callArgs, 2);
-  // callArgs 的字符串槽已被 Call 的实参深复制消费，result 是调用作用域借用
+  LangSlot result = api->MakeVoid(api);
+  if (api->Call(api, args[0], callArgs, 2, &result) != LANG_OK) {
+    // 被调用方失败了：报告在挂起槽里，这里直接返回，由调用边界抛出
+    return result;
+  }
+  // result 是调用作用域借用
   return result;
 }
 ```
@@ -17370,22 +17388,25 @@ static LangSlot CallLangFunc(LangModuleApi *api, void *data, const LangSlot *arg
 要保留更久用 `Retain`。字符串实参槽是一次性载荷：`Call` 深复制实参数组，
 原槽在调用返回后已消费，不得复用（对象/迭代器/函数槽是借用，复用安全）。
 
-跨模块取函数（替代旧的 `EnsureNativeModuleLoaded` + `CallModuleFunction`）：
+跨模块调用：`api->vm->Import` 交出目标模块的命名空间，`Get` 按导出名读取函数，
+`Call` 调用它。原生模块按需加载，已加载的源码模块解析为 VM 已初始化的命名空间：
 
 ```cpp
-LangSlot fn{};
-if (api->GetExport(api, "json", "parse", &fn) != LANG_OK) {
-  // ImportError/NameError 已落挂起槽（LANG_EXCEPTION_PENDING），外层边界会抛出
+LangSlot jsonModule = api->MakeVoid(api);
+if (api->vm->Import(api, "json", &jsonModule) != LANG_OK) {
+  // ImportError 已落挂起槽（LANG_EXCEPTION_PENDING），外层边界会抛出
   return api->MakeVoid(api);
 }
-LangSlot parsed = api->Call(api, fn, args, argc);
+LangSlot parseFn = api->Get(api, jsonModule, api->MakeString(api, "parse", 5), LANG_READ_HAND_OUT);
+LangSlot parsed = api->MakeVoid(api);
+api->Call(api, parseFn, args, argc, &parsed);
 ```
 
 派生子协程：`Spawn(api, func, args, argc, onCompleteCtx, onComplete)` 在并行调度器上
 启动 `func`，完成回调恰好触发一次（CORO_DONE 时），第一个参数是运行完最后一段的线程
 的 api 克隆（回调内可直接调用 api 各入口），结果槽是回调自身作用域的借用；
 `faulted` 为 true 表示协程以未捕获异常结束（结果槽不可用作值）。负的 `argc`
-返回 TypeError 而不是向分配器请求超大实参数组。
+返回 `LANG_INVALID_ARG`，不会向分配器请求超大实参数组。
 
 完成回调的投递纪律：不要从完成回调里直接 `Call` 回 ALang——完成线程对外来 api 克隆
 执行 `Call` 会加入 GC safepoint quorum 等待，与停泊中的调用方互等（进程挂死）。
@@ -17393,20 +17414,20 @@ LangSlot parsed = api->Call(api, fn, args, argc);
 经 `ResumeContext` 取回），或经事件循环 `Post` 投递到主线程。停泊调用方同时把执行器
 让给子协程，是单执行器形态下子协程获得运行的途径。
 
-`Retain`/`Release`/`Deref` 的契约：
+`Retain`/`Release`/`ReleaseToBorrow` 的契约：
 
 1. `Retain(api, slot, &out)`：给 GC 背书的值（对象、容器、迭代器、函数、字符串、
    字节）加一个模块自有的引用，值跨调用存活；保留的字符串/字节载荷越过交接调用仍可读。
-   返回 `LANG_OK` 并经 `out` 交付持久句柄槽（喂给 `Release`/`Deref`/`Call`）；
-   非 GC 槽（int/float/bool/void/ptr）接受且 no-op（句柄即原槽）
+   返回 `LANG_OK` 并经 `out` 交付持久句柄槽（喂给 `Release`/`ReleaseToBorrow`/`Call`）；
+   非 GC 槽（int/float/bool/void）接受且 no-op（句柄即原槽）
 2. `Release(api, slot)`：按值递减一个 `Retain` 加的引用（释放必须与保留成对）。
    对没有未结引用的值释放是安全 no-op
-3. `Deref(api, slot, &out)`：交还一个持久引用并把同一个值取回为调用作用域借用
+3. `ReleaseToBorrow(api, slot, &out)`：交还一个持久引用并把同一个值取回为调用作用域借用
    （有效到调用结束）——不泄漏持久 pin 地返回或存储保留值。
    槽上没有模块引用时返回 `LANG_TYPE_ERROR`
 
 典型模式：模块要长期持有的对象在 `Retain` 后存入自有状态，返回给 VM 或转存属性前
-用 `Deref` 交还持久引用：
+用 `ReleaseToBorrow` 交还持久引用：
 
 ```cpp
 // 长期持有：Retain 后存进自有上下文
@@ -17416,7 +17437,7 @@ ctx->heldObj = handle;                 // 持久句柄存入模块上下文
 
 // 交还：返回保留值而不泄漏 pin
 LangSlot borrow{};
-if (api->Deref(api, ctx->heldObj, &borrow) == LANG_OK) {
+if (api->ReleaseToBorrow(api, ctx->heldObj, &borrow) == LANG_OK) {
   return borrow;                       // 借用槽交给 VM，持久引用已解除
 }
 ```
@@ -17426,8 +17447,10 @@ if (api->Deref(api, ctx->heldObj, &borrow) == LANG_OK) {
 一次调用里创建大量中间值的模块（json 解析）内存峰值保持平坦。作用域可嵌套，
 `CloseScope` 关闭最内层未闭合的作用域并释放其 handout。
 
-线程与 GC safepoint 契约：`Call` 必须在 VM 主线程上调用（不要从 libhv 工作线程等
-非执行器线程调用）；派生的协程由 `Spawn` 负责，后台线程的完成回调经事件循环投递。
+线程与 GC safepoint 契约：`Call`、`CallEx` 与 `Spawn` 必须在执行器线程上调用（不要从模块自有的
+后台线程调用）；派生的协程由 `Spawn` 负责，后台线程的完成回调经事件循环投递。模块自有的
+线程只能调用三个入口：事件循环表的 `Post`、协程表的 `Wake` 和 `vm` 表的 `IsVmShuttingDown`；
+其余入口都在执行器线程或事件循环回调里运行。
 宿主必须在 `Run()` 返回后、VM 析构前停止其线程上的 ALang 调用。
 
 ### 22.9 协程支持（yield）
@@ -17437,40 +17460,40 @@ if (api->Deref(api, ctx->heldObj, &borrow) == LANG_OK) {
 ```cpp
 // 异步上下文结构体（回调第一个参数是投递时捕获的 api，无需再存一份）
 struct MyAsyncCtx {
-  void *coro;       // api->Coro(api)->Frame(api)
+  void *coro;       // api->coro->Frame(api)
   int someData;
 };
 
 // 回调函数：操作完成时恢复协程
 static void OnComplete(LangModuleApi *api, void *ctx) {
   auto *mc = (MyAsyncCtx *)ctx;
-  LangWakeOpts wakeOpts{};
-  wakeOpts.structSize = sizeof(LangWakeOpts);
+  LangWakeOpts wakeOpts;
+  LANG_STRUCT_INIT(wakeOpts);  // 清零并填写 structSize
   wakeOpts.frame = mc->coro;
   wakeOpts.ioContext = mc;
   int delivered = LANG_WAKE_REJECTED;
-  api->Coro(api)->Wake(api, &wakeOpts, &delivered);
-  api->Loop(api)->Stop(api);
+  api->coro->Wake(api, &wakeOpts, &delivered);
+  api->loop->Stop(api);
 }
 
 // 原生函数
-static LangSlot MyAsyncFunc(LangModuleApi *api, LangSlot *args, int argc) {
+static LangSlot MyAsyncFunc(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   // 恢复路径：返回结果
-  if (api->Coro(api)->ResumeContext(api) != nullptr) {
-    auto *ctx = (MyAsyncCtx *)api->Coro(api)->ResumeContext(api);
+  if (api->coro->ResumeContext(api) != nullptr) {
+    auto *ctx = (MyAsyncCtx *)api->coro->ResumeContext(api);
     LangSlot result = ctx->someData ? api->MakeString(api, "done", strlen("done")) : api->MakeString(api, "", 0);
     delete ctx;
     return result;
   }
 
   // 首次调用：启动异步操作并 yield
-  auto *ctx = new MyAsyncCtx{api->Coro(api)->Frame(api), 42};
+  auto *ctx = new MyAsyncCtx{api->coro->Frame(api), 42};
   StartAsyncOperation(ctx);            // 启动异步
-  LangParkOpts parkOpts{};
-  parkOpts.structSize = sizeof(LangParkOpts);
+  LangParkOpts parkOpts;
+  LANG_STRUCT_INIT(parkOpts);
   parkOpts.ioContext = ctx;
   int resumed = LANG_RESUMED;
-  api->Coro(api)->Park(api, &parkOpts, &resumed);  // LANG_PARKED = 已让出
+  api->coro->Park(api, &parkOpts, &resumed);  // LANG_PARKED = 已让出
   return api->MakeVoid(api);              // yield 路径的返回值
 }
 ```
@@ -17478,7 +17501,7 @@ static LangSlot MyAsyncFunc(LangModuleApi *api, LangSlot *args, int argc) {
 yield 路径说明：
 - `Park` 设置协程状态为 `CORO_WAITING`，暂停当前协程
 - 之后返回的 `LangSlot`（通常是 `MakeVoid()` 或 `MakeString("", 0)`）会被 VM 丢弃（即 yield 路径）。协程恢复后，指令重新派发，函数被再次调用
-- 第二次调用时 `api->Coro(api)->ResumeContext(api) != nullptr`，函数进入恢复路径，返回真正的结果
+- 第二次调用时 `api->coro->ResumeContext(api) != nullptr`，函数进入恢复路径，返回真正的结果
 
 ### 22.10 错误处理
 
@@ -17491,16 +17514,15 @@ yield 路径说明：
 ```cpp
 static LangSlot SafeDivide(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   if (argc < 2 || args[0].type != LANG_SLOT_INT || args[1].type != LANG_SLOT_INT) {
-    const char *msg = "divide requires two integers";
-    LangErrorInfo info{};
-    info.structSize = sizeof(LangErrorInfo);
-    info.msg = msg;
+    LangErrorInfo info;
+    LANG_STRUCT_INIT(info);
+    info.msg = "divide requires two integers";
     api->RaiseError(api, &info);  // VM 在调用边界抛出等价异常
     return api->MakeVoid(api);
   }
   if (args[1].value.intVal == 0) {
-    LangErrorInfo info{};
-    info.structSize = sizeof(LangErrorInfo);
+    LangErrorInfo info;
+    LANG_STRUCT_INIT(info);
     info.typeName = "ZeroDivisionError";
     info.msg = "division by zero";
     api->RaiseError(api, &info);
@@ -17547,15 +17569,19 @@ static LangSlot MakePerson(LangModuleApi *api, void *data, const LangSlot *args,
 }
 
 static const LangFunctionReg kExampleFunctions[] = {
-    {"hello", Hello, nullptr, 1, nullptr},
-    {"makePerson", MakePerson, nullptr, 1, nullptr},
-    {nullptr, nullptr, nullptr, 0, nullptr},
+    LANG_FUNC("hello", Hello, nullptr, 1, nullptr),
+    LANG_FUNC("makePerson", MakePerson, nullptr, 1, nullptr),
+    LANG_FUNC_END,
 };
 
-AL_API int LangModuleInit(LangModuleApi *api) {
-  api->RegisterFunctions(api, kExampleFunctions);
+static int Init(LangModuleApi *api) {
+  if (LANG_REGISTER_FUNCTIONS(api, kExampleFunctions)) {
+    return 1;
+  }
   return 0;
 }
+
+LANG_MODULE_ENTRY(Init);
 ```
 
 编译：
@@ -17574,6 +17600,39 @@ p = my_module.makePerson("Bob")
 assert(p.name == "Bob")
 assert(p.score == 100)
 ```
+
+### 22.12 原生类：ALang 声明与原生绑定
+
+ALang 类由源码声明。原生模块在类定义之后把原生函数绑定到类上：声明类的模块在模块级调用
+模块提供的绑定函数，并把类作为实参传入。类实参以 `LANG_SLOT_CLASS` 槽到达原生函数，经
+`Import` 加 `Get` 读取类导出时得到同样的槽。
+
+```al
+# shapes.al
+import shapes_native
+
+class Point {
+  x = 0
+  y = 0
+}
+
+shapes_native.bindPoint(Point)
+```
+
+绑定函数用对象表的两个入口完成绑定：
+
+| 入口 | 作用 |
+|---|---|
+| `BindMethod(api, cls, reg)` | 把行上的原生函数绑定为类的方法 `reg->name`。对类的实例、或对继承自该类的类的实例调用 `obj.name(args)` 时，原生函数运行，`Receiver` 返回该实例，关键字实参按 `reg->argNames` 解析。类的 ALang 方法优先于绑定：实例所属类的继承链上有同名 ALang 方法时调用该方法，所以继承自该类的类可以用同名 ALang 方法覆盖绑定。`cls` 不是类槽、`cls` 或它的 ALang 基类已有同名 ALang 方法、或 `cls` 已带有该名字的绑定时返回 `LANG_INVALID_ARG` |
+| `BindConstructor(api, cls, reg)` | 把行上的原生函数绑定为类的构造函数。构造 `cls`、或构造继承自 `cls` 的类的实例时，VM 先绑定声明的属性，再沿继承链运行每个带绑定的类的构造函数（基类先运行）；实参是构造实参，`Receiver` 返回新实例。构造函数用 `Wrap` 为实例附加原生数据，用 `RaiseError` 报告失败，失败在构造位置抛出。`cls` 已带有构造函数时返回 `LANG_INVALID_ARG` |
+
+规则：
+- 类在 ALang 源码里声明。编译器在编译期读取基类的属性表，只在运行时注册的类对它不可见，所以模块不能单方面注册一个可被继承的类。
+- 绑定在类定义之后进行一次。声明类的模块是绑定的位置：它导入原生模块并在模块级调用绑定函数，其他模块导入该模块后取得同一个已绑定的类。
+- 绑定的函数遵守模块级函数的规则：签名是 `(api, data, args, argc)`，不得让 C++ 异常逃逸，不得停泊协程。
+- 使用方以现有的继承语法继承已绑定的类（`class ColoredPoint(Point) { ... }`），`type(x).name` 报告实例所属的声明类的名字。
+
+
 
 ---
 

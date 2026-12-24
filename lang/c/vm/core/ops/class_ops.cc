@@ -547,6 +547,192 @@ size_t VM::FindBaseClassCodeIndex(size_t classCodeIndex, const std::string &base
   return SIZE_MAX;
 }
 
+// ========== Native bindings on classes (module API) ==========
+
+// Key of one native method binding: the class code index in the high half
+// and the interned method-name id in the low half.
+static uint64_t NativeMethodKey(size_t classCodeIndex, uint32_t methodId) {
+  return (static_cast<uint64_t>(classCodeIndex) << 32) | methodId;
+}
+
+LangStatus VM::BindNativeMethod(size_t classCodeIndex, const std::string &name, uint32_t methodId, Slot value) {
+  ContainerGuard containerGuard(*this);
+  if (classCodeIndex >= codes_.size() || codes_[classCodeIndex].type != CodeClass) {
+    return LANG_INVALID_ARG;
+  }
+  // An ALang method anywhere in the class chain keeps its name: the binding
+  // would never be selected behind it, so a clash is rejected here.
+  const Code &code = codes_[classCodeIndex];
+  const uint64_t key = NativeMethodKey(classCodeIndex, methodId);
+  if (code.methodTable.count(name) != 0 || code.methodTableFlat.Find(methodId) != nullptr ||
+      nativeClassMethods_.count(key) != 0) {
+    return LANG_INVALID_ARG;
+  }
+  nativeClassMethods_[key] = std::move(value);
+  nativeClassBindings_.store(true, std::memory_order_release);
+  return LANG_OK;
+}
+
+LangStatus VM::BindNativeConstructor(size_t classCodeIndex, Slot value) {
+  ContainerGuard containerGuard(*this);
+  if (classCodeIndex >= codes_.size() || codes_[classCodeIndex].type != CodeClass ||
+      nativeClassConstructors_.count(classCodeIndex) != 0) {
+    return LANG_INVALID_ARG;
+  }
+  nativeClassConstructors_[classCodeIndex] = std::move(value);
+  nativeClassBindings_.store(true, std::memory_order_release);
+  return LANG_OK;
+}
+
+const Slot *VM::FindNativeClassMethod(size_t classCodeIndex, uint32_t methodId) {
+  const auto own = nativeClassMethods_.find(NativeMethodKey(classCodeIndex, methodId));
+  if (own != nativeClassMethods_.end()) {
+    return &own->second;
+  }
+  // The cached base indexes list every ancestor the method link resolved.
+  for (const size_t baseIndex : codes_[classCodeIndex].baseClassCodeIndexes) {
+    if (baseIndex >= codes_.size()) {
+      continue;
+    }
+    const auto inherited = nativeClassMethods_.find(NativeMethodKey(baseIndex, methodId));
+    if (inherited != nativeClassMethods_.end()) {
+      return &inherited->second;
+    }
+  }
+  return nullptr;
+}
+
+Slot VM::FindBoundNativeMethod(Object *obj, uint32_t methodId) {
+  if (!nativeClassBindings_.load(std::memory_order_acquire)) {
+    return Slot();
+  }
+  if (obj == nullptr || obj->classCodeIndex >= codes_.size() || codes_[obj->classCodeIndex].type != CodeClass) {
+    return Slot();
+  }
+  ContainerGuard containerGuard(*this);
+  // An ALang method of the class chain wins over a binding.
+  const Code &code = codes_[obj->classCodeIndex];
+  if (code.methodTableFlat.Find(methodId) != nullptr || code.methodTable.count(NameFromId(methodId)) != 0) {
+    return Slot();
+  }
+  const Slot *bound = FindNativeClassMethod(obj->classCodeIndex, methodId);
+  return bound != nullptr ? *bound : Slot();
+}
+
+void VM::CallNativeBound(const Slot &nativeValue, Object *receiver, const Slot *args, size_t argc) {
+  auto *ext = nativeValue.GetNativeFunc();
+  if (ext == nullptr || ext->func == nullptr) {
+    return;
+  }
+  // Scope wrap and GC guard: the same discipline as the native method call
+  // path (handouts release here, and the receiver is referenced only from
+  // C++ locals while the native function runs).
+  LangSlotScopeGuard lsg;
+  std::vector<LangSlot> langArgs(argc);
+  for (size_t i = 0; i < argc; ++i) {
+    langArgs[i] = ConvertVmSlotToLangSlot(this, args[i]);
+  }
+  GcGuard gcGuard;
+  // CallNative reads the receiver from the api struct it is given: run on
+  // the thread's clone with the receiver set for the duration of the call.
+  auto *callState = ModuleApiState::From(CloneApiForThread(static_cast<LangModuleApi *>(ext->api)));
+  struct ReceiverRestore {
+    ModuleApiState *state;
+    void *saved;
+    ~ReceiverRestore() { state->receiver = saved; }
+  } receiverRestore{callState, callState->receiver};
+  callState->receiver = receiver;
+  GateNativeCall(ext, langArgs.data(), static_cast<int>(argc));
+  bool yielded = false;
+  Slot result;
+  try {
+    result = CallNative(reinterpret_cast<LangNativeFunc>(ext->func), callState->Public(), ext->data, langArgs.data(),
+                        static_cast<int>(argc), &yielded);
+  } catch (const Exception &) {
+    CleanupUnconsumedArgs(langArgs.data(), argc);
+    throw;
+  } catch (const std::exception &e) {
+    CleanupUnconsumedArgs(langArgs.data(), argc);
+    throw RuntimeError(std::string("a bound native function failed: ") + e.what(), GetCurrentFileName(),
+                       GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+  }
+  // A bound function that parks its coroutine cannot be re-dispatched from
+  // here: the construction or binding site has no instruction to rewind to.
+  if (yielded) {
+    CleanupUnconsumedArgs(langArgs.data(), argc);
+    throw RuntimeError("a bound native function may not wait for I/O", GetCurrentFileName(), GetCurrentLineno(),
+                       GetCurrentColStart(), GetCurrentColLen());
+  }
+  if (callState->pendingErrorMsg != nullptr || callState->pendingErrorTypeName != nullptr) {
+    CleanupUnconsumedArgs(langArgs.data(), argc);
+    RaisePendingNativeError(callState->Public());
+  }
+  CleanupUnconsumedArgs(langArgs.data(), argc);
+}
+
+void VM::RunNativeConstructors(Object *obj, size_t classCodeIndex, const Slot *args, size_t argc) {
+  if (!nativeClassBindings_.load(std::memory_order_acquire)) {
+    return;
+  }
+  std::vector<Slot> constructors;
+  {
+    ContainerGuard containerGuard(*this);
+    if (classCodeIndex >= codes_.size()) {
+      return;
+    }
+    // Base classes run first: the cached base indexes follow discovery from
+    // the class downward, so the farthest ancestor comes first when read
+    // backwards, and the class itself runs last.
+    const Code &code = codes_[classCodeIndex];
+    for (auto baseIndex = code.baseClassCodeIndexes.rbegin(); baseIndex != code.baseClassCodeIndexes.rend();
+         ++baseIndex) {
+      auto found = nativeClassConstructors_.find(*baseIndex);
+      if (found != nativeClassConstructors_.end()) {
+        constructors.push_back(found->second);
+      }
+    }
+    auto own = nativeClassConstructors_.find(classCodeIndex);
+    if (own != nativeClassConstructors_.end()) {
+      constructors.push_back(own->second);
+    }
+  }
+  for (const Slot &constructor : constructors) {
+    CallNativeBound(constructor, obj, args, argc);
+  }
+}
+
+void VM::AddShutdownCallback(LangModuleApi *api, void (*cb)(LangModuleApi *api, void *ctx), void *ctx) {
+  std::lock_guard<std::mutex> lock(shutdownMutex_);
+  if (cb == nullptr) {
+    // Cancellation: every registration that carries the same context goes away.
+    shutdownCallbacks_.erase(std::remove_if(shutdownCallbacks_.begin(), shutdownCallbacks_.end(),
+                                            [ctx](const ModuleShutdownCallback &entry) { return entry.ctx == ctx; }),
+                             shutdownCallbacks_.end());
+    return;
+  }
+  if (!shutdownCallbacksRun_) {
+    shutdownCallbacks_.push_back(ModuleShutdownCallback{api, cb, ctx});
+  }
+}
+
+void VM::RunShutdownCallbacks() {
+  std::vector<ModuleShutdownCallback> callbacks;
+  {
+    std::lock_guard<std::mutex> lock(shutdownMutex_);
+    if (shutdownCallbacksRun_) {
+      return;
+    }
+    shutdownCallbacksRun_ = true;
+    callbacks.swap(shutdownCallbacks_);
+  }
+  // The VM is shutting down: values a callback creates release with its scope.
+  for (auto callback = callbacks.rbegin(); callback != callbacks.rend(); ++callback) {
+    LangSlotScopeGuard lsg;
+    callback->cb(callback->api, callback->ctx);
+    CleanupUnconsumedArgs(nullptr, 0);
+  }
+}
+
 // Locate the attribute's init segment inside a class's bytecode: the
 // instruction group ending at the StoreLocal that targets the attribute's
 // symbol. Callable slots (methods / nested classes) are not attribute
@@ -1031,6 +1217,21 @@ void VM::InstNewObject(ssize_t offset) {
   // caller's frame (observed as BinaryAddConst reading the fresh object as
   // its lhs operand). Every other PopFrame site re-anchors the same way.
   E().AnchorIP();
+
+  // The constructors bound to the class chain through the module API run
+  // once the object and its attributes exist: base classes first, each with
+  // the construction arguments and the new instance as the receiver.
+  try {
+    RunNativeConstructors(obj, classCodeIndex, initArgs, argsSize);
+  } catch (...) {
+    // The construction failed: the object never reaches the caller, so it
+    // gives up the creation reference here instead of with the push below.
+    GcUnref(reinterpret_cast<GcHeader *>(obj));
+    if (argsSize > 8) {
+      delete[] initArgs;
+    }
+    throw;
+  }
 
   Slot objSlot = Slot::MakeObject(obj);
   GcUnref(reinterpret_cast<GcHeader *>(obj));

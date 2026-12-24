@@ -2,19 +2,20 @@
 #include "lang_module.h"
 
 static const LangFunctionReg kDigestFunctions[] = {
-  {"md5", DigestMd5, nullptr, 1, nullptr},
-  {"sha1", DigestSha1, nullptr, 1, nullptr},
-  {"sha256", DigestSha256, nullptr, 1, nullptr},
-  {"sha512", DigestSha512, nullptr, 1, nullptr},
-  {"hmacSha256", DigestHmacSha256, nullptr, 2, nullptr},
-  {"hmacSha512", DigestHmacSha512, nullptr, 2, nullptr},
-  {nullptr, nullptr, nullptr, 0, nullptr},
+  LANG_FUNC("md5", DigestMd5, nullptr, 1, nullptr),
+  LANG_FUNC("sha1", DigestSha1, nullptr, 1, nullptr),
+  LANG_FUNC("sha256", DigestSha256, nullptr, 1, nullptr),
+  LANG_FUNC("sha512", DigestSha512, nullptr, 1, nullptr),
+  LANG_FUNC("hmacSha256", DigestHmacSha256, nullptr, 2, nullptr),
+  LANG_FUNC("hmacSha512", DigestHmacSha512, nullptr, 2, nullptr),
+  LANG_FUNC_END,
 };
 
-AL_API int LangModuleInit(LangModuleApi *api) {
-  if (api->version != LANG_MODULE_API_VERSION) {
-    return -1;
+static int ModuleInit(LangModuleApi *api) {
+  if (LANG_REGISTER_FUNCTIONS(api, kDigestFunctions)) {
+    return 1;
   }
-  api->RegisterFunctions(api, kDigestFunctions);
   return 0;
 }
+
+LANG_MODULE_ENTRY(ModuleInit);

@@ -521,7 +521,7 @@ leak_gate_check() {
 
 # run_one_test <category> <test_file> <test_budget>  — execute one test and
 # book its verdict. Reads the round context from globals (ROUND_ALL_OPTS,
-# ROUND_ENV, NATIVE_ENV, STATE_FILE, VERDICT_LOG_FILE) and sets ONE_PASSED
+# ROUND_ENV, STATE_FILE, VERDICT_LOG_FILE) and sets ONE_PASSED
 # (1 = pass/skip/resumed, 0 = fail/timeout). Every executed verdict is
 # mirrored as a "VERDICT <v> <key> <secs>" line into the round's verdict
 # log for the cross-round final summary; resumed tests write none (their
@@ -621,7 +621,7 @@ run_one_test() {
         # the cost for a likely-genuine verdict).
         local p mode_exit
         while :; do
-            exec_test_runs "$test_file" "$input_file" $test_budget "$ROUND_ENV" "$NATIVE_ENV$extra_env" "${test_modes[@]}"
+            exec_test_runs "$test_file" "$input_file" $test_budget "$ROUND_ENV" "$extra_env" "${test_modes[@]}"
             combined_out="$combined_out$RUN_OUTPUT"
             exit_code=$RUN_EXIT_CODE
             if [ $exit_code -eq 124 ]; then
@@ -713,7 +713,7 @@ run_one_test() {
         # Same load-flake retry contract as the .expected path: one re-run
         # before the verdict bookkeeping.
         while :; do
-            exec_test_runs "$test_file" "$input_file" $test_budget "$ROUND_ENV" "$NATIVE_ENV$extra_env" "${test_modes[@]}"
+            exec_test_runs "$test_file" "$input_file" $test_budget "$ROUND_ENV" "$extra_env" "${test_modes[@]}"
             leak_report="$leak_report$RUN_OUTPUT"
             if [ $RUN_EXIT_CODE -eq 0 ]; then
                 exec_ok=true
@@ -847,15 +847,6 @@ run_test_round() {
                 elif [ "$test_budget" -lt 120 ]; then
                     test_budget=120
                 fi
-            fi
-
-            # Build native class .so plugins before running native tests
-            NATIVE_ENV=""
-            if [ "$category" = "native" ]; then
-                echo "  Building native class plugins ..."
-                mkdir -p "$SCRIPT_DIR/native/build"
-                (cd "$SCRIPT_DIR/native/build" && cmake "$SCRIPT_DIR/native" -DCMAKE_BUILD_TYPE=Release && make -j$NPROC) 2>&1 | tail -3
-                NATIVE_ENV="AL_NATIVE_CLASS_PATH=$SCRIPT_DIR/native"
             fi
 
             # Build native module before running native_module tests

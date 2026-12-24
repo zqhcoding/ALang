@@ -3,53 +3,46 @@
 #include "blocking_queue.h"
 
 static const LangFunctionReg kTimeFunctions[] = {
-  {"time", TimeTime, nullptr, 0, nullptr},
-  {"timeMs", TimeTimeMs, nullptr, 0, nullptr},
-  {"timeNs", TimeTimeNs, nullptr, 0, nullptr},
-  {"sleep", TimeSleep, nullptr, 1, nullptr},
-  {"strftime", TimeStrftime, nullptr, 2, nullptr},
-  {"localTime", TimeLocaltime, nullptr, 1, nullptr},
-  {"gmTime", TimeGmtime, nullptr, 1, nullptr},
-  {"clock", TimeClock, nullptr, 0, nullptr},
-  {"monotonic", TimeMonotonic, nullptr, 0, nullptr},
-  {"monotonicMs", TimeMonotonicMs, nullptr, 0, nullptr},
-  {"monotonicNs", TimeMonotonicNs, nullptr, 0, nullptr},
-  {"now", TimeNow, nullptr, 0, nullptr},
-  {"strptime", TimeStrptime, nullptr, 2, nullptr},
-  {"mkTime", TimeMkTime, nullptr, 1, nullptr},
-  {nullptr, nullptr, nullptr, 0, nullptr},
+  LANG_FUNC("time", TimeTime, nullptr, 0, nullptr),
+  LANG_FUNC("timeMs", TimeTimeMs, nullptr, 0, nullptr),
+  LANG_FUNC("timeNs", TimeTimeNs, nullptr, 0, nullptr),
+  LANG_FUNC("sleep", TimeSleep, nullptr, 1, nullptr),
+  LANG_FUNC("strftime", TimeStrftime, nullptr, 2, nullptr),
+  LANG_FUNC("localTime", TimeLocaltime, nullptr, 1, nullptr),
+  LANG_FUNC("gmTime", TimeGmtime, nullptr, 1, nullptr),
+  LANG_FUNC("clock", TimeClock, nullptr, 0, nullptr),
+  LANG_FUNC("monotonic", TimeMonotonic, nullptr, 0, nullptr),
+  LANG_FUNC("monotonicMs", TimeMonotonicMs, nullptr, 0, nullptr),
+  LANG_FUNC("monotonicNs", TimeMonotonicNs, nullptr, 0, nullptr),
+  LANG_FUNC("now", TimeNow, nullptr, 0, nullptr),
+  LANG_FUNC("strptime", TimeStrptime, nullptr, 2, nullptr),
+  LANG_FUNC("mkTime", TimeMkTime, nullptr, 1, nullptr),
+  LANG_FUNC_END,
 };
 
-AL_API int LangModuleInit(LangModuleApi *api) {
-  if (api->version != LANG_MODULE_API_VERSION) {
-    return -1;
-  }
-
-  // Domain-table readiness: this module reads the coroutine table (Park /
-  // Wake / CancelWake). A VM built against an older header has a shorter
-  // table; refuse to load instead of reading entries it never set.
-  if (!LangTableReady(api->Coro(api), sizeof(LangCoroApi))) {
-    return 1;
-  }
-
+static int ModuleInit(LangModuleApi *api) {
   // Register the native wait-point hooks on this module copy of the work
   // queue: the saturation fallback runs work items inline on the
   // submitting executor, and those blocking syscalls must be registered
   // quiescent for the GC safepoint quorum (no-op on pool worker threads).
-  if (api->Vm(api)->BeginNativeWait != nullptr && api->Vm(api)->EndNativeWait != nullptr) {
+  if (api->vm->BeginNativeWait != nullptr && api->vm->EndNativeWait != nullptr) {
     BlockingWorkQueue::Instance().SetWaitPointHooks(
       [](void *a) {
         auto *api = static_cast<LangModuleApi *>(a);
-        api->Vm(api)->BeginNativeWait(api);
+        api->vm->BeginNativeWait(api);
       },
       [](void *a) {
         auto *api = static_cast<LangModuleApi *>(a);
-        api->Vm(api)->EndNativeWait(api);
+        api->vm->EndNativeWait(api);
       },
       api);
   }
 
-  api->RegisterFunctions(api, kTimeFunctions);
+  if (LANG_REGISTER_FUNCTIONS(api, kTimeFunctions)) {
+    return 1;
+  }
 
   return 0;
 }
+
+LANG_MODULE_ENTRY(ModuleInit);

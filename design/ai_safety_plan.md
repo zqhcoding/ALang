@@ -55,7 +55,7 @@
 | 文件/网络/环境/进程四类门都没有权限门控 | `modules/fs/`、`modules/socket/`、`modules/http/`、`modules/os/` 全部直通系统调用；SPEC 无权限章节 |
 | 无 CPU/内存/输出/文件大小/协程数量配额 | 时间片只保证公平轮转；GC 棘轮只防单轮清扫超时，堆可以无限增长；print 无输出配额 |
 | eval“沙箱”只是写作用域隔离 | 名字查找沿活跃帧栈向外逃逸（`lang/c/vm/core/ops/call.cc:3876` FindLoadedName 可读到外层 `os`/`fs` 命名空间）；eval 定义的函数合并进主模块符号表（`lang/c/vm/core/eval.cc:715`）；`debug.printExpr` 是第二个动态求值入口 |
-| 原生模块加载无门禁 | `fused.cc:97` 直接 dlopen，无禁用/白名单；`AL_NATIVE_CLASS_PATH` 插件扫描获得同等信任 |
+| 原生模块加载无门禁 | `fused.cc:97` 直接 dlopen，无禁用/白名单；`AL_NATIVE_CLASS_PATH` 插件扫描获得同等信任（该插件扫描机制其后移除：原生类改由原生模块绑定到 ALang 声明的类上，见 SPEC 的原生类绑定一节） |
 | 三条退出逃逸路径全部开放 | `SystemExit` 可捕获（`lang/c/vm/core/intrinsics.cc:3169` 处注释已明示）；exit handler 无超时（`intrinsics.cc:3163` 起，运行于 `vm.cc` 退出路径）；SIGTERM/SIGINT/SIGHUP 可等待、可抵消（`signal_module.cc` 可等待表）；`StartBackend` 还会主动解除信号掩码（`signal_posix.cc:95-107`） |
 | 管控参数走环境变量 | `os.setEnv`（`modules/os/os_adapter.cc:172` 起）可在进程内改写环境；延迟到首次读取的参数存在被改写的窗口 |
 
@@ -149,7 +149,7 @@ al --allow-fs=<dir>... --allow-net=<host>... --allow-env=VAR... \
 | `--stdlib-only` | 把模块搜索限定在标准库目录 + 入口目录白名单（`AL_MODULE_PATH` 不生效），原生模块只允许按显式枚举清单加载 |
 | `--allow-native=<mod>` | 显式枚举可加载的原生模块；未列入即 `CapabilityError`（`.capability="native.load"`） |
 | `--no-eval` | `eval`/`exec`/`debug.printExpr` 三个动态求值入口统一抛 `CapabilityError`。拦住的是入口，不改 eval 既有作用域语义；eval 能力收缩还涉及名字逃逸收缩与符号合并通道封堵，另行设计，本计划只定开关 |
-| `AL_NATIVE_CLASS_PATH` 插件扫描 | 受限模式禁用（现状经环境变量信任宿主目录，`main.cc` 启动期扫描） |
+| `AL_NATIVE_CLASS_PATH` 插件扫描 | 该机制其后整体移除：启动期不再扫描原生类插件，原生类改由原生模块绑定到 ALang 声明的类上 |
 
 ## 7. 层 5：Agent 工具链配套
 

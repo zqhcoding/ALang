@@ -10,7 +10,6 @@
 #include <string>
 #include <utility>
 #include <vector>
-
 // RaiseError wrappers: assemble the length-prefixed report on the stack and
 // hand it to the VM's error channel (the report fires as a typed exception
 // at the call boundary; the caller returns right after).
@@ -21,15 +20,14 @@ static void RaiseErr(LangModuleApi *api, const char *typeName, const char *msg) 
   info.msg = msg;
   api->RaiseError(api, &info);
 }
-
 static LangSlot NewFn(LangModuleApi *api, LangNativeFunc func, void *data, int argCount, const char *const *argNames) {
   LangSlot out = api->MakeVoid(api);
-  if (api->NewFunction(api, func, data, argCount, argNames, &out) != LANG_OK) {
+  LangFunctionReg reg = LANG_FUNC("", func, data, argCount, argNames);
+  if (api->NewFunction(api, &reg, &out) != LANG_OK) {
     return api->MakeVoid(api);
   }
   return out;
 }
-
 static void RaiseErrEx(LangModuleApi *api, const char *typeName, const char *msg, const char *const *attrNames,
                        const LangSlot *attrValues, int attrCount) {
   LangErrorInfo info{};
@@ -41,24 +39,13 @@ static void RaiseErrEx(LangModuleApi *api, const char *typeName, const char *msg
   info.attrCount = attrCount;
   api->RaiseError(api, &info);
 }
-
-// Borrows a raw Object pointer as a container slot for the Get/Set protocol
-// entries. The container argument is never consumed, so no pin is taken.
-static LangSlot ObjSlot(void *obj) {
-  LangSlot s{};
-  s.type = LANG_SLOT_OBJECT;
-  s.value.objVal = obj;
-  return s;
-}
-
 // NUL-terminated literal or buffer to a length-carried string slot.
 static LangSlot MkStr(LangModuleApi *api, const char *s) { return api->MakeString(api, s, strlen(s)); }
-
 // ============================================================
 // Internal ndarray data.
 //
 // A row-major float64 matrix/vector kept in C++ memory behind a
-// LANG_SLOT_PTR attr ("__ctx") on a native object. All numeric work
+// native-data binding ("__ctx" tag) on a native object. All numeric work
 // happens in C++; ALang lists are only touched at the boundary
 // (ndarray(list) construction and .toList() conversion).
 // ============================================================
@@ -79,14 +66,12 @@ struct NdArray {
   NdArray *mirrorT{nullptr};
   NdArray *mirrorC{nullptr};
 };
-
 // Reader lock for one op's whole data access. Multi-array ops take shared
 // locks only, so no lock ordering can deadlock. The mutating ops (fill/set)
 // take MirrorLocks instead, which covers the mirrors of their writes.
 static std::shared_lock<std::shared_mutex> LockRead(const NdArray *a) {
   return std::shared_lock<std::shared_mutex>(a->mu);
 }
-
 // Strict getters: a present-but-wrong-typed argument must
 // raise TypeError, never be silently truncated to a default value.
 // Returns false when the caller should throw TypeError; *out is untouched.
@@ -101,7 +86,6 @@ static bool TryGetNum(const LangSlot *args, int argc, int idx, double *out) {
   }
   return false;
 }
-
 static bool TryGetInt(const LangSlot *args, int argc, int idx, int64_t *out) {
   // Floats are rejected: narrowing to int would silently truncate.
   if (args[idx].type == LANG_SLOT_INT) {
@@ -110,7 +94,6 @@ static bool TryGetInt(const LangSlot *args, int argc, int idx, int64_t *out) {
   }
   return false;
 }
-
 // Lenient getters for call sites that pre-validate the slot type.
 static double GetNum(const LangSlot *args, int argc, int idx, double def) {
   if (idx >= argc) {
@@ -124,11 +107,9 @@ static double GetNum(const LangSlot *args, int argc, int idx, double def) {
   }
   return def;
 }
-
 // The ndarray object's methods are registered with the NdArray bound as
 // their data pointer (NewFunction), so the context arrives per call.
 static NdArray *GetSelf(void *data) { return static_cast<NdArray *>(data); }
-
 // Wrap tag for the NdArray payload of every array object this module
 // creates. The address of this file-static is unique per loaded module
 // instance, so an Unwrap with it can only ever match this module's own
@@ -138,18 +119,16 @@ static uint64_t ArrayCtxTag() {
   static const char tagStorage = 0;
   return reinterpret_cast<uint64_t>(&tagStorage);
 }
-
 static NdArray *GetArrayArg(LangModuleApi *api, LangSlot slot) {
   if (slot.type != LANG_SLOT_OBJECT) {
     return nullptr;
   }
   void *ctxPtr = nullptr;
-  if (api->Vm(api)->Unwrap(api, slot, ArrayCtxTag(), &ctxPtr) != LANG_OK) {
+  if (api->object->Unwrap(api, slot, ArrayCtxTag(), &ctxPtr) != LANG_OK) {
     return nullptr;
   }
   return static_cast<NdArray *>(ctxPtr);
 }
-
 // ============================================================
 // Object construction
 // ============================================================
@@ -159,9 +138,7 @@ static int CountListElem(LangModuleApi *api, LangSlot *elem, void *userCtx) {
   (*(size_t *)userCtx)++;
   return 0;
 }
-
 static NdArray *Clone(const NdArray *src);
-
 // Core constructor: installs the payload binding, the shape attributes and
 // the method table. The ".T" attribute is attached by MakeNdArrayObject.
 static LangSlot MakeNdArrayObjectBase(LangModuleApi *api, NdArray *arr) {
@@ -170,89 +147,85 @@ static LangSlot MakeNdArrayObjectBase(LangModuleApi *api, NdArray *arr) {
     delete arr;
     return api->MakeVoid(api);
   }
-
   {
     LangWrapOpts opts{};
     opts.structSize = sizeof(LangWrapOpts);
     opts.data = arr;
     opts.tag = ArrayCtxTag();
-    api->Vm(api)->Wrap(api, obj, &opts);
+    api->object->Wrap(api, obj, &opts);
   }
-
   LangSlot shapeSlot = api->NewContainer(api, LANG_CONTAINER_LIST);
   api->Set(api, shapeSlot, api->MakeVoid(api), api->MakeInt(api, static_cast<int64_t>(arr->rows)), LANG_SET_APPEND);
   if (arr->ndim == 2) {
     api->Set(api, shapeSlot, api->MakeVoid(api), api->MakeInt(api, static_cast<int64_t>(arr->cols)), LANG_SET_APPEND);
   }
-  api->Set(api, ObjSlot(obj.value.objVal), api->MakeString(api, "shape", strlen("shape")), shapeSlot, LANG_SET_PUT);
-  api->Set(api, ObjSlot(obj.value.objVal), api->MakeString(api, "ndim", strlen("ndim")), api->MakeInt(api, arr->ndim),
+  api->Set(api, LangSlotObject(obj.value.ptrVal), api->MakeString(api, "shape", strlen("shape")), shapeSlot,
            LANG_SET_PUT);
-  api->Set(api, ObjSlot(obj.value.objVal), api->MakeString(api, "size", strlen("size")),
+  api->Set(api, LangSlotObject(obj.value.ptrVal), api->MakeString(api, "ndim", strlen("ndim")),
+           api->MakeInt(api, arr->ndim), LANG_SET_PUT);
+  api->Set(api, LangSlotObject(obj.value.ptrVal), api->MakeString(api, "size", strlen("size")),
            api->MakeInt(api, static_cast<int64_t>(arr->data.size())), LANG_SET_PUT);
-  api->Set(api, ObjSlot(obj.value.objVal), api->MakeString(api, "dtype", strlen("dtype")), MkStr(api, "float64"),
+  api->Set(api, LangSlotObject(obj.value.ptrVal), api->MakeString(api, "dtype", strlen("dtype")), MkStr(api, "float64"),
            LANG_SET_PUT);
-
-  api->Set(api, ObjSlot(obj.value.objVal), api->MakeString(api, "toList", strlen("toList")),
+  api->Set(api, LangSlotObject(obj.value.ptrVal), api->MakeString(api, "toList", strlen("toList")),
            NewFn(api, NdArrayToList, arr, 0, nullptr), LANG_SET_PUT);
-  api->Set(api, ObjSlot(obj.value.objVal), api->MakeString(api, "matmul", strlen("matmul")),
+  api->Set(api, LangSlotObject(obj.value.ptrVal), api->MakeString(api, "matmul", strlen("matmul")),
            NewFn(api, NdArrayMatmul, arr, 1, nullptr), LANG_SET_PUT);
-  api->Set(api, ObjSlot(obj.value.objVal), api->MakeString(api, "dot", strlen("dot")),
+  api->Set(api, LangSlotObject(obj.value.ptrVal), api->MakeString(api, "dot", strlen("dot")),
            NewFn(api, NdArrayDot, arr, 1, nullptr), LANG_SET_PUT);
-  api->Set(api, ObjSlot(obj.value.objVal), api->MakeString(api, "transpose", strlen("transpose")),
+  api->Set(api, LangSlotObject(obj.value.ptrVal), api->MakeString(api, "transpose", strlen("transpose")),
            NewFn(api, NdArrayTranspose, arr, 0, nullptr), LANG_SET_PUT);
-  api->Set(api, ObjSlot(obj.value.objVal), api->MakeString(api, "inverse", strlen("inverse")),
+  api->Set(api, LangSlotObject(obj.value.ptrVal), api->MakeString(api, "inverse", strlen("inverse")),
            NewFn(api, NdArrayInverse, arr, 0, nullptr), LANG_SET_PUT);
-  api->Set(api, ObjSlot(obj.value.objVal), api->MakeString(api, "det", strlen("det")),
+  api->Set(api, LangSlotObject(obj.value.ptrVal), api->MakeString(api, "det", strlen("det")),
            NewFn(api, NdArrayDet, arr, 0, nullptr), LANG_SET_PUT);
-  api->Set(api, ObjSlot(obj.value.objVal), api->MakeString(api, "add", strlen("add")),
+  api->Set(api, LangSlotObject(obj.value.ptrVal), api->MakeString(api, "add", strlen("add")),
            NewFn(api, NdArrayAdd, arr, 1, nullptr), LANG_SET_PUT);
-  api->Set(api, ObjSlot(obj.value.objVal), api->MakeString(api, "sub", strlen("sub")),
+  api->Set(api, LangSlotObject(obj.value.ptrVal), api->MakeString(api, "sub", strlen("sub")),
            NewFn(api, NdArraySub, arr, 1, nullptr), LANG_SET_PUT);
-  api->Set(api, ObjSlot(obj.value.objVal), api->MakeString(api, "mul", strlen("mul")),
+  api->Set(api, LangSlotObject(obj.value.ptrVal), api->MakeString(api, "mul", strlen("mul")),
            NewFn(api, NdArrayMul, arr, 1, nullptr), LANG_SET_PUT);
-  api->Set(api, ObjSlot(obj.value.objVal), api->MakeString(api, "div", strlen("div")),
+  api->Set(api, LangSlotObject(obj.value.ptrVal), api->MakeString(api, "div", strlen("div")),
            NewFn(api, NdArrayDiv, arr, 1, nullptr), LANG_SET_PUT);
-  api->Set(api, ObjSlot(obj.value.objVal), api->MakeString(api, "sum", strlen("sum")),
+  api->Set(api, LangSlotObject(obj.value.ptrVal), api->MakeString(api, "sum", strlen("sum")),
            NewFn(api, NdArraySum, arr, 0, nullptr), LANG_SET_PUT);
-  api->Set(api, ObjSlot(obj.value.objVal), api->MakeString(api, "mean", strlen("mean")),
+  api->Set(api, LangSlotObject(obj.value.ptrVal), api->MakeString(api, "mean", strlen("mean")),
            NewFn(api, NdArrayMean, arr, 0, nullptr), LANG_SET_PUT);
-  api->Set(api, ObjSlot(obj.value.objVal), api->MakeString(api, "max", strlen("max")),
+  api->Set(api, LangSlotObject(obj.value.ptrVal), api->MakeString(api, "max", strlen("max")),
            NewFn(api, NdArrayMax, arr, 0, nullptr), LANG_SET_PUT);
-  api->Set(api, ObjSlot(obj.value.objVal), api->MakeString(api, "min", strlen("min")),
+  api->Set(api, LangSlotObject(obj.value.ptrVal), api->MakeString(api, "min", strlen("min")),
            NewFn(api, NdArrayMin, arr, 0, nullptr), LANG_SET_PUT);
-  api->Set(api, ObjSlot(obj.value.objVal), api->MakeString(api, "abs", strlen("abs")),
+  api->Set(api, LangSlotObject(obj.value.ptrVal), api->MakeString(api, "abs", strlen("abs")),
            NewFn(api, NdArrayAbs, arr, 0, nullptr), LANG_SET_PUT);
-  api->Set(api, ObjSlot(obj.value.objVal), api->MakeString(api, "sqrt", strlen("sqrt")),
+  api->Set(api, LangSlotObject(obj.value.ptrVal), api->MakeString(api, "sqrt", strlen("sqrt")),
            NewFn(api, NdArraySqrt, arr, 0, nullptr), LANG_SET_PUT);
-  api->Set(api, ObjSlot(obj.value.objVal), api->MakeString(api, "reshape", strlen("reshape")),
+  api->Set(api, LangSlotObject(obj.value.ptrVal), api->MakeString(api, "reshape", strlen("reshape")),
            NewFn(api, NdArrayReshape, arr, -1, nullptr), LANG_SET_PUT);
   // New methods
-  api->Set(api, ObjSlot(obj.value.objVal), api->MakeString(api, "norm", strlen("norm")),
+  api->Set(api, LangSlotObject(obj.value.ptrVal), api->MakeString(api, "norm", strlen("norm")),
            NewFn(api, NdArrayNorm, arr, -1, nullptr), LANG_SET_PUT);
-  api->Set(api, ObjSlot(obj.value.objVal), api->MakeString(api, "trace", strlen("trace")),
+  api->Set(api, LangSlotObject(obj.value.ptrVal), api->MakeString(api, "trace", strlen("trace")),
            NewFn(api, NdArrayTrace, arr, 0, nullptr), LANG_SET_PUT);
-  api->Set(api, ObjSlot(obj.value.objVal), api->MakeString(api, "fill", strlen("fill")),
+  api->Set(api, LangSlotObject(obj.value.ptrVal), api->MakeString(api, "fill", strlen("fill")),
            NewFn(api, NdArrayFill, arr, 1, nullptr), LANG_SET_PUT);
-  api->Set(api, ObjSlot(obj.value.objVal), api->MakeString(api, "flatten", strlen("flatten")),
+  api->Set(api, LangSlotObject(obj.value.ptrVal), api->MakeString(api, "flatten", strlen("flatten")),
            NewFn(api, NdArrayFlatten, arr, 0, nullptr), LANG_SET_PUT);
-  api->Set(api, ObjSlot(obj.value.objVal), api->MakeString(api, "copy", strlen("copy")),
+  api->Set(api, LangSlotObject(obj.value.ptrVal), api->MakeString(api, "copy", strlen("copy")),
            NewFn(api, NdArrayCopy, arr, 0, nullptr), LANG_SET_PUT);
-  api->Set(api, ObjSlot(obj.value.objVal), api->MakeString(api, "at", strlen("at")),
+  api->Set(api, LangSlotObject(obj.value.ptrVal), api->MakeString(api, "at", strlen("at")),
            NewFn(api, NdArrayAt, arr, -1, nullptr), LANG_SET_PUT);
-  api->Set(api, ObjSlot(obj.value.objVal), api->MakeString(api, "set", strlen("set")),
+  api->Set(api, LangSlotObject(obj.value.ptrVal), api->MakeString(api, "set", strlen("set")),
            NewFn(api, NdArraySet, arr, -1, nullptr), LANG_SET_PUT);
-  api->Set(api, ObjSlot(obj.value.objVal), api->MakeString(api, "row", strlen("row")),
+  api->Set(api, LangSlotObject(obj.value.ptrVal), api->MakeString(api, "row", strlen("row")),
            NewFn(api, NdArrayRow, arr, 1, nullptr), LANG_SET_PUT);
-  api->Set(api, ObjSlot(obj.value.objVal), api->MakeString(api, "col", strlen("col")),
+  api->Set(api, LangSlotObject(obj.value.ptrVal), api->MakeString(api, "col", strlen("col")),
            NewFn(api, NdArrayCol, arr, 1, nullptr), LANG_SET_PUT);
-  api->Set(api, ObjSlot(obj.value.objVal), api->MakeString(api, "apply", strlen("apply")),
+  api->Set(api, LangSlotObject(obj.value.ptrVal), api->MakeString(api, "apply", strlen("apply")),
            NewFn(api, NdArrayApply, arr, 1, nullptr), LANG_SET_PUT);
-  api->Set(api, ObjSlot(obj.value.objVal), api->MakeString(api, "__finalize", strlen("__finalize")),
+  api->Set(api, LangSlotObject(obj.value.ptrVal), api->MakeString(api, "__finalize", strlen("__finalize")),
            NewFn(api, NdArrayFinalize, arr, 0, nullptr), LANG_SET_PUT);
-
   return obj;
 }
-
 // A new NdArray holding the transposed copy of `arr` (a plain copy in 1D).
 static NdArray *TransposeData(const NdArray *arr) {
   NdArray *t = new NdArray();
@@ -275,7 +248,6 @@ static NdArray *TransposeData(const NdArray *arr) {
   }
   return t;
 }
-
 // ".T" of every array is an independent snapshot of the array's data taken
 // when the array is built, the same contract as row()/col() extraction: a
 // transposed copy whose own ".T" is in turn an independent copy of the
@@ -305,7 +277,6 @@ static LangSlot MakeNdArrayObject(LangModuleApi *api, NdArray *arr) {
   }
   return obj;
 }
-
 // ============================================================
 // ndarray(list) — construct from a (possibly nested) ALang list
 // ============================================================
@@ -317,11 +288,9 @@ struct ScanOuterCtx {
   bool rectError = false;
   bool elemError = false;
 };
-
 struct ScanInnerCtx {
   bool bad = false;
 };
-
 static int ScanInnerElem(LangModuleApi *api, LangSlot *elem, void *userCtx) {
   (void)api;
   auto *ctx = static_cast<ScanInnerCtx *>(userCtx);
@@ -331,7 +300,6 @@ static int ScanInnerElem(LangModuleApi *api, LangSlot *elem, void *userCtx) {
   }
   return 0;
 }
-
 static int ScanOuterElem(LangModuleApi *api, LangSlot *elem, void *userCtx) {
   auto *ctx = static_cast<ScanOuterCtx *>(userCtx);
   if (elem->type == LANG_SLOT_OBJECT) {
@@ -387,13 +355,11 @@ static int ScanOuterElem(LangModuleApi *api, LangSlot *elem, void *userCtx) {
   }
   return 0;
 }
-
 struct FillRowCtx {
   NdArray *out;
   size_t base;
   size_t pos;
 };
-
 static int FillNumber(LangModuleApi *api, LangSlot *elem, void *userCtx) {
   (void)api;
   auto *ctx = static_cast<FillRowCtx *>(userCtx);
@@ -407,13 +373,11 @@ static int FillNumber(LangModuleApi *api, LangSlot *elem, void *userCtx) {
   ctx->pos++;
   return 0;
 }
-
 struct Fill2DCtx {
   NdArray *out;
   size_t cols;
   size_t row;
 };
-
 static int Fill2DOuter(LangModuleApi *api, LangSlot *elem, void *userCtx) {
   auto *ctx = static_cast<Fill2DCtx *>(userCtx);
   FillRowCtx rc;
@@ -433,7 +397,6 @@ static int Fill2DOuter(LangModuleApi *api, LangSlot *elem, void *userCtx) {
   ctx->row++;
   return 0;
 }
-
 // Returns a heap NdArray (caller owns) or nullptr (err set).
 static NdArray *FromList(LangModuleApi *api, const LangSlot *listSlot, std::string &err) {
   if (listSlot == nullptr || listSlot->type != LANG_SLOT_OBJECT) {
@@ -469,7 +432,6 @@ static NdArray *FromList(LangModuleApi *api, const LangSlot *listSlot, std::stri
     err = "array.ndarray: empty list";
     return nullptr;
   }
-
   NdArray *out = new NdArray();
   if (scan.mode == 2) {
     out->ndim = 2;
@@ -512,7 +474,6 @@ static NdArray *FromList(LangModuleApi *api, const LangSlot *listSlot, std::stri
   }
   return out;
 }
-
 // Report a typed error (ValueError/ArithmeticError/TypeError/...) and return
 // a void slot for the caller to return; the boundary raises the error.
 // msg should already carry context (e.g. "matmul: ...").
@@ -520,16 +481,13 @@ static LangSlot Fail(LangModuleApi *api, const char *className, const std::strin
   RaiseErr(api, className, msg.c_str());
   return api->MakeVoid(api);
 }
-
 // Convenience wrappers by error class
 static LangSlot FailValue(LangModuleApi *api, const std::string &msg) { return Fail(api, "ValueError", msg); }
 static LangSlot FailArith(LangModuleApi *api, const std::string &msg) { return Fail(api, "ArithmeticError", msg); }
 static LangSlot FailType(LangModuleApi *api, const std::string &msg) { return Fail(api, "TypeError", msg); }
-
 // Element-count ceiling for a single constructor allocation (1e9 doubles =
 // 8 GB): larger shapes are spelling mistakes or integer overflow, not intent.
 static const int64_t kArrayMaxElements = 1000000000LL;
-
 // Positive-dimension product check for the constructors: rejects shapes
 // above the ceiling WITHOUT multiplying (a > MAX / b) - the wrapped product
 // of eye(2^32) is zero and signed overflow is UB, so the product itself can
@@ -537,7 +495,6 @@ static const int64_t kArrayMaxElements = 1000000000LL;
 static bool DimProductOutOfRange(int64_t a, int64_t b) {
   return a > kArrayMaxElements || b > kArrayMaxElements || a > kArrayMaxElements / b;
 }
-
 // ============================================================
 // Module-level constructors
 // ============================================================
@@ -548,7 +505,7 @@ LangSlot ArrayNdarray(LangModuleApi *api, void *data, const LangSlot *args, int 
   // Dicts and sets iterated zero elements through the list iterator and
   // surfaced as "empty list" ValueErrors; require a real list (SPEC: the
   // argument type itself is a TypeError).
-  if (api->ContainerKind(api, args[0].value.objVal) != LANG_CONTAINER_LIST) {
+  if (api->ContainerKind(api, args[0]) != LANG_CONTAINER_LIST) {
     return FailType(api, "array.ndarray expects a list argument");
   }
   std::string err;
@@ -558,7 +515,6 @@ LangSlot ArrayNdarray(LangModuleApi *api, void *data, const LangSlot *args, int 
   }
   return MakeNdArrayObject(api, arr);
 }
-
 static LangSlot MakeFilled(LangModuleApi *api, int ndim, int64_t r, int64_t c, double value, int one) {
   if (r <= 0 || (ndim == 2 && (c <= 0))) {
     return FailValue(api, "array: invalid dimensions");
@@ -579,7 +535,6 @@ static LangSlot MakeFilled(LangModuleApi *api, int ndim, int64_t r, int64_t c, d
   }
   return MakeNdArrayObject(api, out);
 }
-
 LangSlot ArrayZeros(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   if (argc < 1) {
     return FailType(api, "array.zeros expects r [, c]");
@@ -594,7 +549,6 @@ LangSlot ArrayZeros(LangModuleApi *api, void *data, const LangSlot *args, int ar
   }
   return MakeFilled(api, hasC ? 2 : 1, r, hasC ? c : -1, 0.0, 0);
 }
-
 LangSlot ArrayOnes(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   if (argc < 1) {
     return FailType(api, "array.ones expects r [, c]");
@@ -609,7 +563,6 @@ LangSlot ArrayOnes(LangModuleApi *api, void *data, const LangSlot *args, int arg
   }
   return MakeFilled(api, hasC ? 2 : 1, r, hasC ? c : -1, 1.0, 1);
 }
-
 LangSlot ArrayEye(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   if (argc < 1) {
     return FailType(api, "array.eye expects n");
@@ -634,7 +587,6 @@ LangSlot ArrayEye(LangModuleApi *api, void *data, const LangSlot *args, int argc
   }
   return MakeNdArrayObject(api, out);
 }
-
 LangSlot ArrayArange(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   double start = 0.0, step = 1.0;
   double stop = 0.0;
@@ -686,8 +638,8 @@ LangSlot ArrayArange(LangModuleApi *api, void *data, const LangSlot *args, int a
   }
   // The element count is a heap allocation like any other: honor the runtime
   // heap quota before reserving.
-  if (api->GetQuota != nullptr) {
-    int64_t heapQuota = api->GetQuota(api, "heap");
+  if (api->policy->GetQuota != nullptr) {
+    int64_t heapQuota = api->policy->GetQuota(api, "heap");
     if (heapQuota > 0 && static_cast<int64_t>(count) * 8 > heapQuota) {
       return FailValue(api, "array.arange: element count exceeds the heap quota");
     }
@@ -702,7 +654,6 @@ LangSlot ArrayArange(LangModuleApi *api, void *data, const LangSlot *args, int a
   }
   return MakeNdArrayObject(api, out);
 }
-
 static NdArray *Clone(const NdArray *src) {
   NdArray *out = new NdArray();
   out->ndim = src->ndim;
@@ -711,7 +662,6 @@ static NdArray *Clone(const NdArray *src) {
   out->data = src->data;
   return out;
 }
-
 LangSlot ArrayZerosLike(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   NdArray *a = argc >= 1 ? GetArrayArg(api, args[0]) : nullptr;
   if (a == nullptr) {
@@ -723,7 +673,6 @@ LangSlot ArrayZerosLike(LangModuleApi *api, void *data, const LangSlot *args, in
   }
   return MakeNdArrayObject(api, out);
 }
-
 LangSlot ArrayOnesLike(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   NdArray *a = argc >= 1 ? GetArrayArg(api, args[0]) : nullptr;
   if (a == nullptr) {
@@ -735,7 +684,6 @@ LangSlot ArrayOnesLike(LangModuleApi *api, void *data, const LangSlot *args, int
   }
   return MakeNdArrayObject(api, out);
 }
-
 // linspace(start, stop[, num=50]) — num evenly spaced samples incl. endpoints
 LangSlot ArrayLinspace(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   if (argc < 2 || (args[0].type != LANG_SLOT_INT && args[0].type != LANG_SLOT_FLOAT) ||
@@ -770,20 +718,17 @@ LangSlot ArrayLinspace(LangModuleApi *api, void *data, const LangSlot *args, int
   }
   return MakeNdArrayObject(api, out);
 }
-
 // diag(v) — n x n matrix with v on the diagonal (v: list or 1D ndarray)
 struct DiagFillCtx {
   std::vector<double> *vals;
   size_t i;
 };
-
 static int DiagFillElem(LangModuleApi *api, LangSlot *elem, void *userCtx) {
   (void)api;
   auto *c = static_cast<DiagFillCtx *>(userCtx);
   (*c->vals)[c->i++] = elem->type == LANG_SLOT_INT ? static_cast<double>(elem->value.intVal) : elem->value.floatVal;
   return 0;
 }
-
 LangSlot ArrayDiag(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   std::vector<double> vals;
   if (argc < 1 || args[0].type != LANG_SLOT_OBJECT) {
@@ -857,7 +802,6 @@ LangSlot ArrayDiag(LangModuleApi *api, void *data, const LangSlot *args, int arg
   }
   return MakeNdArrayObject(api, out);
 }
-
 // full(shape, val) — shape: int (1D length) or [r, c] / [n] list
 LangSlot ArrayFull(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   if (argc < 2 || (args[1].type != LANG_SLOT_INT && args[1].type != LANG_SLOT_FLOAT)) {
@@ -880,7 +824,7 @@ LangSlot ArrayFull(LangModuleApi *api, void *data, const LangSlot *args, int arg
     delete out;
     return FailType(api, "full: shape must be int or list");
   }
-  if (api->ContainerKind(api, args[0].value.objVal) != LANG_CONTAINER_LIST) {
+  if (api->ContainerKind(api, args[0]) != LANG_CONTAINER_LIST) {
     // Dicts and sets iterated zero elements and silently degraded to 1D.
     delete out;
     return FailType(api, "full: shape must be int or list");
@@ -940,12 +884,10 @@ LangSlot ArrayFull(LangModuleApi *api, void *data, const LangSlot *args, int arg
   delete out;
   return FailValue(api, "full: invalid dimensions");
 }
-
 // identity(n) — alias of eye(n)
 LangSlot ArrayIdentity(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   return ArrayEye(api, data, args, argc);
 }
-
 // fromBytes(data[, dtype="float64"]) — little-endian float64 interpretation
 LangSlot ArrayFromBytes(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   if (argc < 1 || args[0].type != LANG_SLOT_BYTES) {
@@ -970,7 +912,6 @@ LangSlot ArrayFromBytes(LangModuleApi *api, void *data, const LangSlot *args, in
   memcpy(out->data.data(), buf->data, buf->len);  // host is little-endian
   return MakeNdArrayObject(api, out);
 }
-
 // ============================================================
 // Object methods
 // ============================================================
@@ -982,7 +923,6 @@ static LangSlot MakeRowList(LangModuleApi *api, const NdArray *arr, size_t row) 
   }
   return list;
 }
-
 LangSlot NdArrayToList(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   NdArray *self = GetSelf(data);
   // Reader op: shared for the whole data access.
@@ -1003,7 +943,6 @@ LangSlot NdArrayToList(LangModuleApi *api, void *data, const LangSlot *args, int
   }
   return list;
 }
-
 // 1D(1,)@1D(n,) -> scalar
 // 2D(m,n)@2D(n,p) -> (m,p)
 // 2D(m,n)@1D(n,) -> (m,)
@@ -1082,7 +1021,6 @@ static LangSlot DoMatmul(LangModuleApi *api, const NdArray *a, const NdArray *b,
   (void)isDot;
   return FailValue(api, "matmul: unsupported shapes");
 }
-
 LangSlot NdArrayMatmul(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   NdArray *self = GetSelf(data);
   // Reader op: shared for the whole data access.
@@ -1093,7 +1031,6 @@ LangSlot NdArrayMatmul(LangModuleApi *api, void *data, const LangSlot *args, int
   }
   return DoMatmul(api, self, other, false);
 }
-
 LangSlot NdArrayDot(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   NdArray *self = GetSelf(data);
   // Reader op: shared for the whole data access.
@@ -1104,7 +1041,6 @@ LangSlot NdArrayDot(LangModuleApi *api, void *data, const LangSlot *args, int ar
   }
   return DoMatmul(api, self, other, true);
 }
-
 LangSlot NdArrayTranspose(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   NdArray *self = GetSelf(data);
   // Reader op: shared for the whole data access.
@@ -1127,7 +1063,6 @@ LangSlot NdArrayTranspose(LangModuleApi *api, void *data, const LangSlot *args, 
   }
   return MakeNdArrayObject(api, out);
 }
-
 LangSlot NdArrayReshape(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   NdArray *self = GetSelf(data);
   // Reader op: shared for the whole data access.
@@ -1182,7 +1117,6 @@ LangSlot NdArrayReshape(LangModuleApi *api, void *data, const LangSlot *args, in
   }
   return MakeNdArrayObject(api, out);
 }
-
 LangSlot NdArrayInverse(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   NdArray *self = GetSelf(data);
   // Reader op: shared for the whole data access.
@@ -1246,7 +1180,6 @@ LangSlot NdArrayInverse(LangModuleApi *api, void *data, const LangSlot *args, in
   out->data = std::move(inv);
   return MakeNdArrayObject(api, out);
 }
-
 LangSlot NdArrayDet(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   NdArray *self = GetSelf(data);
   // Reader op: shared for the whole data access.
@@ -1293,7 +1226,6 @@ LangSlot NdArrayDet(LangModuleApi *api, void *data, const LangSlot *args, int ar
   }
   return api->MakeFloat(api, det);
 }
-
 // Binary elementwise ops with broadcasting:
 //   arr op scalar | arr op same-shape arr | 2D op 1D row (len == cols)
 typedef enum {
@@ -1302,7 +1234,6 @@ typedef enum {
   OP_MUL,
   OP_DIV,
 } BinOp;
-
 static LangSlot DoBinary(LangModuleApi *api, const NdArray *self, BinOp op, const LangSlot *other) {
   // Validate first, then clone (avoid leaking the clone on error paths).
   const NdArray *b = nullptr;
@@ -1321,7 +1252,6 @@ static LangSlot DoBinary(LangModuleApi *api, const NdArray *self, BinOp op, cons
       return FailValue(api, "binary op: shape mismatch");
     }
   }
-
   NdArray *out = Clone(self);
   if (isScalar) {
     double s = scalar;
@@ -1410,7 +1340,6 @@ static LangSlot DoBinary(LangModuleApi *api, const NdArray *self, BinOp op, cons
   }
   return MakeNdArrayObject(api, out);
 }
-
 LangSlot NdArrayAdd(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   NdArray *self = GetSelf(data);
   // Reader op: shared for the whole data access.
@@ -1420,7 +1349,6 @@ LangSlot NdArrayAdd(LangModuleApi *api, void *data, const LangSlot *args, int ar
   }
   return DoBinary(api, self, OP_ADD, &args[0]);
 }
-
 LangSlot NdArraySub(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   NdArray *self = GetSelf(data);
   // Reader op: shared for the whole data access.
@@ -1430,7 +1358,6 @@ LangSlot NdArraySub(LangModuleApi *api, void *data, const LangSlot *args, int ar
   }
   return DoBinary(api, self, OP_SUB, &args[0]);
 }
-
 LangSlot NdArrayMul(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   NdArray *self = GetSelf(data);
   // Reader op: shared for the whole data access.
@@ -1440,7 +1367,6 @@ LangSlot NdArrayMul(LangModuleApi *api, void *data, const LangSlot *args, int ar
   }
   return DoBinary(api, self, OP_MUL, &args[0]);
 }
-
 LangSlot NdArrayDiv(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   NdArray *self = GetSelf(data);
   // Reader op: shared for the whole data access.
@@ -1450,7 +1376,6 @@ LangSlot NdArrayDiv(LangModuleApi *api, void *data, const LangSlot *args, int ar
   }
   return DoBinary(api, self, OP_DIV, &args[0]);
 }
-
 LangSlot NdArraySum(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   NdArray *self = GetSelf(data);
   // Reader op: shared for the whole data access.
@@ -1464,7 +1389,6 @@ LangSlot NdArraySum(LangModuleApi *api, void *data, const LangSlot *args, int ar
   }
   return api->MakeFloat(api, acc);
 }
-
 LangSlot NdArrayMean(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   NdArray *self = GetSelf(data);
   // Reader op: shared for the whole data access.
@@ -1478,7 +1402,6 @@ LangSlot NdArrayMean(LangModuleApi *api, void *data, const LangSlot *args, int a
   }
   return api->MakeFloat(api, acc / (double)self->data.size());
 }
-
 LangSlot NdArrayMax(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   NdArray *self = GetSelf(data);
   // Reader op: shared for the whole data access.
@@ -1497,7 +1420,6 @@ LangSlot NdArrayMax(LangModuleApi *api, void *data, const LangSlot *args, int ar
   }
   return api->MakeFloat(api, best);
 }
-
 LangSlot NdArrayMin(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   NdArray *self = GetSelf(data);
   // Reader op: shared for the whole data access.
@@ -1516,7 +1438,6 @@ LangSlot NdArrayMin(LangModuleApi *api, void *data, const LangSlot *args, int ar
   }
   return api->MakeFloat(api, best);
 }
-
 LangSlot NdArrayAbs(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   NdArray *self = GetSelf(data);
   // Reader op: shared for the whole data access.
@@ -1530,7 +1451,6 @@ LangSlot NdArrayAbs(LangModuleApi *api, void *data, const LangSlot *args, int ar
   }
   return MakeNdArrayObject(api, out);
 }
-
 LangSlot NdArraySqrt(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   NdArray *self = GetSelf(data);
   // Reader op: shared for the whole data access.
@@ -1544,11 +1464,9 @@ LangSlot NdArraySqrt(LangModuleApi *api, void *data, const LangSlot *args, int a
   }
   return MakeNdArrayObject(api, out);
 }
-
 // ============================================================
 // New methods
 // ============================================================
-
 // norm([p]) — Lp norm, default p=2
 LangSlot NdArrayNorm(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   NdArray *self = GetSelf(data);
@@ -1576,7 +1494,6 @@ LangSlot NdArrayNorm(LangModuleApi *api, void *data, const LangSlot *args, int a
   }
   return api->MakeFloat(api, std::pow(acc, 1.0 / p));
 }
-
 // trace() — sum of diagonal (square matrix)
 LangSlot NdArrayTrace(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   NdArray *self = GetSelf(data);
@@ -1591,7 +1508,6 @@ LangSlot NdArrayTrace(LangModuleApi *api, void *data, const LangSlot *args, int 
   }
   return api->MakeFloat(api, acc);
 }
-
 // Exclusive locks on a buffer and the mirrors of its writes, acquired
 // together so two mutating calls on mirrored arrays cannot lock them in
 // opposite orders. Set once at construction, the mirror pointers are read
@@ -1600,7 +1516,6 @@ struct MirrorLocks {
   std::unique_lock<std::shared_mutex> selfLock;
   NdArray *mirrorT;
   NdArray *mirrorC;
-
   explicit MirrorLocks(NdArray *a) : selfLock(a->mu, std::defer_lock), mirrorT(a->mirrorT), mirrorC(a->mirrorC) {
     std::unique_lock<std::shared_mutex> lockT, lockC;
     if (mirrorT != nullptr) {
@@ -1620,7 +1535,6 @@ struct MirrorLocks {
     }
   }
 };
-
 // Write v at (i, j) of the locked buffer and at the matching positions of
 // its mirrors: the same-layout mirror stores it at (i, j), the transposed
 // one at (j, i). A 1D buffer has cols == 1 and both positions coincide.
@@ -1633,7 +1547,6 @@ static void WriteMirrored(const MirrorLocks &locks, NdArray *self, size_t i, siz
     locks.mirrorT->data[j * self->rows + i] = v;
   }
 }
-
 // fill(val) — in-place fill
 LangSlot NdArrayFill(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   NdArray *self = GetSelf(data);
@@ -1658,7 +1571,6 @@ LangSlot NdArrayFill(LangModuleApi *api, void *data, const LangSlot *args, int a
   }
   return api->MakeVoid(api);
 }
-
 // flatten() — copy as 1D
 LangSlot NdArrayFlatten(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   NdArray *self = GetSelf(data);
@@ -1674,7 +1586,6 @@ LangSlot NdArrayFlatten(LangModuleApi *api, void *data, const LangSlot *args, in
   out->data = self->data;
   return MakeNdArrayObject(api, out);
 }
-
 // copy() — deep copy
 LangSlot NdArrayCopy(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   NdArray *self = GetSelf(data);
@@ -1685,7 +1596,6 @@ LangSlot NdArrayCopy(LangModuleApi *api, void *data, const LangSlot *args, int a
   }
   return MakeNdArrayObject(api, Clone(self));
 }
-
 // at(i[, j]) — element access with bounds check
 LangSlot NdArrayAt(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   NdArray *self = GetSelf(data);
@@ -1711,7 +1621,6 @@ LangSlot NdArrayAt(LangModuleApi *api, void *data, const LangSlot *args, int arg
   }
   return api->MakeFloat(api, self->data[(size_t)i * self->cols + (size_t)j]);
 }
-
 // set(i[, j], val) — element assignment with bounds check
 LangSlot NdArraySet(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   NdArray *self = GetSelf(data);
@@ -1751,7 +1660,6 @@ LangSlot NdArraySet(LangModuleApi *api, void *data, const LangSlot *args, int ar
   WriteMirrored(locks, self, (size_t)i, (size_t)j, toDouble(args[2]));
   return api->MakeVoid(api);
 }
-
 // row(i) — extract row as 1D ndarray
 LangSlot NdArrayRow(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   NdArray *self = GetSelf(data);
@@ -1771,7 +1679,6 @@ LangSlot NdArrayRow(LangModuleApi *api, void *data, const LangSlot *args, int ar
   out->data.assign(self->data.begin() + i * self->cols, self->data.begin() + (i + 1) * self->cols);
   return MakeNdArrayObject(api, out);
 }
-
 // col(j) — extract column as 1D ndarray
 LangSlot NdArrayCol(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   NdArray *self = GetSelf(data);
@@ -1794,13 +1701,12 @@ LangSlot NdArrayCol(LangModuleApi *api, void *data, const LangSlot *args, int ar
   }
   return MakeNdArrayObject(api, out);
 }
-
 // apply(fn) — element-wise ALang function application
 LangSlot NdArrayApply(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   NdArray *self = GetSelf(data);
   // Reader op: shared for the whole data access.
   std::shared_lock<std::shared_mutex> rlock = LockRead(self);
-  if (self == nullptr || argc < 1 || (args[0].type != LANG_SLOT_FUNCTION && args[0].type != LANG_SLOT_PTR)) {
+  if (self == nullptr || argc < 1 || (args[0].type != LANG_SLOT_FUNCTION)) {
     return FailType(api, "apply requires a function argument");
   }
   LangSlot fn{};
@@ -1817,7 +1723,8 @@ LangSlot NdArrayApply(LangModuleApi *api, void *data, const LangSlot *args, int 
   bool callbackFailed = false;
   for (size_t i = 0; i < out->data.size(); i++) {
     LangSlot arg = api->MakeFloat(api, out->data[i]);
-    LangSlot r = api->Call(api, fn, &arg, 1);
+    LangSlot r = api->MakeVoid(api);
+    api->Call(api, fn, &arg, 1, &r);
     if (api->PendingError(api, &info)) {
       callbackFailed = true;
       break;
@@ -1837,7 +1744,6 @@ LangSlot NdArrayApply(LangModuleApi *api, void *data, const LangSlot *args, int 
   }
   return MakeNdArrayObject(api, out.release());
 }
-
 LangSlot NdArrayFinalize(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   (void)api;
   (void)args;

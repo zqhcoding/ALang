@@ -365,6 +365,8 @@ void VM::EmergencyReleaseAll() {
   // completions) may still be mid-flight: from here on they must not touch
   // the api structs or the event loop.
   MarkModuleShutdownLatch();
+  // Modules release their process-wide resources before any GC object is freed.
+  RunShutdownCallbacks();
   ReapManagedProcesses();
   // Release cached native module namespace objects and coroutine queues, then
   // run ReleaseAll to free every GC heap object. Mirrors ~VM() cleanup but is
@@ -494,6 +496,8 @@ VM::~VM() {
   // Detached module background threads may still be mid-flight: from here on
   // they must not touch the api structs or the event loop.
   MarkModuleShutdownLatch();
+  // Modules release their process-wide resources before any GC object is freed.
+  RunShutdownCallbacks();
   for (auto &code : codes_) {
     if (code.cachedPlainMethodClosure != nullptr) {
       static_cast<CallableExt *>(code.cachedPlainMethodClosure)->release();
