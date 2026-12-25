@@ -58,24 +58,60 @@ fi
 # an ALang script (dogfooding); the runner stops it on exit.
 DELAY_PORT=19199
 DELAY_SERVER_PID=""
+DELAY_SERVER_LOG=""
 if [ -f "$SCRIPT_DIR/support/delay_server.al" ] && [ -x "$AL_TEST_BIN" ]; then
-    # The support server idles for the whole suite; the sysmon quiescent-pump
-    # check would abort it long before the SPEC tests finish. It must never
-    # be reaped by the watchdog.
-    AL_VM_WATCHDOG=off "$AL_TEST_BIN" "$SCRIPT_DIR/support/delay_server.al" "$DELAY_PORT" > /dev/null 2>&1 &
-    DELAY_SERVER_PID=$!
-    # Wait for the listener so a slow bind does not race the first client.
-    delay_ready=0
-    for _ in $(seq 1 50); do
-        if (exec 3<>/dev/tcp/127.0.0.1/$DELAY_PORT) 2>/dev/null; then
-            exec 3>&- 3<&- 2>/dev/null || true
-            delay_ready=1
-            break
+    # A pre-existing listener on the fixture port is a stale fixture left by
+    # a killed earlier run (or a foreign process): our own server would fail
+    # to bind, and a bare TCP readiness probe would silently accept the
+    # stale listener - the first client request then refuses with no
+    # server-side evidence. Name the conflict before starting anything; the
+    # combination of this pre-check and the liveness check below is the
+    # ownership proof (two listeners cannot share the port, so a passing
+    # readiness with a live own server means OUR server owns it).
+    #
+    # The probe's fd lives in the subshell and is closed by its exit: the
+    # fd-close exec the old code ran in the parent carried 2>/dev/null, and
+    # an exec redirection persists for the shell - the runner's stderr (its
+    # warnings, its bash -x traces) silently fell into /dev/null for the
+    # rest of the run on every platform. No exec redirections here.
+    if (exec 3<>/dev/tcp/127.0.0.1/$DELAY_PORT) 2>/dev/null; then
+        echo "ERROR: port $DELAY_PORT is already in use (a stale fixture from a killed earlier run?); the delay-dependent tests will fail" >&2
+    else
+        # The support server idles for the whole suite; the sysmon
+        # quiescent-pump check would abort it long before the SPEC tests
+        # finish. It must never be reaped by the watchdog. Its stderr is
+        # kept: a startup failure must name its cause instead of surfacing
+        # later as client-side connection refusals.
+        DELAY_SERVER_LOG="$(mktemp "${TMPDIR:-/tmp}/al_delay_server_stderr.XXXXXX")"
+        AL_VM_WATCHDOG=off "$AL_TEST_BIN" "$SCRIPT_DIR/support/delay_server.al" "$DELAY_PORT" > /dev/null 2> "$DELAY_SERVER_LOG" &
+        DELAY_SERVER_PID=$!
+        # Wait for the listener so a slow bind does not race the first
+        # client. Each round first asserts the server process is still
+        # alive: a server that already exited (a bind race against a
+        # listener that appeared after the pre-check) fails here with its
+        # stderr instead of as undiagnosable client refusals.
+        delay_ready=0
+        for _ in $(seq 1 50); do
+            if ! kill -0 "$DELAY_SERVER_PID" 2>/dev/null; then
+                break
+            fi
+            if (exec 3<>/dev/tcp/127.0.0.1/$DELAY_PORT) 2>/dev/null; then
+                delay_ready=1
+                break
+            fi
+            sleep 0.1
+        done
+        if [ "$delay_ready" != 1 ]; then
+            if kill -0 "$DELAY_SERVER_PID" 2>/dev/null; then
+                echo "WARNING: delay fixture on :$DELAY_PORT never became reachable; timeout tests will fail" >&2
+            else
+                wait "$DELAY_SERVER_PID" 2>/dev/null
+                DELAY_SERVER_PID=""
+                echo "ERROR: the delay fixture exited during startup on :$DELAY_PORT (bind race?); timeout tests will fail; server stderr:" >&2
+                cat "$DELAY_SERVER_LOG" >&2
+            fi
         fi
-        sleep 0.1
-    done
-    if [ "$delay_ready" != 1 ]; then
-        echo "WARNING: delay fixture on :$DELAY_PORT never became reachable; timeout tests will fail" >&2
+        rm -f "$DELAY_SERVER_LOG"
     fi
 fi
 cleanup() {
