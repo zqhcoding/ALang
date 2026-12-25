@@ -2332,3 +2332,22 @@ the temp-root pin and the identity-based queue removal. The Linux host
 verification for the ASan-family fixes rides the next full platform
 rounds; the safepoint-barrier Linux evidence is recorded above and in the
 ticket records.
+
+## Release Packaging Verification Rounds (2026-12-25)
+
+**Date:** 2026-12-25 | **Binary:** output/bin/al(.exe) Release on all three
+platforms | **Head:** a46b1f375
+
+All three verification platforms built the release from the same head, ran
+the full suite, and produced verified distribution archives named
+alang-v0.1-261225-<platform>:
+
+| Platform | Result |
+|---|---|
+| macOS arm64 | 7 rounds green: 1773, 1736, 1735, 344, 94, 94, 94; SPEC 473/473; archive packaged and verified |
+| Linux x86_64 | build green with the conda OpenSSL bundled (bundled libssl/libcrypto hash-match the conda copies); main round green; forced-parallel and stress rounds fail only through the open linux connect transient, now with the instant-void shape recorded in its ticket; archive packaged and verified |
+| Windows x64 | interactive-token task run failed the sandbox guards (token-driven, filed as its own ticket); highest-runlevel rerun: SPEC 473/473, main round green, mem suite 28/29 with the known string_join leak (ticket 510, open), plus two single-round flips (sfx_app_tag forced-parallel, channel_select_fifo_deadline stress, the flip family ticket); archive packaged and verified |
+
+No new regressions surfaced on any platform: every remaining failure maps to
+a documented open ticket. The archives were pulled to the packaging machine
+after the verification.
