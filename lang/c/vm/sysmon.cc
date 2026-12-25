@@ -1486,7 +1486,8 @@ void SysMon::DumpAndAbort(const char *reason, uint64_t staleTimerId, uint64_t st
             " poolMembers_=" + std::to_string(vm_->sched_->poolMembers_) +
             " poolArrived_=" + std::to_string(vm_->sched_->poolArrived_) +
             " collects=" + std::to_string(vm_->sched_->collectCount_.load()) +
-            " inFlight=" + std::to_string(vm_->sched_->collectInFlight_.load());
+            " inFlight=" + std::to_string(vm_->sched_->collectInFlight_.load()) +
+            " poolHandoffs=" + std::to_string(vm_->poolHandoffCount_.load());
     if (vm_->sched_->collectInFlight_.load()) {
       int64_t nowMs =
         std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch())

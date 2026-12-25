@@ -118,6 +118,11 @@ struct SafepointPoolTestAccess {
   static Slot RunToCompletion(VM &vm, size_t codeIndex, Object *moduleObject, const std::vector<Slot> &args) {
     return vm.RunFunctionToCompletion(codeIndex, moduleObject, nullptr, args);
   }
+
+  // Quorum handoffs raised by a pool participant, cumulative over the VM's
+  // lifetime: Run() rebuilds the scheduler on every call, so the per-run
+  // barrier state is gone once Run() has returned.
+  static long long PoolHandoffs(VM &vm) { return vm.poolHandoffCount_.load(std::memory_order_relaxed); }
 };
 }  // namespace vm
 }  // namespace lang
@@ -388,6 +393,96 @@ gOut.append(Spin(1000))
   std::printf("  PASS: %s lazy promotion (ceiling=%d)\n", label, ceiling);
 }
 
+// Probe: a pool arrival completes the GC safepoint quorum while the only
+// executor sits in a registered native wait. The wait-point protocol counts
+// that executor as arrived-equivalent, so no parked executor exists to claim
+// the quorum handoff: the pool member must sleep until the executor's wait
+// ends, and the executor then arrives and runs the round. A member that
+// stayed awake on the handoff flag looped with the scheduler lock held, the
+// executor lost the mutex at the end of its wait, and the barrier held
+// forever; the sysmon's GC nudge queued on the same lock, so the watchdog
+// stayed silent as well.
+//
+// The executor's wait is the registered-wait form of the main-stall
+// simulation knob (native_wait.h): a one-shot at the first drive-loop top of
+// the process whose settings are read once, so main() arms the knob and
+// this probe runs before every other probe. The watcher thread turns a
+// wedged barrier into a FAIL instead of a hung suite.
+//
+// Host contract (same as the churn probes): the pool thread stops issuing
+// calls well before the executor's wait ends, so no call is in flight when
+// Run() returns.
+static void TestPoolHandoffWithExecutorInNativeWait() {
+  SetEnvVar("AL_CO_MAXPROCS", "1");
+  // The callback reads no module global: the executor stalls before the
+  // module body has run its first store, and a global read would throw.
+  // The module body only keeps Run() busy past the pool thread's release.
+  std::string source = R"AL(
+function PoolAlloc(i) {
+    return [i, %"a{i}"].len
+}
+
+k = 0
+while k < 400000 {
+    k = k + 1
+}
+)AL";
+  CompiledProgram prog(source.c_str());
+  VM vm(std::vector<Code>(prog.codes().begin(), prog.codes().end()), "<safepoint-pool-ut>");
+  size_t cbIdx = SafepointPoolTestAccess::FindCodeIndex(vm, "PoolAlloc");
+  assert(cbIdx != static_cast<size_t>(-1));
+
+  constexpr int kExecutorStallMs = 1000;
+  constexpr int kPoolWindowMs = 600;
+  std::atomic<bool> stop{false};
+  std::atomic<bool> probeDone{false};
+  std::atomic<int> callbacksDone{0};
+  std::thread pooler([&]() {
+    SafepointPoolTestAccess::EnsurePoolExec(vm);
+    const auto started = std::chrono::steady_clock::now();
+    while (!stop.load(std::memory_order_acquire) && !SafepointPoolTestAccess::RunReady(vm)) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    Object *mod = SafepointPoolTestAccess::EntryModuleObject(vm);
+    assert(mod != nullptr && "entry module object not available");
+    int64_t i = 0;
+    while (!stop.load(std::memory_order_acquire) &&
+           std::chrono::steady_clock::now() - started < std::chrono::milliseconds(kPoolWindowMs)) {
+      // Every call allocates a list and a string; with AL_GC_THRESHOLD=1 the
+      // first allocation requests a round, and a later cadence check arrives
+      // at the barrier with the executor already counted through its
+      // registered wait - the arrival completes the quorum.
+      Slot r = SafepointPoolTestAccess::CallPool(vm, cbIdx, mod, {Slot::Int(i)});
+      assert(r.Type() == SlotInt && r.GetInt() == 2);
+      ++i;
+      callbacksDone.fetch_add(1, std::memory_order_relaxed);
+      std::this_thread::sleep_for(std::chrono::microseconds(250));
+    }
+  });
+  std::thread watcher([&]() {
+    for (int waitedMs = 0; waitedMs < 15000 && !probeDone.load(std::memory_order_acquire); waitedMs += 10) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    if (!probeDone.load(std::memory_order_acquire)) {
+      std::fprintf(stderr, "FAIL: pool quorum handoff wedged the GC barrier (handoffs %lld, callbacks %d)\n",
+                   SafepointPoolTestAccess::PoolHandoffs(vm), callbacksDone.load(std::memory_order_relaxed));
+      std::fflush(stderr);
+      assert(false && "pool quorum handoff wedged the GC barrier");
+    }
+  });
+
+  vm.Run();
+  stop.store(true, std::memory_order_release);
+  pooler.join();
+  probeDone.store(true, std::memory_order_release);
+  watcher.join();
+  const long long handoffs = SafepointPoolTestAccess::PoolHandoffs(vm);
+  assert(callbacksDone.load(std::memory_order_relaxed) > 0 && "pool callbacks made progress");
+  assert(handoffs >= 1 && "the pool arrival never completed the quorum");
+  std::printf("  PASS: pool quorum handoff with the executor in a registered wait (handoffs %lld, callbacks %d)\n",
+              handoffs, callbacksDone.load(std::memory_order_relaxed));
+}
+
 int main() {
   // Must precede any VM/GcCollector construction: the collector reads its
   // threshold once at singleton init, and MnConfigure (inside Run()) reads
@@ -398,7 +493,16 @@ int main() {
   // spawn-less, and the lazy default would leave them single-executor.
   SetEnvVar("AL_CO_MN", "2");
   SetEnvVar("AL_CO_MAXPROCS", "4");
+  // The main-stall knob is read once, at the first drive-loop top of the
+  // process: arm it before any probe runs so the registered-wait handoff
+  // probe owns the one-shot stall.
+  SetEnvVar("AL_VM_MAIN_STALL_SIM_MS", "1000");
+  SetEnvVar("AL_VM_MAIN_STALL_SIM_WAIT", "1");
 
+  std::printf("TestPoolHandoffWithExecutorInNativeWait ...\n");
+  TestPoolHandoffWithExecutorInNativeWait();
+  SetEnvVar("AL_VM_MAIN_STALL_SIM_MS", "0");
+  SetEnvVar("AL_VM_MAIN_STALL_SIM_WAIT", "0");
   std::printf("TestLazyPromotion ...\n");
   LazyPromotionProbe("lazy(ceiling=4)", 4);
   std::printf("TestFreshExecCallReturns ...\n");

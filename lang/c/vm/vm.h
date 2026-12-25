@@ -1333,6 +1333,12 @@ class VM {
   // stop-the-world collections, and timestamp of the last completed one.
   static constexpr int64_t kMinGcIntervalMs = 100;
   std::atomic<int64_t> lastGcCompletedMs_{0};
+  // Quorum handoffs raised by a pool participant (its arrival, or a member's
+  // leave, completed the GC safepoint quorum). Diagnostic counter, cumulative
+  // over the VM's lifetime because Run() rebuilds the scheduler on every
+  // call: the watchdog dump prints it and a guard asserts the handoff path
+  // ran. Incremented under the scheduler lock.
+  std::atomic<int64_t> poolHandoffCount_{0};
   // Deferred unobserved-fault record (parallel runtime): a faulted coroutine
   // whose handle nobody observed at completion. Reported at Run() end.
   std::atomic<bool> unobservedFault_{false};

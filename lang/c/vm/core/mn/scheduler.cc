@@ -605,9 +605,16 @@ void VM::SignalAllWorkersPreempt() {
   // reach their cadence check sooner. Both sched_->mu_ and poolExecMutex_
   // are taken alone and released before the next acquisition - no nesting,
   // no ordering constraint against other lock users.
+  //
+  // The caller is the sysmon thread, and both locks are taken with try_lock:
+  // a thread that monopolizes sched_->mu_ would otherwise park the sysmon on
+  // it as well, and the hang-abort checks that run on the same loop - the
+  // last reporter for exactly that shape - would never run again. A missed
+  // pass only delays the flags: the GC nudge re-arms every 20 ms and the
+  // stall escalation every hang check.
   execCtx_->asyncPreempt_.store(1, std::memory_order_relaxed);
-  if (sched_ != nullptr) {
-    std::lock_guard<std::mutex> lock(sched_->mu_);
+  if (sched_ != nullptr && sched_->mu_.try_lock()) {
+    std::lock_guard<std::mutex> lock(sched_->mu_, std::adopt_lock);
     for (VMExec *e : sched_->execs_) {
       e->asyncPreempt_.store(1, std::memory_order_relaxed);
     }
@@ -615,8 +622,8 @@ void VM::SignalAllWorkersPreempt() {
       e->asyncPreempt_.store(1, std::memory_order_relaxed);
     }
   }
-  {
-    std::lock_guard<std::mutex> lock(poolExecMutex_);
+  if (poolExecMutex_.try_lock()) {
+    std::lock_guard<std::mutex> lock(poolExecMutex_, std::adopt_lock);
     for (VMExec *e : poolExecs_) {
       e->asyncPreempt_.store(1, std::memory_order_relaxed);
     }
@@ -1782,6 +1789,7 @@ void VM::MnEnterSafepointIfRequested() {
       // parked at the barrier wait below or about to enter it - the
       // predicate-form wait cannot miss the handoff.
       sched_->quorumReached_ = true;
+      poolHandoffCount_.fetch_add(1, std::memory_order_relaxed);
       lock.unlock();
       sched_->gcCv_.notify_all();
       lock.lock();
@@ -1795,6 +1803,18 @@ void VM::MnEnterSafepointIfRequested() {
     // every other thread (observed as a permanent barrier with
     // safepointCount_ stuck below the quorum).
     //
+    // The handoff term is for EXECUTORS only. quorumReached_ is the wake-up
+    // of the executor that must claim the collection; a pool member has
+    // nothing to do on it, and the member whose arrival completed the quorum
+    // raises the flag right before its own wait - waking on the flag, its
+    // wait returned at once and it looped (decrement, re-arrive, raise the
+    // flag again) with the scheduler lock held for all but the notify gap.
+    // The executor then lost the mutex race against that loop and never
+    // claimed, and every thread that next needed the lock (a member arriving
+    // or joining, the sysmon's GC nudge) queued behind it: a permanent
+    // barrier. Pool members therefore sleep until the round completes or the
+    // scheduler shuts down.
+    //
     // BOUNDED: wait_for, not wait. The quorum test is an exact `==` on a
     // count that legitimately fluctuates - a waiter's spurious wake runs the
     // owed decrement (below) and transiently dips the count, so the last
@@ -1803,8 +1823,13 @@ void VM::MnEnterSafepointIfRequested() {
     // waiters asleep, nobody re-increments). A timed-out waiter falls through
     // to the decrement/re-arrive flow, which re-counts and re-tests the
     // quorum - a lost quorum self-heals within one timeout.
-    sched_->gcCv_.wait_for(lock, std::chrono::milliseconds(250),
-                           [this] { return !sched_->gcRequested_ || sched_->quorumReached_ || sched_->shutdown_; });
+    if (isPool) {
+      sched_->gcCv_.wait_for(lock, std::chrono::milliseconds(250),
+                             [this] { return !sched_->gcRequested_ || sched_->shutdown_; });
+    } else {
+      sched_->gcCv_.wait_for(lock, std::chrono::milliseconds(250),
+                             [this] { return !sched_->gcRequested_ || sched_->quorumReached_ || sched_->shutdown_; });
+    }
     if (isPool) {
       --sched_->poolArrived_;
     } else {
@@ -1864,6 +1889,7 @@ void VM::PoolQuorumLeave() {
   if (!sched_->collecting_ && sched_->gcRequested_ && !sched_->quorumReached_ &&
       sched_->safepointCount_ == sched_->totalWorkers_ && sched_->poolArrived_ == sched_->poolMembers_) {
     sched_->quorumReached_ = true;
+    poolHandoffCount_.fetch_add(1, std::memory_order_relaxed);
     sched_->gcCv_.notify_all();
   }
 }
