@@ -28,6 +28,11 @@ Single-Worker、Stress 轮全绿——"fail in one round, pass in another" 翻�
 - 2026-12-24，树 `4c0e6b3ef` 全量轮：同一守卫仅 Forced-Parallel 轮判负（第二次出现，翻转
   轮次不同）。同轮 `tests/coroutine/test_co_yieldpark_wedge.al` 仅 Stress 轮判负（计时器闭包
   第 15 轮记录为空，与此前 Stress 翻转画像一致）。
+- 2026-12-25，树 `a46b1f375` 发布验证轮（计划任务交互令牌）：`tests/http/
+  test_http_post_streaming_stale_wake_reuse.al` 仅 Forced-Parallel 轮判负，其余轮全绿——
+  同族单次翻转；-Test 聚焦重跑全绿。注意本轮套件运行于 UAC 过滤令牌（见 #572），安全沙箱
+  守卫的同轮判负由令牌能力解释，与本族无关；http 守卫的翻转无令牌相关机制，维持调度翻转
+  画像。
 - 本单继续作为 Windows 模式轮翻转观察项收集这类单次翻转；连续同轮次复现时另立专单。
 
 具体断言现场在两轮日志的测试段，修复时先取（候选方向：Windows 强并行下 select 等待器
