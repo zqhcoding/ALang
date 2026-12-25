@@ -55,3 +55,25 @@ AL_CO_SCHED_STRESS=on AL_CO_MN=2 output/bin/al tests/coroutine/test_co_socket_cl
 主轮再次 5 连败判负（第 79 行同一断言），其余三个模式轮全绿。套件外直跑 5 次全过（主机
 空闲），负载相关画像不变。本轮宿主另有两个遗留轮询进程（此前会话的挂死残留，约一个核心的
 12%）作为背景负载。
+
+## 升级取证（2026-12-25，a46b1f375 发布验证轮——失败形态更新为瞬时 void）
+
+发布打包验证轮（Linux x86_64 全量）在 Forced-Parallel 与 Stress 轮判负同一断言。套件外
+定点测量：`AL_CO_MN=2` 循环直跑守卫 30 次，19 次失败（约 63%，显著高于此前画像）。
+
+插桩副本（守卫的等价拷贝，catch 分支记录异常类型/文案/耗时，dist 下临时探针，不入库）产出
+决定性分类：
+
+- 失败形态**全部是 tcpConnect 无异常瞬时返回 void**，不是抛异常。5 次重试全为 void 时守卫
+  判负。异常分支（`ConnectionError` 等）记录数为零。
+- void 返回的耗时约 0.2ms（0.0002s 量级），远小于 2.0s connect 超时预算——不是超时路径，
+  是 connect 的 park 边界**未真正挂起即返回**。
+- 失败成簇：连续数轮全 5 次失败后自行恢复（观测簇 r=61-63、r=71-72、r=1），簇间数百轮零失败；
+  10 次插桩直跑 3 次失败，其余全绿。
+- mac（arm64，同一树 a46b1f375）同模式对照 10 次直跑全部通过——失败不跨平台。
+
+代码面上，`SocketTcpConnect` 的 park 之后无条件 `return api->MakeVoid(api)`（modules/socket/
+socket_adapter.cc 尾部）：park 拒绝或未完成挂起时该出口即瞬时 void，与"watcher 摘除与唤醒竞争"
+的原方向一致，且把嫌疑收敛到 FP 模式下 park 边界的拒绝/误返回。下一步按
+`docs/agents/co_mn_debugging.md` 在 Linux 主机对 SocketPark 的拒绝分支与 FP 唤醒链插桩
+（记录 resumed 标志与 park 拒绝原因），定位簇状瞬态的调度交错点。
