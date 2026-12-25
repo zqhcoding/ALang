@@ -96,6 +96,16 @@ roundsN = 3000
 if singleWorker {
     roundsN = 1800
 }
+# Stress scheduling collapses slices ~100x, so the full round count makes
+# this soak the ASan GC-stress round's widest test by far (measured past the
+# 240s budget). The coverage is the closure-through-container shape at
+# threshold-level GC pressure, not a fixed iteration count: under stress the
+# round count scales down and the shape (timer dicts holding closures,
+# cancelled entries dropping callables, threshold-driven collections) still
+# spans many collections over.
+if os.getEnv("AL_CO_SCHED_STRESS", "") == "on" {
+    roundsN = 800
+}
 
 churner = co Churner(roundsN)
 

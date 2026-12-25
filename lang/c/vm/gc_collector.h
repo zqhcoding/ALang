@@ -771,14 +771,19 @@ class GcCollector {
   // SnapshotTempRoots(); all ALang-executing threads are parked at the barrier
   // while the collection runs, so the snapshot is stable for the whole round.
   void AddTempRoot(GcHeader *h) {
-    // rc and cycle modes: pin every rooted object (balanced pair with
-    // RemoveTempRoot). A temp-rooted half-built container may safepoint
-    // (sorted() key comparator, nested callbacks) - without the pin the
-    // barrier prune would treat its birth-pin-only newborn as abandoned and
-    // destroy it under the still-running creator. FULL mode is unchanged:
-    // there the registry is a mark-root snapshot and marked=true already
-    // covers newborns.
-    if (GcCollectorMode() != GcMode::kFull && h != nullptr) {
+    // Pin every rooted object in every mode (balanced pair with
+    // RemoveTempRoot): the guard's unit is what keeps the object alive while
+    // the creating code still holds no other reference to it. FULL mode used
+    // to rely on marked=true alone, but the RC eager-free path (a decrement
+    // to zero) destroys immediately without consulting marks: a handler
+    // whose own tail unref consumed the last real unit while the guard
+    // lived (map/filter's snapshot list) freed the object under the
+    // registration, and the next mark walk read the dead header from this
+    // registry (use-after-poison at MarkPush). A temp-rooted half-built
+    // container may safepoint (sorted() key comparator, nested callbacks) -
+    // without the pin the barrier prune would treat its birth-pin-only
+    // newborn as abandoned and destroy it under the still-running creator.
+    if (h != nullptr) {
       GcRef(h);
     }
     std::lock_guard<std::mutex> lock(tempRootsMutex_);
@@ -815,20 +820,25 @@ class GcCollector {
   uint64_t rcDeathEmitted_{0};  // EmitStatsTrace only (register mutex held)
   void NoteRcDeath() { rcDeathCount_.fetch_add(1, std::memory_order_relaxed); }
   void RemoveTempRoot(GcHeader *h) {
-    if (GcCollectorMode() != GcMode::kFull && h != nullptr) {
-      // No-candidate: dropping the collector's own pin is bookkeeping, not a
-      // mutator decrement. The unref may drive rc to zero (an abandoned
-      // newborn whose birth pin the first-ref ticket already released) - the
-      // destroy then runs on the thread removing the root, which is the
-      // normal RC path.
-      GcUnrefNoCandidate(h);
-    }
-    std::lock_guard<std::mutex> lock(tempRootsMutex_);
-    for (size_t i = tempRoots_.size(); i > 0; --i) {
-      if (tempRoots_[i - 1] == h) {
-        tempRoots_.erase(tempRoots_.begin() + (i - 1));
-        return;
+    // Drop the registry entry BEFORE releasing the pin: the unref may drive
+    // rc to zero (an abandoned newborn whose birth pin the first-ref ticket
+    // already released) and destroy the object on this thread - the normal
+    // RC path, and no mark walk can be reading the registry concurrently
+    // (rounds run only with every ALang-executing thread parked at the
+    // barrier, and this thread is executing).
+    {
+      std::lock_guard<std::mutex> lock(tempRootsMutex_);
+      for (size_t i = tempRoots_.size(); i > 0; --i) {
+        if (tempRoots_[i - 1] == h) {
+          tempRoots_.erase(tempRoots_.begin() + (i - 1));
+          break;
+        }
       }
+    }
+    if (h != nullptr) {
+      // No-candidate: dropping the collector's own pin is bookkeeping, not a
+      // mutator decrement.
+      GcUnrefNoCandidate(h);
     }
   }
 

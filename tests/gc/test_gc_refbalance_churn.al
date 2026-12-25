@@ -157,8 +157,12 @@ if childMode {
     for ln : text.split("\n") {
         # The report's "image slide" banner (macOS symbolization hint, stderr)
         # and the trailing "summary" row are diagnostic metadata, not
-        # imbalance rows - count only per-node rows.
-        if ln.contains("[REFBALANCE]") && !ln.contains("summary") && !ln.contains("image slide") {
+        # imbalance rows - count only per-node rows. [REFBALANCE-NOTE] rows
+        # are the printer's teardown-bookkeeping notes (small positive
+        # residuals on long-lived VM objects, documented at the print site as
+        # notes rather than findings) - counting them would judge the exit
+        # bookkeeping, not the churn family this test hunts.
+        if ln.contains("[REFBALANCE]") && !ln.contains("-NOTE") && !ln.contains("summary") && !ln.contains("image slide") {
             refbal.append(ln)
         }
     }

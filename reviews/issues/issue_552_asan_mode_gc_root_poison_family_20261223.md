@@ -3,7 +3,8 @@
 - **分类**: VM GC（ASan 敏感度暴露的既有缺陷家族；非本轮改动引入）
 - **风险**: 中（ASan 构建必现中止；Release 构建不受影响，Release 套件全绿）
 - **日期**: 2026-12-23
-- **状态**: open（开发方 A/B 取证立案；未修复）
+- **状态**: tofix（2026-12-25 开发方修复完成，待审计方验收；三面根因与修复记录见
+  `reviews/issues/tofix_issue_552.md`）
 
 ## 现象（全部实测，2026-12-22，macOS arm64 ASan 构建）
 
@@ -52,3 +53,32 @@ bash build.sh -A
 export AL_GC_MODE=full; output/bin/al tests/gc/test_gc_refbalance_churn.al   # 中止
 AL_CO_MN=0 output/bin/al tests/coroutine/test_co_shutdown_result_wedge.al                          # 中止
 ```
+
+## 根因与修复（2026-12-25，三面各自定位）
+
+1. **MarkPush 读毒化家族（5 例，full 轮）**：FULL 模式的临时根登记是"无 pin 的 mark 根
+   快照"——marked=true 只覆盖 sweep，而 RC 急释路径（减到 0 即析构+释放）不读 mark。
+   list.map/filter 的快照列表在守卫存续期内被处理尾部的 `GcUnref(snapList)` 减到 0
+   （出生 pin 已被 first-ref 机制释放、FULL 模式守卫无 pin），对象在登记存活时死亡，
+   下一轮 mark 从登记簿读死头即 use-after-poison。取证链：临时根来源打点（崩溃轮首个
+   临时根即死头）→ `AL_TEMPROOT_FREEWATCH` 在 FreeObject 抓到释放现场
+   （HandleListMethod→GcUnref，type=1 List）。修复=临时根在所有模式 pin（登记即
+   GcRef、移除即 GcUnrefNoCandidate，先摘条目再释放）。
+2. **MN=0 wedge 容器溢出**：退出排空循环对 `RunCoroSlice(other)` 之后的 DONE 帧
+   按**切片前的索引**做 `readyQueue_[ri] = back()` swap-remove，而切片内嵌套驱动
+   （观察者的 h.result）会弹出条目使索引越过收缩后的 size（ASan container-overflow；
+   release 是静默丢 pop——完成帧留在队列、队尾条目被覆盖）。且 FinishCoro 的等待者
+   唤醒会把帧追加到队尾，swap-assign 会覆盖新入队条目。修复=drive.cc 六处清理循环
+   统一改按身份 erase（嵌套清理已摘除的帧找不到即跳过）。
+3. **GC-stress closure_churn 超时**：吞吐问题非活锁——ASan+stress 下用例完成但
+   272 秒（工作负载对轮数是平方复杂度：_timers 全表扫描每轮）。stress 下收缩轮数
+   （3000→800，先例为 test_co_safepoint_wait_point_survives 的按轮型收缩），完整
+   套件环境实测 19 秒。
+
+## 验证
+
+- 修复前复现：refbalance_churn 3/3 中止、wedge 5/5 中止、closure_churn 3/3 超时。
+- 修复后（macOS ASan 构建）：`--only gc --fresh` 六轮 91/91 全绿（含 full-forensics
+  与 GC-stress 轮）；wedge 直跑 5/5 干净；closure_churn 完整套件环境 19 秒。
+- release 构建 `--only gc,coroutine --fresh` 七轮全绿（285×3、194、91×3），身份
+  erase 与 pin 无 release 回归。

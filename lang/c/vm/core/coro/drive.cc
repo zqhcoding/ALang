@@ -24,12 +24,31 @@
 #include "vm/core/coro/coro_internal.h"
 #include "vm/native_wait.h"
 
+#include <algorithm>
 #include <chrono>
 #include <mutex>
 #include <vector>
 
 namespace lang {
 namespace vm {
+
+namespace {
+// Identity-based removal from readyQueue_ for the index-driven cleanup loops.
+// FinishCoro's wake path enqueues result waiters at the end of the queue, and
+// a nested drive inside a slice can pop entries, so the loop's index may point
+// past a shifted or shrunk queue: a swap-assign would clobber the entry that
+// moved into ri (container-overflow under ASan when the index landed past a
+// shrunk size; a silently lost pop in release). Erasing by identity keeps the
+// scan correct - the replacement element shifts into ri, matching the
+// swap-remove traversal - and a frame whose entry a nested cleanup already
+// took is simply not found.
+void EraseReadyQueueEntry(std::vector<HeapFrame *> &queue, HeapFrame *hf) {
+  auto it = std::find(queue.begin(), queue.end(), hf);
+  if (it != queue.end()) {
+    queue.erase(it);
+  }
+}
+}  // namespace
 
 // Starvation guard (RunAndBlock): minimum spacing between non-blocking stdin
 // polls while coroutine activity is continuous and a reader waits. Generous
@@ -594,8 +613,7 @@ Slot VM::IntrinsicWaitAny(const SlotArgsView &args) {
         // worker pop path already finished is a no-op here), then drop the
         // stale queue entry.
         FinishCoro(other);
-        readyQueue_[ri] = readyQueue_.back();
-        readyQueue_.pop_back();
+        EraseReadyQueueEntry(readyQueue_, other);
         continue;
       }
       // A mid-park-teardown frame (stack still live in the parking
@@ -1067,8 +1085,7 @@ depthCapResolved:
         auto *remaining = readyQueue_[ri];
         if (remaining->state == CORO_DONE) {
           FinishCoro(remaining);
-          readyQueue_[ri] = readyQueue_.back();
-          readyQueue_.pop_back();
+          EraseReadyQueueEntry(readyQueue_, remaining);
         } else {
           ++ri;
         }
@@ -1154,8 +1171,7 @@ depthCapResolved:
           // FinishCoro is idempotent, so a frame the worker pop path or an
           // assist drive already finished is a no-op here.
           FinishCoro(other);
-          readyQueue_[ri] = readyQueue_.back();
-          readyQueue_.pop_back();
+          EraseReadyQueueEntry(readyQueue_, other);
         } else {
           ++ri;
         }
@@ -1508,8 +1524,7 @@ depthCapResolved:
         }
         if (other->state == CORO_DONE) {
           FinishCoro(other);
-          readyQueue_[ri] = readyQueue_.back();
-          readyQueue_.pop_back();
+          EraseReadyQueueEntry(readyQueue_, other);
           progress = true;
           continue;
         }
@@ -1523,8 +1538,10 @@ depthCapResolved:
         RunCoroSlice(other, StressSliceSize());
         if (other->state == CORO_DONE) {
           FinishCoro(other);
-          readyQueue_[ri] = readyQueue_.back();
-          readyQueue_.pop_back();
+          // The slice ran nested drives (an h.result observer): readyQueue_
+          // may have shrunk or shifted under this loop's index - remove by
+          // identity, never by the stale index.
+          EraseReadyQueueEntry(readyQueue_, other);
         } else {
           ++ri;
         }
@@ -1540,8 +1557,7 @@ depthCapResolved:
     if (remaining->state == CORO_DONE) {
       // Unified DONE bookkeeping (same contract as the round-robin sweep).
       FinishCoro(remaining);
-      readyQueue_[ri] = readyQueue_.back();
-      readyQueue_.pop_back();
+      EraseReadyQueueEntry(readyQueue_, remaining);
     } else {
       ++ri;
     }
