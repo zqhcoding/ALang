@@ -2307,3 +2307,28 @@ shutdown-order guard passes with the binary-mode append and the CRLF
 normalization both in place; the event-escape guard and the strftime
 multibyte guard pass on both hosts; no forced-parallel crash and no
 mode-round flip recurred in this round.
+
+## Session Rounds: Reflection, Barrier, ASan Family (2026-12-25)
+
+**Date:** 2026-12-25 | **Binary:** output/bin/al (macOS arm64 clang 21 Release
+and ASan builds) | **Head:** a107f6fe8 plus the Linux evidence at b23a970e5
+
+Focused verification rounds for the four tickets resolved this session
+(reflection method surface 570, SPEC fixture runner 571, safepoint barrier
+566, ASan mode-round family 552):
+
+| Gate | Result |
+|---|---|
+| macOS release, `--only class,module,coroutine,functions` | 1371 tests green (three rounds) |
+| macOS release, `--only class/cross_module_import --spec` | 48/48 and SPEC 473/473 (two rounds) |
+| macOS release, `--only coroutine,gc,watchdog,eventloop` | 7 rounds green: 293x3, 195, 91, plus two smaller rounds |
+| macOS release, `--only gc,coroutine --fresh` | 7 rounds green: 285x3, 194, 91x3 |
+| macOS ASan, `--only gc --fresh` | 6 rounds green: 91x6 (main, single-worker, forced-parallel, GC stress, cycle, full-forensics) |
+| Linux, barrier-fix UT (symbolized) | gdb-monitored 80/80 (baseline 3 hangs/60 unfixed); plain 150/150 (baseline 6/150 unfixed); scheduler-only revert makes the deterministic guard fail |
+
+The ASan mode rounds are usable as acceptance gates again: the
+full-forensics and GC-stress rounds complete with zero ASan reports after
+the temp-root pin and the identity-based queue removal. The Linux host
+verification for the ASan-family fixes rides the next full platform
+rounds; the safepoint-barrier Linux evidence is recorded above and in the
+ticket records.
