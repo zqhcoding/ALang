@@ -2865,6 +2865,17 @@ class VM {
   bool FindObjectAttr(Object *obj, const char *attrName, Slot &out);
   void SetObjectAttr(Object *obj, const char *attrName, const Slot &val);
   bool DelObjectAttr(Object *obj, const char *attrName);
+  // The class method surface behind an attribute read: the name resolves to
+  // a method of the object's class through the flat method table (own
+  // entries, compile-merged same-module inherited entries and the
+  // runtime-linked cross-module inherited entries). The dot read, hasattr
+  // and getattr answer from this one predicate so reflection agrees with
+  // access for inherited methods whichever module declares the base class;
+  // FindClassMethodValue hands out the unbound function value bound to the
+  // method's defining class module. Callers hold the container guard (the
+  // method table is runtime-linked under it).
+  bool IsClassMethod(Object *obj, uint32_t methodId);
+  bool FindClassMethodValue(Object *obj, uint32_t methodId, Slot &out);
   // Forensic access for non-VM call sites (the slab dead-object bust runs on
   // SlabAllocator): the calling thread's executor state, null when the thread
   // never ran a slice (pool workers before first dispatch).

@@ -3385,6 +3385,26 @@ Slot VM::IntrSeq(size_t argsSize, size_t posCount, size_t kwPairCount, const Slo
           }
           namesData->elements.push_back(Slot::InternedString(stringPool_.Intern(name)));
         }
+        // Method surface: runtime-linked inherited methods resolve through
+        // the flat method table (same-module methods are cloned into the
+        // instance slots at construction and were enumerated above). Entries
+        // already visible in the attrs hash are skipped, and external
+        // enumeration keeps stripping `_` private names - the same rule the
+        // attribute read applies.
+        if (o->classCodeIndex > 0 && o->classCodeIndex < codes_.size()) {
+          ContainerGuard containerGuard(*this);
+          const auto &flatMethods = codes_[o->classCodeIndex].methodTableFlat;
+          for (auto mit = flatMethods.begin(); mit != flatMethods.end(); ++mit) {
+            const std::string &methodName = NameFromId(mit.Key());
+            if (hidePrivate && !methodName.empty() && methodName[0] == '_') {
+              continue;
+            }
+            if (o->attrs.Find(mit.Key()) != nullptr) {
+              continue;
+            }
+            namesData->elements.push_back(Slot::InternedString(stringPool_.Intern(methodName)));
+          }
+        }
       }
       resultSlot = Slot::MakeObject(namesObj);
       GcUnref(reinterpret_cast<GcHeader *>(namesObj));
@@ -3429,6 +3449,29 @@ Slot VM::IntrSeq(size_t argsSize, size_t posCount, size_t kwPairCount, const Slo
           // slot's unit releases with this local.
           Slot entryVal = WeakAttrOn(o, it.Key()) ? WeakAttrUnwrap(it.Value()) : it.Value();
           dictData->entries.Insert(Slot::InternedString(stringPool_.Intern(name)), entryVal);
+        }
+        // Method surface: runtime-linked inherited methods resolve through
+        // the flat method table (same-module methods are cloned into the
+        // instance slots at construction and were enumerated above) and
+        // snapshot as the unbound function value the dot read hands out.
+        // Entries already visible in the attrs hash are skipped, and
+        // external enumeration keeps stripping `_` private names.
+        if (o->classCodeIndex > 0 && o->classCodeIndex < codes_.size()) {
+          ContainerGuard containerGuard(*this);
+          const auto &flatMethods = codes_[o->classCodeIndex].methodTableFlat;
+          for (auto mit = flatMethods.begin(); mit != flatMethods.end(); ++mit) {
+            const std::string &methodName = NameFromId(mit.Key());
+            if (hidePrivate && !methodName.empty() && methodName[0] == '_') {
+              continue;
+            }
+            if (o->attrs.Find(mit.Key()) != nullptr) {
+              continue;
+            }
+            Slot methodValue;
+            if (FindClassMethodValue(o, mit.Key(), methodValue)) {
+              dictData->entries.Insert(Slot::InternedString(stringPool_.Intern(methodName)), methodValue);
+            }
+          }
         }
       }
       resultSlot = Slot::MakeObject(dictObj);

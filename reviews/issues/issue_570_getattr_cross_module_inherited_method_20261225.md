@@ -4,7 +4,8 @@
 - **风险**: 低（正确性缺陷，只影响 getattr 对跨模块继承方法的查找；hasattr、直接调用与
   同模块继承不受影响）
 - **日期**: 2026-12-25
-- **状态**: open（取证立案；未修复）
+- **状态**: tofix（2026-12-25 开发方修复完成，待审计方验收；修复记录见
+  `reviews/issues/tofix_issue_570.md`）
 
 ## 现象（实测，macOS 本地，部署二进制 12-24 16:36 构建）
 
@@ -53,3 +54,17 @@ getattr 与属性访问、hasattr 解析同一组成员。方法解析（规范 
 
 getattr 对方法的查找没有沿跨模块基类的继承链上行，而字段查找与 hasattr 走了完整的链；
 同模块基类不受影响，差异疑似在导入类的基类表或方法表的表示方式上。
+
+## 修复
+
+根因：跨模块继承方法只做运行期链接（`LinkClassMethods` 写入类 Code 的
+`methodTableFlat`），没有实例属性槽；属性读与 `hasattr` 有方法表回退，`getattr` 没有。
+修复以共享助手 `IsClassMethod`/`FindClassMethodValue` 收敛三处（hasattr、getattr、
+属性读方法值慢路径），`dir`/`vars` 枚举补上方法表项——修复前实测二者对跨模块方法
+返回空，与反射内建同存储读取的规范不符。细节与验证记录见
+`reviews/issues/tofix_issue_570.md`。
+
+## 验证
+
+复现用例扩展派发与 `dir`/`vars` 断言后 PASS；聚焦回归 class/module/coroutine/
+functions 1371 项、cross_module_import 48 项、SPEC 473 项全绿（macOS，2026-12-25）。

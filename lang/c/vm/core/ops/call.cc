@@ -785,13 +785,39 @@ bool VM::HasObjectAttr(Object *obj, const char *attrName) {
   // answer from the same storage or reflection disagrees with access --
   // cross-module inherited methods are runtime-linked and never become
   // instance attribute slots.
-  if (obj->classCodeIndex > 0 && obj->classCodeIndex < codes_.size()) {
-    auto *mv = codes_[obj->classCodeIndex].methodTableFlat.Find(attrId);
-    if (mv != nullptr && *mv < codes_.size() && codes_[*mv].type == CodeFunction) {
-      return true;
-    }
+  if (IsClassMethod(obj, attrId)) {
+    return true;
   }
   return false;
+}
+
+bool VM::IsClassMethod(Object *obj, uint32_t methodId) {
+  if (obj == nullptr || obj->classCodeIndex == 0 || obj->classCodeIndex >= codes_.size()) {
+    return false;
+  }
+  auto *mv = codes_[obj->classCodeIndex].methodTableFlat.Find(methodId);
+  return mv != nullptr && *mv < codes_.size() && (codes_[*mv].type == CodeFunction || codes_[*mv].type == CodeGraph);
+}
+
+bool VM::FindClassMethodValue(Object *obj, uint32_t methodId, Slot &out) {
+  if (!IsClassMethod(obj, methodId)) {
+    return false;
+  }
+  size_t methodCodeIndex = *codes_[obj->classCodeIndex].methodTableFlat.Find(methodId);
+  size_t methodOwner = codes_[methodCodeIndex].parentClassCodeIndex;
+  Object *mModule = nullptr;
+  if (methodOwner != 0 && methodOwner < codes_.size() && codes_[methodOwner].type == CodeClass &&
+      codes_[methodOwner].definingModulePtr_ != 0) {
+    mModule = reinterpret_cast<Object *>(codes_[methodOwner].definingModulePtr_);
+  } else {
+    mModule = E().frame_->moduleObject;
+  }
+  auto *callable = new CallableExt();
+  callable->codeIndex = methodCodeIndex;
+  callable->module = mModule;
+  callable->upvalues = nullptr;
+  out = Slot::Function(callable);
+  return true;
 }
 
 bool VM::FindObjectAttr(Object *obj, const char *attrName, Slot &out) {
@@ -824,7 +850,13 @@ bool VM::FindObjectAttr(Object *obj, const char *attrName, Slot &out) {
     out = *slot;
     return true;
   }
-  return false;
+  // Method surface: own, compile-merged same-module inherited and
+  // runtime-linked cross-module inherited methods all resolve through the
+  // flat method table (cross-module methods never become instance attribute
+  // slots - no clone at construction). getattr must answer from the same
+  // surface the dot read and hasattr use, or reflection disagrees with
+  // access for an inherited method.
+  return FindClassMethodValue(obj, attrId, out);
 }
 
 void VM::SetObjectAttr(Object *obj, const char *attrName, const Slot &val) {

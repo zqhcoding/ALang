@@ -928,27 +928,19 @@ void VM::InstLoadAttr(ssize_t offset) {
   // Inherited method accessed as a value (e.g. `m = c.F`): cross-module
   // inherited methods have no slot in the instance attrs (no clone), so
   // resolve through the (link-extended) method table and hand out a closure
-  // bound to the method's defining class module. Slow path only: the fast
-  // path returns earlier whenever the attr slot holds a real value.
+  // bound to the method's defining class module - the same surface hasattr
+  // and getattr answer from. Slow path only: the fast path returns earlier
+  // whenever the attr slot holds a real value.
   {
     uint32_t methodId2 = InternName(attrName);
-    const auto &ownerClassCode = codes_[obj->classCodeIndex];
-    auto *mv = ownerClassCode.methodTableFlat.Find(methodId2);
-    if (mv != nullptr && *mv < codes_.size() && (codes_[*mv].type == CodeFunction || codes_[*mv].type == CodeGraph)) {
-      size_t methodOwner = codes_[*mv].parentClassCodeIndex;
-      Object *mModule = nullptr;
-      if (methodOwner != 0 && methodOwner < codes_.size() && codes_[methodOwner].type == CodeClass &&
-          codes_[methodOwner].definingModulePtr_ != 0) {
-        mModule = reinterpret_cast<Object *>(codes_[methodOwner].definingModulePtr_);
-      } else {
-        mModule = E().frame_->moduleObject;
-      }
-      auto *callable = new CallableExt();
-      callable->codeIndex = *mv;
-      callable->module = mModule;
-      callable->upvalues = nullptr;
-      Slot mSlot = Slot::Function(callable);
-      CurrentStack().Back() = mSlot;
+    Slot methodValue;
+    bool isMethod = false;
+    {
+      ContainerGuard containerGuard(*this);
+      isMethod = FindClassMethodValue(obj, methodId2, methodValue);
+    }
+    if (isMethod) {
+      CurrentStack().Back() = std::move(methodValue);
       LOG_D << "Loaded inherited method as value: " << attrName;
       return;
     }
