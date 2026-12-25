@@ -40,5 +40,8 @@ GC 安全点屏障的池到达交接存在自旋饿死：完成法定人数的�
   libplatform 互斥锁交棒下未显现，字段形态以 Linux glibc 为准）。
 - macOS 聚焦回归：`--only coroutine,gc,watchdog,eventloop` 七轮全绿（293/293 ×3、
   195/195、91/91 及其余两轮），覆盖安全点屏障、M:N 三模式与 GC 压力。
-- Linux：未修复基线挂死率实测（无 gdb 直跑 150 次 6 挂、gdb 随跑 60 次 3 挂，约
-  4–5%）；修复后验证轮（守卫检出力 + 修复后循环）在 Linux 主机网络恢复后补记。
+- Linux（修复后 tip `e97b8a70d` 的带符号 UT）：gdb 随跑 80/80 全 PASS（未修复基线
+  60 次 3 挂）、直跑 150/150 零挂死（未修复基线 150 次 6 挂）。
+- Linux 守卫检出力：仅回退 scheduler.cc（自旋回归、计数器保留）重建后，守卫探针
+  确定性判负（看门狗线程 15 秒触发 FAIL "pool quorum handoff wedged the GC
+  barrier"，退出码 134）——守卫对修复面有效。
