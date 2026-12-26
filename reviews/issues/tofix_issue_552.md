@@ -53,3 +53,28 @@
 - 取证过程证据（临时探针，已随修复撤除）：AL_ROOT_TRACE 崩溃轮首个临时根即死头
   （type=0/List）；AL_TEMPROOT_FREEWATCH 抓到 FreeObject 现场
   （HandleListMethod→GcUnref，登记仍含该头）。
+
+## 修正（2026-12-26，Windows 全量验证轮发现 ut/gc_pool 确定性崩溃）
+
+Windows 验证轮 ut/gc_pool 判负（fail-fast 0xC0000409），插桩定位到本修复引入的契约
+破坏：`RemoveTempRoot` 对"未登记的头"仍无条件 `GcUnrefNoCandidate`。修复前实现中
+FULL 模式 Add/Remove 都不触碰引用计数，双重 remove 天然是引用计数 no-op；本修复把
+pin 改成全模式配对后，未命中条目的 remove 仍放掉一次 pin——FULL 模式对象出生 rc=0
+（raw 契约，无出生 pin），Add/Remove 的配对本身会把"无其他引用的新生儿"计数 1→0
+释放，而双重 remove 再放掉一次，调用方后续使用即 use-after-free（mac 上潜伏——池
+freelist 复用不触发访问违例；Windows /GS + 堆 cookie 以 fail-fast 暴露）。运行时
+调用方总持有其他引用、且都配对调用，不受此影响；受影响面是 UT 的 raw 生命周期形态。
+
+修正两处：
+
+- `gc_collector.h` `RemoveTempRoot`：登记条目未命中（erased==false）时跳过
+  unref——unref 只平衡本次登记的 pin；"remove 非 root 是 no-op"契约恢复。
+- `tests/ut/gc_pool/test_gc_pool_lifecycle.cc` `TestTempRoots`：登记窗口按运行时
+  的真实形态持有调用方引用（登记 pin 是一对引用，remove 会回收"仅被 pin 持有的
+  新生儿"是设计内行为），并新增结尾的调用方引用释放；登记契约（快照次序、guard
+  配对、非 root no-op）照旧断言。
+
+验证：Windows 上重建 UT 语言运行库 archive 后 ut/gc_pool 八项测试全过
+（UT_EXIT=0）；mac 上修正前的该 UT 通过（UAF 潜伏不命中），修正后的语义以
+Windows 的确定性崩溃与修复后全过为准。聚焦回归（gc 类目 + 全部 UT）随平台验证轮
+补记。

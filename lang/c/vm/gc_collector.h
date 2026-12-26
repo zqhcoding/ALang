@@ -820,22 +820,31 @@ class GcCollector {
   uint64_t rcDeathEmitted_{0};  // EmitStatsTrace only (register mutex held)
   void NoteRcDeath() { rcDeathCount_.fetch_add(1, std::memory_order_relaxed); }
   void RemoveTempRoot(GcHeader *h) {
+    // A remove whose header is not registered is a no-op (the guard contract
+    // pinned by tests/ut/gc_pool): the unref below balances the pin that
+    // AddTempRoot took for THIS registration, so dropping it for a foreign
+    // remove would consume a reference the registry never holds - with the
+    // birth pin at the RC floor that destroys a live object and the caller's
+    // next use of the header is a use-after-free (observed as the Windows
+    // fail-fast 0xC0000409 in the gc_pool unit test).
     // Drop the registry entry BEFORE releasing the pin: the unref may drive
     // rc to zero (an abandoned newborn whose birth pin the first-ref ticket
     // already released) and destroy the object on this thread - the normal
     // RC path, and no mark walk can be reading the registry concurrently
     // (rounds run only with every ALang-executing thread parked at the
     // barrier, and this thread is executing).
+    bool erased = false;
     {
       std::lock_guard<std::mutex> lock(tempRootsMutex_);
       for (size_t i = tempRoots_.size(); i > 0; --i) {
         if (tempRoots_[i - 1] == h) {
           tempRoots_.erase(tempRoots_.begin() + (i - 1));
+          erased = true;
           break;
         }
       }
     }
-    if (h != nullptr) {
+    if (erased && h != nullptr) {
       // No-candidate: dropping the collector's own pin is bookkeeping, not a
       // mutator decrement.
       GcUnrefNoCandidate(h);

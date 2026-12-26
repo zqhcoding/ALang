@@ -226,6 +226,14 @@ void TestTempRoots() {
   auto &gc = GcCollector::instance();
   auto *h1 = GcNew<GcString>("root1");
   auto *h2 = GcNew<GcString>("root2");
+  // The registration pins one reference (Add/Remove balance); a FULL-mode
+  // object rests at rc 0, so the rooted window must hold a caller reference
+  // the way every runtime registration does - a remove reclaims an
+  // only-pinned newborn by design, and this test pins the registry
+  // contracts (ordering, guard pairing, the non-root no-op), not the
+  // reclamation of unpinned newborns.
+  GcRef(&h1->header);
+  GcRef(&h2->header);
 
   auto roots = [&gc]() { return gc.SnapshotTempRoots(); };
   assert(roots().empty());
@@ -248,6 +256,8 @@ void TestTempRoots() {
   assert(roots().size() == 1);
   gc.RemoveTempRoot(&h2->header);
   assert(roots().empty());
+  GcUnref(&h1->header);
+  GcUnref(&h2->header);
   printf("PASS: temp roots and guard\n");
 }
 
