@@ -293,11 +293,27 @@ bool LoadSandboxPolicy(const std::string &path, SandboxPolicy *out, std::string 
   if (ExtractKeyValue(text, "net", 0, text.size(), &s, &e) && text[s] == '"') {
     out->net = text.substr(s + 1, e - s - 2);
   }
-  if (out->net != "none" && out->net != "all") {
+  if (out->net != "none" && out->net != "loopback" && out->net != "all") {
     if (error != nullptr) {
       *error = "sandbox policy: unsupported net mode '" + out->net + "'";
     }
     return false;
+  }
+  if (ExtractKeyValue(text, "display", 0, text.size(), &s, &e)) {
+    std::string value = text.substr(s, e - s);
+    size_t first = value.find_first_not_of(" \t\r\n");
+    size_t last = value.find_last_not_of(" \t\r\n");
+    value = first == std::string::npos ? "" : value.substr(first, last - first + 1);
+    if (value == "true") {
+      out->display = true;
+    } else if (value == "false") {
+      out->display = false;
+    } else {
+      if (error != nullptr) {
+        *error = "sandbox policy: display must be true or false";
+      }
+      return false;
+    }
   }
   if (out->fsRead.empty() && out->fsWrite.empty()) {
     if (error != nullptr) {
@@ -329,6 +345,7 @@ std::string SandboxSummaryJson(const SandboxPolicy &policy, const std::string &b
   out += ",\"backend\":\"" + JsonEscape(backend) + "\"";
   out += ",\"version\":" + std::to_string(policy.version);
   out += ",\"net\":\"" + JsonEscape(policy.net) + "\"";
+  out += ",\"display\":" + std::string(policy.display ? "true" : "false");
   out += ",\"fsRead\":" + array(policy.fsRead);
   out += ",\"fsWrite\":" + array(policy.fsWrite);
   out += ",\"fsDeny\":" + array(policy.fsDeny);
@@ -414,6 +431,21 @@ bool ApplySandboxPolicy(const SandboxPolicy &policy, std::string *error) {
   for (const auto &p : policy.fsDeny) {
     profile += "(deny file-read* file-write* (subpath \"" + JsonEscape(p) + "\"))\n";
   }
+  // Terminal infrastructure: a terminal program the host runs in a pty enters
+  // raw mode through tcsetattr on the inherited tty descriptor, and a
+  // sandboxed process may allocate its own pty (terminal panels). Both belong
+  // to the verification contract, so the grants stay always-on and cover only
+  // the pty/tty device nodes.
+  profile += "(allow file-ioctl (tty))\n";
+  profile += "(allow file-write* (regex #\"^/dev/(ptmx|ptc|ttys[0-9]+|pty[a-z0-9]+|tty[ps]?[0-9]*|tty)$\"))\n";
+  if (!policy.display) {
+    // Without the display grant the window services stay unreachable: the
+    // explicit denies override the blanket mach-lookup allowance for exactly
+    // the WindowServer connection names, so a GUI program without the grant
+    // fails its window-server access instead of silently reaching it.
+    profile += "(deny mach-lookup (global-name \"com.apple.windowserver\"))\n";
+    profile += "(deny mach-lookup (global-name \"com.apple.windowserver.active\"))\n";
+  }
   if (policy.net == "all") {
     profile += "(allow network*)\n";
   } else {
@@ -425,6 +457,18 @@ bool ApplySandboxPolicy(const SandboxPolicy &policy, std::string *error) {
     // needs no file grant at all.
     profile += "(allow network-outbound (remote unix-socket))\n";
     profile += "(allow network-bind (local unix-socket))\n";
+    if (policy.net == "loopback") {
+      // Loopback-only networking: outbound connects and (bind+listen)
+      // servers on the loopback addresses. The SBPL ip filter only accepts
+      // "*"/"localhost"/IPv4 literals as the host, so IPv6 ::1 is not
+      // expressible here (documented platform limitation). Binding the
+      // wildcard address still succeeds under these rules - the kernel
+      // checks network-bind against the requested address - but inbound
+      // and outbound filters keep every reachable peer on the loopback.
+      profile += "(allow network-outbound (remote ip \"localhost:*\"))\n";
+      profile += "(allow network-bind (local ip \"localhost:*\"))\n";
+      profile += "(allow network-inbound (local ip \"localhost:*\"))\n";
+    }
   }
   char *errbuf = nullptr;
   int rc = sandbox_init(profile.c_str(), 0, &errbuf);
@@ -452,9 +496,21 @@ bool ApplySandboxPolicy(const SandboxPolicy &policy, std::string *error) {
     }
     return false;
   }
+  if (policy.net == "loopback") {
+    // Landlock's network rules are TCP-port based and cannot scope a rule
+    // to the loopback addresses, so loopback-only networking is not
+    // expressible in this backend. Fail closed instead of silently widening
+    // the grant to every address.
+    if (error != nullptr) {
+      *error =
+        "Linux Landlock backend cannot scope TCP rules to the loopback "
+        "addresses; run the workload inside a network namespace instead";
+    }
+    return false;
+  }
   if (policy.net != "none" && policy.net != "all") {
     if (error != nullptr) {
-      *error = "Linux Landlock backend only supports net=none or net=all";
+      *error = "sandbox policy: unsupported net mode '" + policy.net + "'";
     }
     return false;
   }
@@ -533,9 +589,44 @@ bool ApplySandboxPolicy(const SandboxPolicy &policy, std::string *error) {
     if (!addRule(p, rw)) {
       close(ruleset);
       if (error != nullptr) {
-        *error = "Landlock rule failed for write path '" + p + "'";
+        *error = "Landlock rule failed for read path '" + p + "'";
       }
       return false;
+    }
+  }
+  if (policy.display) {
+    // The display grant adds the display server's socket directory to the
+    // readable set (X11 or Wayland, whichever the environment configures).
+    // Without a configured display server the grant has no target and the
+    // policy fails closed instead of granting nothing silently.
+    const char *displayEnv = getenv("DISPLAY");
+    const char *waylandEnv = getenv("WAYLAND_DISPLAY");
+    const char *xdgRuntime = getenv("XDG_RUNTIME_DIR");
+    const bool hasX11 = displayEnv != nullptr && displayEnv[0] != '\0';
+    const bool hasWayland = waylandEnv != nullptr && waylandEnv[0] != '\0';
+    if (!hasX11 && !hasWayland) {
+      close(ruleset);
+      if (error != nullptr) {
+        *error = "Linux Landlock backend cannot express the display grant without a display server in the environment";
+      }
+      return false;
+    }
+    if (hasX11 && !addRule("/tmp/.X11-unix", ro)) {
+      close(ruleset);
+      if (error != nullptr) {
+        *error = "Landlock display rule failed for the X11 socket directory";
+      }
+      return false;
+    }
+    if (hasWayland) {
+      const char *waylandDir = (xdgRuntime != nullptr && xdgRuntime[0] != '\0') ? xdgRuntime : "/run/user";
+      if (!addRule(waylandDir, ro)) {
+        close(ruleset);
+        if (error != nullptr) {
+          *error = "Landlock display rule failed for the Wayland socket directory";
+        }
+        return false;
+      }
     }
   }
   if (prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0 ||

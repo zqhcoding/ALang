@@ -1026,6 +1026,13 @@ run_test_round() {
                 echo "    SKIP (POSIX-only): $ut_name"
                 continue
             fi
+            # sandbox_display drives the macOS Seatbelt display grant with an
+            # AppKit/CoreGraphics probe; the framework flags cannot link
+            # anywhere else.
+            if [ "$OS_TYPE" != "macos" ] && [ "$ut_name" = "sandbox_display" ]; then
+                echo "    SKIP (macOS-only): $ut_name"
+                continue
+            fi
             vm_dir="$PROJECT_ROOT/lang/c/vm"
             # Light extension: a UT dir may carry an extra_sources.txt with
             # project-root-relative .cc paths (one per line, '#' comments ok)

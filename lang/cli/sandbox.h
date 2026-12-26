@@ -14,6 +14,7 @@ struct SandboxPolicy {
   std::vector<std::string> fsDeny;
   std::vector<std::string> execAllow;
   std::string net{"none"};
+  bool display{false};
 };
 
 // Parse the versioned JSON policy file. Returns false with a diagnostic on

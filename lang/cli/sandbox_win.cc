@@ -165,6 +165,82 @@ const char *kGrantDeniedHint =
   " (this session's token cannot modify the ACL of a tree it does not own; "
   "run elevated - scheduled tasks: /RL HIGHEST - or move the checkout under a user-owned path)";
 
+// Grants (or revokes) the sandbox identity's ACE on a user object (a window
+// station or desktop). The absolute security descriptor is rebuilt from the
+// object's self-relative form, the trustee entry is merged in, and the DACL
+// is written back. Returns false when the entry cannot be written (the caller
+// fails closed).
+bool SetUserObjectTrustee(HANDLE object, PSID sid, DWORD accessMask, bool grant) {
+  DWORD needed = 0;
+  GetUserObjectSecurity(object, &needed, nullptr, 0, &needed);
+  if (needed == 0) {
+    return false;
+  }
+  std::vector<unsigned char> selfRelativeBuf(needed);
+  PSECURITY_DESCRIPTOR selfRelativeSd = reinterpret_cast<PSECURITY_DESCRIPTOR>(selfRelativeBuf.data());
+  if (!GetUserObjectSecurity(object, &needed, selfRelativeSd, needed, &needed)) {
+    return false;
+  }
+  DWORD absSdSize = 0;
+  DWORD daclSize = 0;
+  DWORD saclSize = 0;
+  DWORD ownerSize = 0;
+  DWORD groupSize = 0;
+  MakeAbsoluteSD(selfRelativeSd, nullptr, &absSdSize, nullptr, &daclSize, nullptr, &saclSize, nullptr, &ownerSize,
+                 nullptr, &groupSize);
+  std::vector<unsigned char> absBuf(absSdSize == 0 ? 1 : absSdSize);
+  std::vector<unsigned char> daclBuf(daclSize == 0 ? 1 : daclSize);
+  std::vector<unsigned char> saclBuf(saclSize == 0 ? 1 : saclSize);
+  std::vector<unsigned char> ownerBuf(ownerSize == 0 ? 1 : ownerSize);
+  std::vector<unsigned char> groupBuf(groupSize == 0 ? 1 : groupSize);
+  PSECURITY_DESCRIPTOR absSd = reinterpret_cast<PSECURITY_DESCRIPTOR>(absBuf.data());
+  PACL dacl = reinterpret_cast<PACL>(daclBuf.data());
+  PACL sacl = reinterpret_cast<PACL>(saclBuf.data());
+  PSID owner = reinterpret_cast<PSID>(ownerBuf.data());
+  PSID group = reinterpret_cast<PSID>(groupBuf.data());
+  if (!MakeAbsoluteSD(selfRelativeSd, absSd, &absSdSize, dacl, &daclSize, sacl, &saclSize, owner, &ownerSize, group,
+                      &groupSize)) {
+    return false;
+  }
+  BOOL daclPresent = FALSE;
+  BOOL daclDefaulted = FALSE;
+  PACL existingDacl = nullptr;
+  if (!GetSecurityDescriptorDacl(absSd, &daclPresent, &existingDacl, &daclDefaulted)) {
+    return false;
+  }
+  EXPLICIT_ACCESSW ea{};
+  ea.grfAccessPermissions = accessMask;
+  ea.grfAccessMode = grant ? GRANT_ACCESS : REVOKE_ACCESS;
+  ea.grfInheritance = 0;
+  ea.Trustee.TrusteeForm = TRUSTEE_IS_SID;
+  ea.Trustee.ptstrName = reinterpret_cast<LPWCH>(sid);
+  PACL newDacl = nullptr;
+  if (SetEntriesInAclW(1, &ea, existingDacl, &newDacl) != ERROR_SUCCESS) {
+    return false;
+  }
+  if (!SetSecurityDescriptorDacl(absSd, TRUE, newDacl, FALSE)) {
+    LocalFree(newDacl);
+    return false;
+  }
+  SECURITY_INFORMATION info = DACL_SECURITY_INFORMATION;
+  const BOOL ok = SetUserObjectSecurity(object, &info, absSd);
+  LocalFree(newDacl);
+  return ok;
+}
+
+// The desktop access a window program needs: create windows and menus, read
+// and write objects, hooks and desktop switching (the standard set a GUI
+// session grants its interactive user).
+constexpr DWORD kDesktopDisplayMask = READ_CONTROL | DESKTOP_CREATEMENU | DESKTOP_CREATEWINDOW | DESKTOP_ENUMERATE |
+                                      DESKTOP_HOOKCONTROL | DESKTOP_JOURNALPLAYBACK | DESKTOP_JOURNALRECORD |
+                                      DESKTOP_READOBJECTS | DESKTOP_SWITCHDESKTOP | DESKTOP_WRITEOBJECTS;
+// The window-station access behind the same grant: attributes, screen read,
+// clipboard and global atoms (WINSTA_ACCESSPUBLICATOMS is absent from the
+// SDK headers the Windows build hosts use).
+constexpr DWORD kWinStaDisplayMask = READ_CONTROL | WINSTA_ENUMDESKTOPS | WINSTA_READATTRIBUTES | WINSTA_READSCREEN |
+                                      WINSTA_WRITEATTRIBUTES | WINSTA_ACCESSCLIPBOARD | WINSTA_ACCESSGLOBALATOMS |
+                                      WINSTA_CREATEDESKTOP;
+
 // Best-effort cleanup: removes every ACE that belongs to the sandbox identity
 // from the path's DACL (propagates through the subtree the same way).
 void RevokePathAccess(const std::wstring &path, PSID sid) {
@@ -333,6 +409,18 @@ int RunSandboxLauncher(const std::string &policyPath, const std::string &scriptP
       DeleteAppContainerProfile(containerName.c_str());
       if (error != nullptr) {
         *error = "the Windows AppContainer backend cannot express an executable allowlist";
+      }
+      return -1;
+    }
+    if (policy.net == "loopback") {
+      // AppContainer blocks loopback for its containers and a loopback
+      // exemption needs a machine-wide elevated enrollment, so
+      // loopback-only networking is not expressible here. Fail closed
+      // instead of silently widening the grant to outbound-only.
+      FreeSid(containerSid);
+      DeleteAppContainerProfile(containerName.c_str());
+      if (error != nullptr) {
+        *error = "the Windows AppContainer backend cannot grant loopback access";
       }
       return -1;
     }
@@ -541,6 +629,36 @@ int RunSandboxLauncher(const std::string &policyPath, const std::string &scriptP
     return failClosed(LastErrorText("cannot prepare the container process attributes", attrErr));
   }
 
+  // The display grant: give the sandbox identity its window-station and
+  // desktop ACEs so container windows can be created, and remember the open
+  // objects for the exit-time revocation. An ungrantable object fails the
+  // launcher instead of starting a window program that cannot reach the
+  // desktop.
+  HWINSTA grantedStation = nullptr;
+  HDESK grantedDesktop = nullptr;
+  if (policy.display) {
+    grantedStation = OpenWindowStationW(L"WinSta0", FALSE, READ_CONTROL | WRITE_DAC);
+    if (grantedStation == nullptr) {
+      return failClosed(LastErrorText("the display grant cannot open the window station", GetLastError()));
+    }
+    if (!SetUserObjectTrustee(grantedStation, containerSid, kWinStaDisplayMask, true)) {
+      CloseWindowStation(grantedStation);
+      return failClosed("the display grant cannot write the window station entry");
+    }
+    grantedDesktop = OpenDesktopW(L"Default", 0, FALSE, READ_CONTROL | WRITE_DAC);
+    if (grantedDesktop == nullptr) {
+      SetUserObjectTrustee(grantedStation, containerSid, kWinStaDisplayMask, false);
+      CloseWindowStation(grantedStation);
+      return failClosed(LastErrorText("the display grant cannot open the desktop", GetLastError()));
+    }
+    if (!SetUserObjectTrustee(grantedDesktop, containerSid, kDesktopDisplayMask, true)) {
+      SetUserObjectTrustee(grantedDesktop, containerSid, kDesktopDisplayMask, false);
+      SetUserObjectTrustee(grantedStation, containerSid, kWinStaDisplayMask, false);
+      CloseDesktop(grantedDesktop);
+      CloseWindowStation(grantedStation);
+      return failClosed("the display grant cannot write the desktop entry");
+    }
+  }
   std::vector<wchar_t> envBlock = ChildEnvironment();
   (void)envBlock;
   PROCESS_INFORMATION pi{};
@@ -558,6 +676,12 @@ int RunSandboxLauncher(const std::string &policyPath, const std::string &scriptP
     CloseHandle(outRead);
     CloseHandle(errRead);
     DeleteProcThreadAttributeList(si.lpAttributeList);
+    if (grantedStation != nullptr) {
+      SetUserObjectTrustee(grantedDesktop, containerSid, kDesktopDisplayMask, false);
+      SetUserObjectTrustee(grantedStation, containerSid, kWinStaDisplayMask, false);
+      CloseDesktop(grantedDesktop);
+      CloseWindowStation(grantedStation);
+    }
     return failClosed(LastErrorText("cannot start the sandboxed process", createErr) + ": " + cmdline);
   }
   HANDLE job = CreateJobObjectW(nullptr, nullptr);
@@ -582,6 +706,22 @@ int RunSandboxLauncher(const std::string &policyPath, const std::string &scriptP
     CloseHandle(job);
   }
   DeleteProcThreadAttributeList(si.lpAttributeList);
+  if (grantedStation != nullptr) {
+    // Best-effort revocation of the display grant ACEs; the objects re-open
+    // with WRITE_DAC because the launcher wrote the entries itself.
+    HWINSTA revokeStation = OpenWindowStationW(L"WinSta0", FALSE, READ_CONTROL | WRITE_DAC);
+    if (revokeStation != nullptr) {
+      SetUserObjectTrustee(revokeStation, containerSid, kWinStaDisplayMask, false);
+      CloseWindowStation(revokeStation);
+    }
+    HDESK revokeDesktop = OpenDesktopW(L"Default", 0, FALSE, READ_CONTROL | WRITE_DAC);
+    if (revokeDesktop != nullptr) {
+      SetUserObjectTrustee(revokeDesktop, containerSid, kDesktopDisplayMask, false);
+      CloseDesktop(revokeDesktop);
+    }
+    CloseDesktop(grantedDesktop);
+    CloseWindowStation(grantedStation);
+  }
   for (const std::wstring &path : grantedPaths) {
     RevokePathAccess(path, containerSid);
   }

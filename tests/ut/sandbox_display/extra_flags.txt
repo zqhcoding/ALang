@@ -1,0 +1,3 @@
+# macOS frameworks for the sandbox display probe (AppKit is not linked
+# directly; CoreGraphics reports the active display count).
+-framework CoreGraphics

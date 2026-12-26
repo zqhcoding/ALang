@@ -955,6 +955,13 @@ function RunTestRound {
                 continue
             }
 
+            # sandbox_display drives the macOS Seatbelt display grant with an
+            # AppKit/CoreGraphics probe - skip on Windows
+            if ($utName -eq "sandbox_display") {
+                Write-Host "  SKIP (macOS-only): $utName"
+                continue
+            }
+
             # safepoint_pool drives the pool-thread safepoint form whose
             # deferred data-release drain trips the dead-child detector on
             # Windows (a real premature-free face the preempt fix exposed -

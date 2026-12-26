@@ -1,14 +1,15 @@
 #!al
-# Guard (macOS Seatbelt / Linux Landlock): the sandbox policy's network mode is
-# enforced. With net "none" an outbound connection to a loopback listener
-# fails, and with net "all" the same connection succeeds. The listener stays
-# in this process; the kernel completes the child's handshake through the
-# listen backlog.
+# Guard (macOS Seatbelt / Linux Landlock / Windows AppContainer): the sandbox
+# policy's network mode is enforced. With net "none" an outbound connection to
+# a loopback listener fails, with net "all" the same connection succeeds, and
+# net "loopback" confines the sandbox to the loopback addresses (macOS); the
+# backends that cannot scope TCP to the loopback fail closed (Linux, Windows).
 import os
 import sys
 import path
 import fs
 import socket
+import time
 
 function SysExec() {
     return sys.executable
@@ -20,6 +21,7 @@ if sys.platform != "darwin" && sys.platform != "linux" && sys.platform != "windo
     bin = SysExec()
     dir = path.dirName(sys.argv[0])
     child = dir + "/sandbox_net_child.al"
+    loopChild = dir + "/sandbox_loopback_child.al"
     scratch = os.mkTmpDir()
     real = fs.realpath(scratch).replace("\\", "/")
     rootReal = fs.realpath(path.dirName(path.dirName(path.dirName(bin)))).replace("\\", "/")
@@ -51,6 +53,7 @@ if sys.platform != "darwin" && sys.platform != "linux" && sys.platform != "windo
                                      "\"]},\"net\":\"" + netMode + "\"}")
         }
         return policyPath
+
     }
 
     # A host whose kernel does not enable the Landlock LSM fail-closes every
@@ -61,6 +64,13 @@ if sys.platform != "darwin" && sys.platform != "linux" && sys.platform != "windo
         probe = os.popen("\"" + bin + "\" --sandbox-os=\"" + PolicyPath("probe.json", "none") +
                          "\" --code \"print(1)\" 2>&1")
         landlockEnabled = probe.find("Landlock is unavailable") < 0
+        # The loopback mode is unexpressible in the Landlock backend and must
+        # fail closed with its diagnostic on every Linux host: the rejection
+        # happens before the backend probe.
+        loopReject = os.popen("\"" + bin + "\" --sandbox-os=\"" + PolicyPath("loop.json", "loopback") +
+                              "\" --code \"print(1)\" 2>&1")
+        assert(loopReject.find("cannot scope TCP rules to the loopback") >= 0,
+               "loopback mode must fail closed on Linux: " + loopReject)
     }
 
     if !landlockEnabled {
@@ -78,6 +88,12 @@ if sys.platform != "darwin" && sys.platform != "linux" && sys.platform != "windo
         allowed = os.popen("\"" + bin + "\" --sandbox-os=\"" + PolicyPath("all.json", "all") + "\" \"" + child +
                            "\" " + str(port) + " blocked 2>&1")
         assert(allowed.find("NET-BLOCKED-OK") >= 0, "net all must still block loopback in the container: " + allowed)
+        # Loopback-only networking is not expressible in the container model
+        # and must fail closed with its diagnostic.
+        loopReject = os.popen("\"" + bin + "\" --sandbox-os=\"" + PolicyPath("loop.json", "loopback") +
+                              "\" --code \"print(1)\" 2>&1")
+        assert(loopReject.find("cannot grant loopback access") >= 0,
+               "loopback mode must fail closed on Windows: " + loopReject)
         socket.tcpClose(listener)
         fs.removeTree(scratch)
         print("PASS safety sandbox network")
@@ -89,7 +105,44 @@ if sys.platform != "darwin" && sys.platform != "linux" && sys.platform != "windo
         allowed = os.popen("\"" + bin + "\" --sandbox-os=\"" + PolicyPath("all.json", "all") + "\" \"" + child +
                            "\" " + str(port) + " allowed 2>&1")
         assert(allowed.find("NET-ALLOWED-OK") >= 0, "net all must allow outbound connections: " + allowed)
+        # The parent's own listener owns the port (with the built-in echo
+        # service); it must go away before the loopback section binds the
+        # same address inside a sandbox.
         socket.tcpClose(listener)
+
+        if sys.platform == "darwin" {
+            # Loopback mode: a sandboxed server binds 127.0.0.1 and answers,
+            # a sandboxed loopback connect succeeds, and a non-loopback
+            # connect is denied by the sandbox.
+            loopPolicy = PolicyPath("loop.json", "loopback")
+            srv = os.spawn([bin, "--sandbox-os=" + loopPolicy, loopChild, "serve", str(port)])
+            served = false
+            lastErr = ""
+            for i : range(40) {
+                try {
+                    conn = socket.tcpConnect("127.0.0.1", port, 5)
+                    socket.tcpSend(conn, "ping")
+                    reply = socket.tcpRecv(conn, 10)
+                    socket.tcpClose(conn)
+                    served = reply.find("LOOP-SERVE-OK") >= 0
+                    lastErr = reply
+                    break
+                } catch e {
+                    lastErr = type(e).name
+                    time.sleep(0.2)
+                }
+            }
+            assert(served, "a loopback-mode sandboxed server must answer: " + lastErr)
+
+            inner = os.popen("\"" + bin + "\" --sandbox-os=\"" + loopPolicy + "\" \"" + loopChild + "\" connect 127.0.0.1 " +
+                             str(port) + " 2>&1")
+            assert(inner.find("CONNECT-ALLOWED") >= 0, "loopback mode must allow loopback connects: " + inner)
+
+            outer = os.popen("\"" + bin + "\" --sandbox-os=\"" + loopPolicy + "\" \"" + loopChild +
+                             "\" connect 203.0.113.1 9 2>&1")
+            assert(outer.find("CONNECT-DENIED") >= 0, "loopback mode must deny non-loopback connects: " + outer)
+        }
+
         fs.removeTree(scratch)
         print("PASS safety sandbox network")
     }
