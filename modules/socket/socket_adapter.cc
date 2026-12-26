@@ -44,6 +44,38 @@ static void RaiseErr(LangModuleApi *api, const char *typeName, const char *msg) 
   info.msg = msg;
   api->RaiseError(api, &info);
 }
+
+// Claim a context's fd for teardown and close it exactly once. Every
+// close path (tcpClose, wrap finalize, connect timeout, event-loop error
+// dispatch, park abandon) funnels through here: the exchange claims the
+// closed flag first, so a concurrent closer's claim fails and no second
+// close can land on a fd number the kernel has already handed to a newer
+// socket. The claim also owns the fd's event-loop watch handle, so the
+// watcher table entry is removed by the same closer that closes the fd.
+static void SocketCtxCloseFd(LangModuleApi *api, SocketContext *ctx) {
+  if (ctx->closed.exchange(1, std::memory_order_acq_rel) != 0) {
+    return;
+  }
+  void *h = ctx->handle.exchange(nullptr);
+  if (h == nullptr) {
+    return;
+  }
+  int fd = static_cast<int>(reinterpret_cast<intptr_t>(h));
+  api->loop->Close(api, ctx->fdHandle.exchange(nullptr));
+  RawTcpClose(fd);
+}
+// Revert a just-armed watch when a close claim landed while the arm was in
+// flight. The arm ran against an fd the closer then closed: the kernel
+// auto-deregisters on close, but the watcher table keeps the entry and
+// every later watch on the recycled fd number fails on it (the connect
+// cluster failure shape). Closing our fresh handle here removes the table
+// entry; when the claim's own handle close already took it the exchange
+// returns null and this is a no-op.
+static void SocketRevertArmIfClosed(LangModuleApi *api, SocketContext *ctx) {
+  if (ctx->closed.load(std::memory_order_acquire) != 0) {
+    api->loop->Close(api, ctx->fdHandle.exchange(nullptr));
+  }
+}
 static void RaiseErrEx(LangModuleApi *api, const char *typeName, const char *msg, const char *const *attrNames,
                        const LangSlot *attrValues, int attrCount) {
   LangErrorInfo info{};
@@ -163,11 +195,8 @@ static void SocketCoroContextCleanup(LangModuleApi *api, const LangParkInfo *inf
   if (api != nullptr) {
     CancelSocketTimer(api, sc);
     if (sc->handle != nullptr) {
-      int fd = SocketCtxFd(sc);
-      sc->handle = nullptr;
-      api->loop->Close(api, sc->fdHandle);
+      SocketCtxCloseFd(api, sc);
       sc->fdHandle = nullptr;
-      SOCK_CLOSE(fd);
     }
   }
   sc->langCoro = nullptr;
@@ -253,10 +282,8 @@ static void SocketTcpCtxFinalize(LangModuleApi *api, const LangWrapInfo *info) {
     // the freed ctx (same contract as SocketTcpClose).
     CancelSocketTimer(api, ctx);
     if (ctx->handle != nullptr) {
-      int fd = SocketCtxFd(ctx);
-      api->loop->Close(api, ctx->fdHandle.exchange(nullptr));
-      SOCK_CLOSE(fd);
-      ctx->handle = nullptr;
+      SocketCtxCloseFd(api, ctx);
+      ctx->fdHandle = nullptr;
     }
     SocketContextRelease(ctx);
   }
@@ -270,10 +297,8 @@ static void SocketUdpCtxFinalize(LangModuleApi *api, const LangWrapInfo *info) {
     // before freeing (same contract as udpClose).
     CancelSocketTimer(api, ctx);
     if (ctx->handle != nullptr) {
-      int fd = SocketCtxFd(ctx);
-      api->loop->Close(api, ctx->fdHandle.exchange(nullptr));
-      RawUdpClose(fd);
-      ctx->handle = nullptr;
+      SocketCtxCloseFd(api, ctx);
+      ctx->fdHandle = nullptr;
     }
     SocketContextRelease(ctx);
   }
@@ -304,10 +329,8 @@ static void TearDownListenerCtx(LangModuleApi *api, void *containerObj) {
   auto *ctx = static_cast<SocketContext *>(ctxPtr);
   if (ctx != nullptr) {
     if (ctx->handle != nullptr) {
-      int fd = SocketCtxFd(ctx);
-      api->loop->Close(api, ctx->fdHandle.exchange(nullptr));
-      SOCK_CLOSE(fd);
-      ctx->handle = nullptr;
+      SocketCtxCloseFd(api, ctx);
+      ctx->fdHandle = nullptr;
     }
     while (ctx->pendingCount > 0) {
       ctx->pendingCount--;
@@ -511,10 +534,8 @@ static void OnSocketTimeout(LangModuleApi *api, void *ctxVoid) {
     // resume path -- the bg thread may still post its callback after ctx is
     // resumed, and freeing here would be a use-after-free.
     ctx->cancelled = 1;
-    int fd = SocketCtxFd(ctx);
-    ctx->handle = nullptr;
-    api->loop->Close(api, ctx->fdHandle.exchange(nullptr));
-    SOCK_CLOSE(fd);
+    SocketCtxCloseFd(api, ctx);
+    ctx->fdHandle = nullptr;
   } else if (ctx->op == 1) {
     // Connect timeout while bg DNS still in flight (handle still null): mark
     // cancelled so OnTcpConnectReady frees ctx when it finally runs.
@@ -663,11 +684,22 @@ LangSlot SocketTcpConnect(LangModuleApi *api, void *data, const LangSlot *args, 
     ctx->timerHandle = SocketArmTimer(api, ctx, delayMs);
   }
   int resumed = LANG_RESUMED;
-  // A nested-native park refusal raises the pending RuntimeError at the call
-  // boundary: return MakeVoid without further VM calls (the connect/dns
-  // completion paths release their own park references through the abandon
-  // callback and the reject bookkeeping).
-  (void)SocketPark(api, ctx, SocketCoroContextCleanup, SocketCoroContextCleanup, &resumed);
+  LangStatus parkStatus = SocketPark(api, ctx, SocketCoroContextCleanup, SocketCoroContextCleanup, &resumed);
+  if (parkStatus == LANG_OK && resumed == LANG_RESUMED) {
+    // Synchronous fallback: no coroutine context published a park (this
+    // native call ran outside every coroutine frame), so the async connect
+    // has no resume path and would silently orphan its ctx and fd. Cancel
+    // the operation - the posted completion sees cancelled and closes the
+    // late fd - release the owner reference, and report a typed failure
+    // instead of silently returning void (forbids silent-failure returns).
+    // The nested-native park refusal (LANG_EXCEPTION_PENDING) is not this
+    // case: its pending error raises at the call boundary unchanged.
+    ctx->cancelled = 1;
+    CancelSocketTimer(api, ctx);
+    SocketContextRelease(ctx);
+    RaiseErr(api, "OSError", "tcpConnect requires a coroutine context");
+    return api->MakeVoid(api);
+  }
   return api->MakeVoid(api);
 }
 // Connect-completion dispatch (EPOLLOUT on the in-progress socket). Same ctx
@@ -687,12 +719,11 @@ static void OnTcpConnectEvent(LangModuleApi *api, void *ctxVoid, int fd, uint32_
   socklen_t errlen = sizeof(err);
   SOCK_GETSOCKOPT(fd, SOL_SOCKET, SO_ERROR, &err, &errlen);
   if (err != 0) {
-    ctx->handle = nullptr;
     ctx->connectError = SOCK_CONNECT_ERR_START;
     ctx->firstErrcode = err;
     CancelSocketTimer(api, ctx);
-    api->loop->Close(api, ctx->fdHandle.exchange(nullptr));
-    SOCK_CLOSE(fd);
+    SocketCtxCloseFd(api, ctx);
+    ctx->fdHandle = nullptr;
     SocketWake(api, langCoro, ctx);
     api->loop->Stop(api);
     return;
@@ -707,6 +738,10 @@ static void OnTcpConnectEvent(LangModuleApi *api, void *ctxVoid, int fd, uint32_
   CancelSocketTimer(api, ctx);
   SocketTcpSetNoDelay(fd);
   ctx->fdHandle = SocketRewatchFd(api, ctx, fd, LANG_LOOP_READ, OnTcpReadEvent);
+  // A concurrent tcpClose/finalize claim may have landed while the rewatch
+  // was in flight: without the revert the fresh watch would outlive the
+  // closed fd as a stale watcher-table entry.
+  SocketRevertArmIfClosed(api, ctx);
   // Unblock the coroutine and stop event loop so scheduler can resume it
   SocketWake(api, langCoro, ctx);
   api->loop->Stop(api);
@@ -764,13 +799,15 @@ static void OnTcpReadEvent(LangModuleApi *api, void *ctxVoid, int fd, uint32_t e
   if (readCap > (int)sizeof(stackBuf)) {
     heapBuf = (char *)malloc((size_t)readCap);
     if (heapBuf == nullptr) {
+      // Keep the fd ownership intact (handle stays set): the connection
+      // survives this failed recv and a later close path releases the fd
+      // through the normal claim.
       ctx->recvArmed = 0;
       if (ctx->resultStr != nullptr) {
         free((void *)static_cast<const char *>(ctx->resultStr));
         ctx->resultStr = nullptr;
       }
       ctx->firstErrcode = ENOMEM;
-      ctx->handle = nullptr;
       CancelSocketTimer(api, ctx);
       SocketWake(api, langCoro, ctx);
       api->loop->Stop(api);
@@ -782,6 +819,7 @@ static void OnTcpReadEvent(LangModuleApi *api, void *ctxVoid, int fd, uint32_t e
   if (n > 0) {
     char *data = (char *)malloc((size_t)n + 1);
     if (data == nullptr) {
+      // Same fd-ownership contract as the read-buffer ENOMEM branch above.
       ctx->recvArmed = 0;
       if (heapBuf != nullptr) {
         free(heapBuf);
@@ -791,7 +829,6 @@ static void OnTcpReadEvent(LangModuleApi *api, void *ctxVoid, int fd, uint32_t e
         ctx->resultStr = nullptr;
       }
       ctx->firstErrcode = ENOMEM;
-      ctx->handle = nullptr;
       CancelSocketTimer(api, ctx);
       SocketWake(api, langCoro, ctx);
       api->loop->Stop(api);
@@ -825,10 +862,9 @@ static void OnTcpReadEvent(LangModuleApi *api, void *ctxVoid, int fd, uint32_t e
     ctx->resultInt = 0;
     ctx->resultStatus = 1;
     ctx->recvArmed = 0;
-    ctx->handle = nullptr;
     CancelSocketTimer(api, ctx);
-    api->loop->Close(api, ctx->fdHandle.exchange(nullptr));
-    SOCK_CLOSE(fd);
+    SocketCtxCloseFd(api, ctx);
+    ctx->fdHandle = nullptr;
     SocketWake(api, langCoro, ctx);
     api->loop->Stop(api);
   } else {
@@ -856,10 +892,9 @@ static void OnTcpReadEvent(LangModuleApi *api, void *ctxVoid, int fd, uint32_t e
     if (heapBuf != nullptr) {
       free(heapBuf);
     }
-    ctx->handle = nullptr;
     CancelSocketTimer(api, ctx);
-    api->loop->Close(api, ctx->fdHandle.exchange(nullptr));
-    SOCK_CLOSE(fd);
+    SocketCtxCloseFd(api, ctx);
+    ctx->fdHandle = nullptr;
     SocketWake(api, langCoro, ctx);
     api->loop->Stop(api);
   }
@@ -902,8 +937,11 @@ static void OnTcpConnectReady(void *ctxVoid, int fd, int err) {
   ctx->fdHandle = SocketArmFdWatch(api, ctx, fd, LANG_LOOP_WRITE, OnTcpConnectEvent);
   if (ctx->fdHandle == nullptr) {
     CancelSocketTimer(api, ctx);
-    SOCK_CLOSE(fd);
-    ctx->handle = nullptr;
+    // The watch registration was refused: close the posted fd through the
+    // claim (handle was just set for it above), record the immediate typed
+    // failure and wake the parked coroutine.
+    SocketCtxCloseFd(api, ctx);
+    ctx->fdHandle = nullptr;
     ctx->connectError = SOCK_CONNECT_ERR_START;
     SocketWake(api, ctx->langCoro, ctx);
     api->loop->Stop(api);
@@ -1127,6 +1165,10 @@ LangSlot SocketTcpRecv(LangModuleApi *api, void *data, const LangSlot *args, int
   if (ctx->handle != nullptr) {
     int fd = SocketCtxFd(ctx);
     ctx->fdHandle = SocketRewatchFd(api, ctx, fd, LANG_LOOP_READ, OnTcpReadEvent);
+    // A concurrent close claim may have landed while the rewatch was in
+    // flight (the arm-then-close race leaves a watch registered on an fd
+    // the closer then closes - a stale watcher-table entry). Revert it.
+    SocketRevertArmIfClosed(api, ctx);
   }
   if (timeoutSec > 0.0) {
     uint32_t delayMs = static_cast<uint32_t>(timeoutSec * 1000.0);
@@ -1288,6 +1330,8 @@ LangSlot SocketTcpRecvBytes(LangModuleApi *api, void *data, const LangSlot *args
   if (ctx->handle != nullptr) {
     int fd = SocketCtxFd(ctx);
     ctx->fdHandle = SocketRewatchFd(api, ctx, fd, LANG_LOOP_READ, OnTcpReadEvent);
+    // Same close-claim revert as the tcpRecv arm above.
+    SocketRevertArmIfClosed(api, ctx);
   }
   if (timeoutSec > 0.0) {
     uint32_t delayMs = static_cast<uint32_t>(timeoutSec * 1000.0);
@@ -1339,10 +1383,8 @@ LangSlot SocketTcpClose(LangModuleApi *api, void *data, const LangSlot *args, in
     CancelSocketTimer(api, ctx);
     ctx->recvArmed = 0;
     if (ctx->handle != nullptr) {
-      int fd = SocketCtxFd(ctx);
-      api->loop->Close(api, ctx->fdHandle.exchange(nullptr));
-      RawTcpClose(fd);
-      ctx->handle = nullptr;
+      SocketCtxCloseFd(api, ctx);
+      ctx->fdHandle = nullptr;
     }
     // A recv (tcpRecv, op==2), an accept (op==3), or a byte recv
     // (tcpRecvBytes, op==5) parked on this ctx just lost both wake sources
@@ -1723,6 +1765,10 @@ LangSlot SocketTcpAccept(LangModuleApi *api, void *data, const LangSlot *args, i
   // refreshes the callback binding).
   int listenFd = SocketCtxFd(ctx);
   ctx->fdHandle = SocketRewatchFd(api, ctx, listenFd, LANG_LOOP_READ, OnTcpAcceptEvent);
+  // Same close-claim revert as the recv arms: a concurrent listener teardown
+  // claim landing during the rewatch must not leave a watch on the closed
+  // listener fd as a stale watcher-table entry.
+  SocketRevertArmIfClosed(api, ctx);
   if (timeoutSec > 0.0) {
     uint32_t delayMs = static_cast<uint32_t>(timeoutSec * 1000.0);
     if (delayMs < 1) {
@@ -2046,6 +2092,8 @@ LangSlot SocketUdpRecvfrom(LangModuleApi *api, void *data, const LangSlot *args,
   ctx->recvArmed = 1;
   int fd = SocketCtxFd(ctx);
   ctx->fdHandle = SocketRewatchFd(api, ctx, fd, LANG_LOOP_READ, OnUdpReadEvent);
+  // Same close-claim revert as the recv arms (see tcpRecv).
+  SocketRevertArmIfClosed(api, ctx);
   if (timeoutSec > 0.0) {
     uint32_t delayMs = static_cast<uint32_t>(timeoutSec * 1000.0);
     if (delayMs < 1) {
@@ -2096,10 +2144,8 @@ LangSlot SocketUdpClose(LangModuleApi *api, void *data, const LangSlot *args, in
   // otherwise fire on freed ctx memory.
   CancelSocketTimer(api, ctx);
   if (ctx->handle != nullptr) {
-    int fd = SocketCtxFd(ctx);
-    api->loop->Close(api, ctx->fdHandle.exchange(nullptr));
-    RawUdpClose(fd);
-    ctx->handle = nullptr;
+    SocketCtxCloseFd(api, ctx);
+    ctx->fdHandle = nullptr;
   }
   // A recv parked on this ctx just lost both wake sources: stage the
   // closed marker, then wake context-keyed (same contract as tcpClose - no
@@ -2185,10 +2231,18 @@ LangSlot SocketDnsResolve(LangModuleApi *api, void *data, const LangSlot *args, 
   SocketContextRetain(ctx);
   SocketDnsResolve(hostname, api, OnDnsResolved, ctx);
   int resumed = LANG_RESUMED;
-  // A nested-native park refusal raises the pending RuntimeError at the call
-  // boundary: return MakeVoid without further VM calls (the connect/dns
-  // completion paths release their own park references through the abandon
-  // callback and the reject bookkeeping).
-  (void)SocketPark(api, ctx, SocketCoroContextCleanup, SocketCoroContextCleanup, &resumed);
+  LangStatus parkStatus = SocketPark(api, ctx, SocketCoroContextCleanup, SocketCoroContextCleanup, &resumed);
+  if (parkStatus == LANG_OK && resumed == LANG_RESUMED) {
+    // Synchronous fallback: no coroutine context published a park, so the
+    // resolver's completion has no resume path. Cancel it (the late
+    // OnDnsResolved stages into a dead ctx and releases its own reference)
+    // and report a typed failure instead of silently returning void.
+    // The nested-native park refusal is not this case: its pending error
+    // raises at the call boundary unchanged.
+    ctx->cancelled = 1;
+    SocketContextRelease(ctx);
+    RaiseErr(api, "OSError", "dnsResolve requires a coroutine context");
+    return api->MakeVoid(api);
+  }
   return api->MakeVoid(api);
 }

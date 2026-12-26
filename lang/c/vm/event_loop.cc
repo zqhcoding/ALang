@@ -1836,7 +1836,25 @@ int WatchFd(EventLoop *loop, int fd, uint32_t events, EventCallback cb, void *ct
   ev.events = events;
   ev.data.fd = fd;
   int op = (existing != nullptr) ? EPOLL_CTL_MOD : EPOLL_CTL_ADD;
+  int epollErrno = 0;
   if (epoll_ctl(loop->epollFd, op, fd, &ev) < 0) {
+    epollErrno = errno;
+    // Table-vs-kernel divergence self-heal. A raw close auto-deregisters the
+    // fd while a refused registration can leave the table entry behind
+    // (MOD fails ENOENT on the recycled fd number), and a missed erase can
+    // leave the kernel registered with no table entry (ADD fails EEXIST).
+    // Retry with the opposite op so a healthy fd registers instead of being
+    // refused forever by the stale side of the divergence.
+    int retryOp = (op == EPOLL_CTL_MOD) ? EPOLL_CTL_ADD : EPOLL_CTL_MOD;
+    if ((epollErrno == ENOENT || epollErrno == EEXIST) && epoll_ctl(loop->epollFd, retryOp, fd, &ev) == 0) {
+      epollErrno = 0;
+    }
+  }
+  if (epollErrno != 0) {
+    if (getenv("AL_EV_DBG") != nullptr) {
+      fprintf(stderr, "[EVDBG] WatchFd EPOLL-FAIL fd=%d op=%d errno=%d table=%zu\n", fd, op, epollErrno,
+              loop->watchers.size());
+    }
     std::lock_guard<std::mutex> wlock(loop->watchersMutex);
     // Erase THIS fd's entry: a concurrent WatchFd may have pushed its own
     // entry after ours, so a pop_back would erase theirs.

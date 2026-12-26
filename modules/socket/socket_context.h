@@ -36,6 +36,17 @@ typedef struct SocketContext {
   std::atomic<int> recvArmed{0};             // 1 = a recv/recvfrom wait owns this ctx's read events
                                              // until it delivers one outcome; later events stay
                                              // inert until the next recv re-arms the wait
+  // 1 = the fd has been claimed for teardown. Every raw-close path claims it
+  // first (exchange 0->1), so exactly one closer runs the close: two
+  // check-then-act closers (close vs timeout vs finalize) used to both pass
+  // the handle!=nullptr test and close the same fd twice - the second close
+  // landed on a fd number the kernel had already handed to a newer socket
+  // and killed that stranger mid-connect. Re-arm sites recheck this flag
+  // after arming and revert the fresh watch, because a claim landing between
+  // the arm and the close leaves a watch registered on an fd the closer
+  // then closes (kernel auto-deregisters; the watcher table keeps the stale
+  // entry and every later watch on the recycled fd number fails on it).
+  std::atomic<int> closed{0};
 
   // Manual-listener state (tcpListen manual=true): the listener accepts
   // connections into a bounded pending queue instead of running the built-in
