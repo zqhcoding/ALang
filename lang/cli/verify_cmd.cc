@@ -105,6 +105,38 @@ std::string HandleCommand(vm::VM *vm, const Command &c, std::atomic<bool> *stop)
   return "{" + idPart + ",\"ok\":false,\"error\":\"unknown command\"}";
 }
 
+// Shared line-serving loop body: one received chunk appends to pending,
+// complete lines dispatch to HandleCommand and the reply is written back.
+// The transport supplies chunk reads and line writes.
+template <typename ReadChunk, typename WriteLine>
+void ServeLines(vm::VM *vm, std::atomic<bool> *stop, ReadChunk readChunk, WriteLine writeLine) {
+  std::string pending;
+  char buf[4096];
+  while (!stop->load()) {
+    int n = readChunk(buf, sizeof(buf));
+    if (n <= 0) {
+      break;
+    }
+    pending.append(buf, static_cast<size_t>(n));
+    for (;;) {
+      size_t nl = pending.find('\n');
+      if (nl == std::string::npos) {
+        break;
+      }
+      std::string line = pending.substr(0, nl);
+      pending.erase(0, nl + 1);
+      while (!line.empty() && line.back() == '\r') {
+        line.pop_back();
+      }
+      if (line.empty()) {
+        continue;
+      }
+      Command c = ParseCommand(line);
+      writeLine(HandleCommand(vm, c, stop));
+    }
+  }
+}
+
 }  // namespace
 
 struct VerifyControlServer::Impl {
@@ -115,72 +147,70 @@ struct VerifyControlServer::Impl {
 #ifndef _WIN32
   int listenFd{-1};
   int clientFd{-1};
-  int inFd{0};
-  int outFd{1};
-  bool closeIn{false};
-  bool closeOut{false};
 #else
   SOCKET listenSocket{INVALID_SOCKET};
   SOCKET clientSocket{INVALID_SOCKET};
 #endif
+  bool stdioMode{false};
 
   ~Impl() { Stop(); }
 
   void Serve(int inFd, int outFd, bool closeIn, bool closeOut) {
-    std::string pending;
-    char buf[4096];
-    auto sendLine = [&](const std::string &line) {
-#ifndef _WIN32
+    auto readChunk = [inFd](char *buf, int cap) -> int {
+      ssize_t n = ::read(inFd, buf, static_cast<size_t>(cap));
+      return n > 0 ? static_cast<int>(n) : -1;
+    };
+    auto writeLine = [outFd](const std::string &line) {
       std::string data = line + "\n";
       size_t off = 0;
       while (off < data.size()) {
-        ssize_t n = write(outFd, data.data() + off, data.size() - off);
+        ssize_t n = ::write(outFd, data.data() + off, data.size() - off);
         if (n <= 0) {
           break;
         }
         off += static_cast<size_t>(n);
       }
-#else
-      std::string data = line + "\n";
-      send(outFd, data.data(), static_cast<int>(data.size()), 0);
-#endif
     };
-    while (!stop.load()) {
-#ifndef _WIN32
-      ssize_t n = read(inFd, buf, sizeof(buf));
-#else
-      int n = recv(inFd, buf, static_cast<int>(sizeof(buf)), 0);
-#endif
-      if (n <= 0) {
-        break;
-      }
-      pending.append(buf, static_cast<size_t>(n));
-      for (;;) {
-        size_t nl = pending.find('\n');
-        if (nl == std::string::npos) {
-          break;
-        }
-        std::string line = pending.substr(0, nl);
-        pending.erase(0, nl + 1);
-        while (!line.empty() && line.back() == '\r') {
-          line.pop_back();
-        }
-        if (line.empty()) {
-          continue;
-        }
-        Command c = ParseCommand(line);
-        sendLine(HandleCommand(vm, c, &stop));
-      }
-    }
-#ifndef _WIN32
+    ServeLines(vm, &stop, readChunk, writeLine);
     if (closeIn && inFd >= 0) {
-      close(inFd);
+      ::close(inFd);
     }
     if (closeOut && outFd >= 0) {
-      close(outFd);
+      ::close(outFd);
     }
-#endif
   }
+
+#ifdef _WIN32
+  void ServeSocket(SOCKET sock) {
+    auto readChunk = [sock](char *buf, int cap) -> int {
+      int n = ::recv(sock, buf, cap, 0);
+      return n > 0 ? n : -1;
+    };
+    auto writeLine = [sock](const std::string &line) {
+      std::string data = line + "\n";
+      ::send(sock, data.data(), static_cast<int>(data.size()), 0);
+    };
+    ServeLines(vm, &stop, readChunk, writeLine);
+  }
+
+  void ServeStdHandles(void) {
+    HANDLE in = ::GetStdHandle(STD_INPUT_HANDLE);
+    HANDLE out = ::GetStdHandle(STD_OUTPUT_HANDLE);
+    auto readChunk = [in](char *buf, int cap) -> int {
+      DWORD got = 0;
+      if (!::ReadFile(in, buf, static_cast<DWORD>(cap), &got, nullptr) || got == 0) {
+        return -1;
+      }
+      return static_cast<int>(got);
+    };
+    auto writeLine = [out](const std::string &line) {
+      std::string data = line + "\n";
+      DWORD written = 0;
+      ::WriteFile(out, data.data(), static_cast<DWORD>(data.size()), &written, nullptr);
+    };
+    ServeLines(vm, &stop, readChunk, writeLine);
+  }
+#endif
 
   void Stop() {
     stop.store(true);
@@ -196,11 +226,12 @@ struct VerifyControlServer::Impl {
     }
 #else
     if (clientSocket != INVALID_SOCKET) {
-      closesocket(clientSocket);
+      ::shutdown(clientSocket, SD_BOTH);
+      ::closesocket(clientSocket);
       clientSocket = INVALID_SOCKET;
     }
     if (listenSocket != INVALID_SOCKET) {
-      closesocket(listenSocket);
+      ::closesocket(listenSocket);
       listenSocket = INVALID_SOCKET;
     }
 #endif
@@ -222,10 +253,11 @@ bool VerifyControlServer::Start(vm::VM *vm, const std::string &spec, std::string
 #ifndef _WIN32
     impl_->thread = std::thread([this] { impl_->Serve(0, 1, false, false); });
 #else
-    if (error != nullptr) {
-      *error = "stdio control channel is not supported on Windows";
-    }
-    return false;
+    // Windows stdio control channel: JSON lines on the process standard
+    // handles (console or pipe forms both read/write through ReadFile and
+    // WriteFile). The handles are not closed on stop.
+    impl_->stdioMode = true;
+    impl_->thread = std::thread([this] { impl_->ServeStdHandles(); });
 #endif
     return true;
   }
@@ -316,10 +348,58 @@ bool VerifyControlServer::Start(vm::VM *vm, const std::string &spec, std::string
   });
   return true;
 #else
-  if (error != nullptr) {
-    *error = "control channel not implemented on this platform";
+  // Windows: tcp:PORT (loopback Winsock listener) or stdio. Unix-domain
+  // paths are a POSIX form; a named-pipe control channel is the future
+  // Windows equivalent and is not implemented yet.
+  int tcpPort = 0;
+  if (spec.rfind("tcp:", 0) == 0) {
+    tcpPort = std::atoi(spec.substr(4).c_str());
+  } else if (spec.rfind("127.0.0.1:", 0) == 0) {
+    tcpPort = std::atoi(spec.substr(10).c_str());
+  } else {
+    if (error != nullptr) {
+      *error = "control channel not supported on Windows (tcp:PORT or stdio)";
+    }
+    return false;
   }
-  return false;
+  WSADATA wsaData;
+  if (WSAStartup(MAKEWORD(2, 2), &wsaData) != 0) {
+    if (error != nullptr) {
+      *error = "cannot initialize Winsock for the control channel";
+    }
+    return false;
+  }
+  SOCKET listenSocket = ::socket(AF_INET, SOCK_STREAM, 0);
+  if (listenSocket == INVALID_SOCKET) {
+    if (error != nullptr) {
+      *error = "cannot create control socket";
+    }
+    return false;
+  }
+  int yes = 1;
+  ::setsockopt(listenSocket, SOL_SOCKET, SO_REUSEADDR, reinterpret_cast<const char *>(&yes), sizeof(yes));
+  SOCKADDR_IN addr{};
+  addr.sin_family = AF_INET;
+  addr.sin_port = htons(static_cast<uint16_t>(tcpPort));
+  addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+  if (::bind(listenSocket, reinterpret_cast<struct sockaddr *>(&addr), sizeof(addr)) != 0 ||
+      ::listen(listenSocket, 1) != 0) {
+    ::closesocket(listenSocket);
+    if (error != nullptr) {
+      *error = "cannot bind control socket";
+    }
+    return false;
+  }
+  impl_->listenSocket = listenSocket;
+  impl_->thread = std::thread([this, listenSocket] {
+    SOCKET client = ::accept(listenSocket, nullptr, nullptr);
+    if (client == INVALID_SOCKET) {
+      return;
+    }
+    impl_->clientSocket = client;
+    impl_->ServeSocket(client);
+  });
+  return true;
 #endif
 }
 
