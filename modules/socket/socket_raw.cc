@@ -10,6 +10,7 @@
 #define _WIN32_WINNT 0x0602
 #include <winsock2.h>
 #include <ws2tcpip.h>
+#include <afunix.h>
 #include <mswsock.h>
 #include <windows.h>
 #else
@@ -20,6 +21,7 @@
 #include <netinet/tcp.h>
 #include <sys/socket.h>
 #include <sys/types.h>
+#include <sys/un.h>
 #include <fcntl.h>
 #include <unistd.h>
 #endif
@@ -102,6 +104,68 @@ static sock_t SocketCreateNonBlocking(void) {
     return 0;
   };
   sock_t fd = socket(AF_INET, SOCK_STREAM, 0);
+  if (!SOCK_VALID(fd)) {
+    return SOCK_INVALID;
+  }
+  if (SetNonblockCloexec(fd) < 0) {
+    SOCK_CLOSE(fd);
+    return SOCK_INVALID;
+  }
+  return fd;
+#endif
+}
+
+int SocketUnixPathLimit(void) {
+  struct sockaddr_un sunAddr;
+  (void)sunAddr;
+  return (int)(sizeof(sunAddr.sun_path) - 1);
+}
+
+static sock_t SocketUnixCreateNonBlocking(void) {
+#ifdef __linux__
+  sock_t fd = socket(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
+  if (!SOCK_VALID(fd)) {
+    return SOCK_INVALID;
+  }
+  return fd;
+#elif defined(_WIN32)
+  sock_t fd = socket(AF_UNIX, SOCK_STREAM, 0);
+  if (!SOCK_VALID(fd)) {
+    return SOCK_INVALID;
+  }
+  u_long mode = 1;
+  if (ioctlsocket(fd, FIONBIO, &mode) != 0) {
+    SOCK_CLOSE(fd);
+    return SOCK_INVALID;
+  }
+  return fd;
+#else
+  auto SetNonblockCloexec = [](sock_t fd) -> int {
+    if (!SOCK_VALID(fd)) {
+      return -1;
+    }
+    int flags = fcntl(fd, F_GETFL);
+    if (flags < 0) {
+      return -1;
+    }
+    if (fcntl(fd, F_SETFL, flags | O_NONBLOCK) < 0) {
+      return -1;
+    }
+#ifdef __APPLE__
+    int nosig = 1;
+    setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &nosig, sizeof(nosig));
+#else
+    flags = fcntl(fd, F_GETFD);
+    if (flags < 0) {
+      return -1;
+    }
+    if (fcntl(fd, F_SETFD, flags | FD_CLOEXEC) < 0) {
+      return -1;
+    }
+#endif
+    return 0;
+  };
+  sock_t fd = socket(AF_UNIX, SOCK_STREAM, 0);
   if (!SOCK_VALID(fd)) {
     return SOCK_INVALID;
   }
@@ -216,40 +280,17 @@ int SocketTcpConnect(const char *host, int port) {
   return SocketTcpConnectEx(host, port, &err, nullptr);
 }
 
-int SocketTcpConnectEx(const char *host, int port, int *err, const std::atomic<int> *cancelFlag) {
-  struct sockaddr_in addr;
-  if (!ResolveHost(host, port, &addr)) {
-    if (err) {
-      *err = SOCK_CONNECT_ERR_DNS;
-    }
-    return -1;
-  }
-
-  sock_t s = SocketCreateNonBlocking();
-  if (!SOCK_VALID(s)) {
-    if (err) {
-      *err = SOCK_CONNECT_ERR_SOCKET;
-    }
-    return -1;
-  }
-
-  int rc = connect(s, (struct sockaddr *)&addr, sizeof(addr));
-  if (rc < 0 && !IS_EINPROGRESS(SOCK_ERRNO)) {
-    // Immediate failure: report the platform error code so the adapter can
-    // map it to the typed exception subclass (ConnectionRefusedError etc.).
-    if (err) {
-      *err = SOCK_ERRNO;
-    }
-    SOCK_CLOSE(s);
-    return -1;
-  }
-
 #ifdef _WIN32
-  // The libhv select watcher reports a connecting socket as writable with
-  // SO_ERROR == 0 (Windows misreports writability while the connection is
-  // still in progress and local RSTs can take ~2s via SYN retransmission).
-  // Waiting for FD_CONNECT here - on the worker thread that owns the wait -
-  // gives the reliable completion signal with the real error code.
+// Waits for FD_CONNECT on a non-blocking socket whose connect() is in
+// progress. The libhv select watcher reports a connecting socket as writable
+// with SO_ERROR == 0 (Windows misreports writability while the connection is
+// still in progress and local RSTs can take ~2s via SYN retransmission), so
+// waiting here - on the worker thread that owns the wait - gives the reliable
+// completion signal with the real error code. Returns FROM_SOCK(s) on
+// success; -1 with *err set on failure or cancellation. The cancel flag makes
+// the wait abandon WITHOUT touching the socket: the timeout timer closed the
+// fd and owns its cleanup.
+static int WaitWindowsFdConnect(sock_t s, int *err, const std::atomic<int> *cancelFlag) {
   WSAEVENT ev = WSACreateEvent();
   if (ev == WSA_INVALID_EVENT) {
     if (err) {
@@ -323,6 +364,72 @@ int SocketTcpConnectEx(const char *host, int port, int *err, const std::atomic<i
     }
     // WSA_WAIT_TIMEOUT: loop to re-check the cancel flag.
   }
+}
+#endif
+
+int SocketTcpConnectEx(const char *host, int port, int *err, const std::atomic<int> *cancelFlag) {
+  struct sockaddr_in addr;
+  if (!ResolveHost(host, port, &addr)) {
+    if (err) {
+      *err = SOCK_CONNECT_ERR_DNS;
+    }
+    return -1;
+  }
+
+  sock_t s = SocketCreateNonBlocking();
+  if (!SOCK_VALID(s)) {
+    if (err) {
+      *err = SOCK_CONNECT_ERR_SOCKET;
+    }
+    return -1;
+  }
+
+  int rc = connect(s, (struct sockaddr *)&addr, sizeof(addr));
+  if (rc < 0 && !IS_EINPROGRESS(SOCK_ERRNO)) {
+    // Immediate failure: report the platform error code so the adapter can
+    // map it to the typed exception subclass (ConnectionRefusedError etc.).
+    if (err) {
+      *err = SOCK_ERRNO;
+    }
+    SOCK_CLOSE(s);
+    return -1;
+  }
+
+#ifdef _WIN32
+  return WaitWindowsFdConnect(s, err, cancelFlag);
+#endif
+
+  if (err) {
+    *err = SOCK_CONNECT_OK;
+  }
+  return FROM_SOCK(s);
+}
+
+int SocketUnixConnectEx(const char *path, int *err, const std::atomic<int> *cancelFlag) {
+  sock_t s = SocketUnixCreateNonBlocking();
+  if (!SOCK_VALID(s)) {
+    // Windows reports WSAEAFNOSUPPORT below Windows 10 1803: no AF_UNIX.
+    if (err) {
+      *err = SOCK_ERRNO;
+    }
+    return -1;
+  }
+  struct sockaddr_un addr;
+  memset(&addr, 0, sizeof(addr));
+  addr.sun_family = AF_UNIX;
+  strncpy(addr.sun_path, path, sizeof(addr.sun_path) - 1);
+
+  int rc = connect(s, (struct sockaddr *)&addr, sizeof(addr));
+  if (rc < 0 && !IS_EINPROGRESS(SOCK_ERRNO)) {
+    if (err) {
+      *err = SOCK_ERRNO;
+    }
+    SOCK_CLOSE(s);
+    return -1;
+  }
+
+#ifdef _WIN32
+  return WaitWindowsFdConnect(s, err, cancelFlag);
 #endif
 
   if (err) {
@@ -656,4 +763,66 @@ void SocketTcpConnectAsync(const char *host, int port, LangModuleApi *api, void 
   task->isShuttingDown = api->vm->IsVmShuttingDown;
 
   std::thread(RunTcpConnectTask, task).detach();
+}
+
+// --- Async Unix Connect (background thread) ---
+
+struct UnixConnectTask {
+  LangModuleApi *api;
+  void (*cb)(void *ctx, int fd, int err);
+  void *userCtx;
+  char *path;
+  const std::atomic<int> *cancelFlag;
+  // Teardown latch captured at submit time: this detached thread outlives
+  // the VM and must not touch the api or the event loop once set.
+  bool (*isShuttingDown)(LangModuleApi *);
+};
+
+static void RunUnixConnectTask(UnixConnectTask *task) {
+  int err = SOCK_CONNECT_OK;
+  int fd = SocketUnixConnectEx(task->path, &err, task->cancelFlag);
+
+  // Teardown latch captured at submit time: once the VM began destruction
+  // this detached thread must not post. Close our own fd and drop allocations.
+  if (task->isShuttingDown != nullptr && task->isShuttingDown(task->api)) {
+    if (fd >= 0) {
+      RawTcpClose(fd);
+    }
+    free(task->path);
+    free(task);
+    return;
+  }
+
+  auto *pd = (TcpConnectPostData *)calloc(1, sizeof(TcpConnectPostData));
+  if (pd == nullptr) {
+    if (fd >= 0) {
+      RawTcpClose(fd);
+    }
+    free(task->path);
+    free(task);
+    return;
+  }
+  pd->cb = task->cb;
+  pd->userCtx = task->userCtx;
+  pd->fd = fd;
+  pd->err = err;
+  free(task->path);
+
+  LangModuleApi *api = task->api;
+  free(task);
+
+  api->loop->Post(api, TcpConnectPostedCallback, pd);
+}
+
+void SocketUnixConnectAsync(const char *path, LangModuleApi *api, void (*cb)(void *ctx, int fd, int err), void *userCtx,
+                            const std::atomic<int> *cancelFlag) {
+  auto *task = (UnixConnectTask *)calloc(1, sizeof(UnixConnectTask));
+  task->api = api;
+  task->cb = cb;
+  task->userCtx = userCtx;
+  task->path = strdup(path);
+  task->cancelFlag = cancelFlag;
+  task->isShuttingDown = api->vm->IsVmShuttingDown;
+
+  std::thread(RunUnixConnectTask, task).detach();
 }

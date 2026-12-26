@@ -79,6 +79,10 @@ try {
     socket.tcpConnect("127.0.0.1", 1, 200)
   } else if op == "socket.dnsResolve" {
     socket.dnsResolve("127.0.0.1")
+  } else if op == "socket.unixConnect" {
+    socket.unixConnect(FX + "/ctl.sock")
+  } else if op == "socket.unixConnectOther" {
+    socket.unixConnect(FX + "/other.sock")
   } else if op == "socket.udpSendTo" {
     u = socket.udpBind("127.0.0.1", 0)
     socket.udpSendTo(u, "x", "127.0.0.1", 1)

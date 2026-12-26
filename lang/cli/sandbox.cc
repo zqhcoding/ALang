@@ -416,6 +416,15 @@ bool ApplySandboxPolicy(const SandboxPolicy &policy, std::string *error) {
   }
   if (policy.net == "all") {
     profile += "(allow network*)\n";
+  } else {
+    // net=none keeps Unix-domain IPC working (the al verify control channel
+    // and the permission broker travel over it): outbound connects and
+    // listener binds on the Unix family. Which socket paths are reachable
+    // is still bounded by the filesystem grants - a bind creates its node
+    // inside the policy's writable subtrees, and connect to a path node
+    // needs no file grant at all.
+    profile += "(allow network-outbound (remote unix-socket))\n";
+    profile += "(allow network-bind (local unix-socket))\n";
   }
   char *errbuf = nullptr;
   int rc = sandbox_init(profile.c_str(), 0, &errbuf);

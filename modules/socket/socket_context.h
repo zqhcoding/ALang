@@ -58,11 +58,12 @@ typedef struct SocketContext {
   std::atomic<int> recvMax{0};  // tcpRecvBytes per-call read cap (bytes)
   // Handle kind carried by the container object owning this context:
   // 0 = a tcpConnect/tcpAccept connection, 1 = a tcpListen listener,
-  // 2 = a udpBind UDP handle. The typed-error contract distinguishes
-  // "not this module's handle at all" (TypeError) from "a handle of the
-  // wrong family" (also TypeError), so recv/send entry points can reject
-  // a connection parked on a listener fd or a datagram call on a TCP
-  // socket instead of failing deep inside a syscall with a confusing error.
+  // 2 = a udpBind UDP handle, 3 = a unixConnect connection. The
+  // typed-error contract distinguishes "not this module's handle at all"
+  // (TypeError) from "a handle of the wrong family" (also TypeError), so
+  // recv/send entry points can reject a connection parked on a listener fd
+  // or a datagram call on a TCP socket instead of failing deep inside a
+  // syscall with a confusing error.
   int kind{0};
 
   // Refcount: 1 = the owner side (coro resume / close / finalize paths). Each

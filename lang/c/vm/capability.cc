@@ -334,6 +334,32 @@ CapabilityDecision VM::CheckNetHost(const std::string &host, bool listen) {
   return policy.auditMode ? CapabilityDecision::Audit : CapabilityDecision::Deny;
 }
 
+CapabilityDecision VM::CheckUnixSocketPath(const std::string &path) {
+  std::lock_guard<std::mutex> lock(capabilityMutex_);
+  const CapabilityPolicy &policy = capabilityPolicy_;
+  // Revocation list first.
+  for (const auto &rule : policy.netDenyHosts) {
+    if (rule == path) {
+      return CapabilityDecision::Deny;
+    }
+  }
+  if (IsToggleRevokedUnlocked(CapabilityKind::NetConnect)) {
+    return CapabilityDecision::Deny;
+  }
+  if (!policy.enabled || policy.allowAll || policy.doorsOpen) {
+    return CapabilityDecision::Allow;
+  }
+  if (policy.netAll || policy.netConnectAll) {
+    return CapabilityDecision::Allow;
+  }
+  for (const auto &rule : policy.netConnectHosts) {
+    if (rule == path) {
+      return CapabilityDecision::Allow;
+    }
+  }
+  return policy.auditMode ? CapabilityDecision::Audit : CapabilityDecision::Deny;
+}
+
 CapabilityDecision VM::CheckSpawn(const std::string &executable) {
   // Resolve the rule side to the same canonical spelling the call boundary
   // supplies: an executable path rule is canonicalized, a bare name rule
@@ -968,6 +994,12 @@ void VM::GateNativeCallStr(const NativeFuncExt *ext, const std::vector<std::stri
     if (fn == "tcpConnect" || fn == "dnsResolve") {
       const std::string host = HostFromEndpoint(argStr(0));
       EnforceCapability(CheckNetHost(host, false), CapabilityKind::NetConnect, host);
+    } else if (fn == "unixConnect") {
+      // The guarded resource is the socket path. A Unix-domain connect is
+      // judged under net.connect like every other outbound connection, with
+      // an exact path comparison so a path grant cannot widen into another
+      // spelling on case-sensitive filesystems.
+      EnforceCapability(CheckUnixSocketPath(argStr(0)), CapabilityKind::NetConnect, argStr(0));
     } else if (fn == "udpSendTo") {
       // udpSendTo(handle, data, host, port): the guarded resource is the
       // destination host in slot 2, not the bound handle in slot 0. Judging

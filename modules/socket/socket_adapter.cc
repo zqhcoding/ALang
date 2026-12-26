@@ -441,6 +441,7 @@ static void RaiseSocketCtxError(LangModuleApi *api, SocketContext *ctx) {
   int err = ctx->connectError;
   int soErr = ctx->firstErrcode;
   const char *peerHost = ctx->peerHost != nullptr ? ctx->peerHost : "";
+  bool isUnix = ctx->kind == 3;
   LangSlot peerHostVal = MkStr(api, peerHost);
   LangSlot peerPortVal = api->MakeInt(api, ctx->resultPort);
   LangSlot timeoutVal = api->MakeFloat(api, ctx->timeoutSec);
@@ -465,6 +466,10 @@ static void RaiseSocketCtxError(LangModuleApi *api, SocketContext *ctx) {
     typeName = "TimeoutError";
   } else if (soErr == WSAECONNRESET) {
     typeName = "ConnectionResetError";
+  } else if (isUnix && soErr == ENOENT) {
+    // AF_UNIX on Windows reports a missing socket path through the CRT
+    // errno value, which has no WSA_ prefixed twin.
+    typeName = "FileNotFoundError";
   }
 #else
   const char *typeName = "ConnectionError";
@@ -474,12 +479,28 @@ static void RaiseSocketCtxError(LangModuleApi *api, SocketContext *ctx) {
     typeName = "TimeoutError";
   } else if (soErr == ECONNRESET) {
     typeName = "ConnectionResetError";
+  } else if (isUnix && soErr == ENOENT) {
+    typeName = "FileNotFoundError";
+  } else if (isUnix && (soErr == EACCES || soErr == EPERM)) {
+    typeName = "PermissionError";
   }
 #endif
   if (strcmp(typeName, "TimeoutError") == 0) {
+    if (isUnix) {
+      const char *names[] = {"path", "timeoutSec", "errno"};
+      LangSlot vals[] = {peerHostVal, timeoutVal, errnoVal};
+      RaiseErrEx(api, typeName, "unixConnect timed out", names, vals, 3);
+      return;
+    }
     const char *names[] = {"timeoutSec", "errno"};
     LangSlot timeoutVals[] = {timeoutVal, errnoVal};
     RaiseErrEx(api, typeName, "socket operation timed out", names, timeoutVals, 2);
+    return;
+  }
+  if (isUnix) {
+    const char *names[] = {"path", "errno"};
+    LangSlot vals[] = {peerHostVal, errnoVal};
+    RaiseErrEx(api, typeName, "unix socket connection error", names, vals, 2);
     return;
   }
   const char *names[] = {"peerHost", "peerPort", "errno"};
@@ -702,6 +723,91 @@ LangSlot SocketTcpConnect(LangModuleApi *api, void *data, const LangSlot *args, 
   }
   return api->MakeVoid(api);
 }
+// ========== Unix Connect ==========
+// Same dual-mode park/timeout machinery as the TCP connect; the connection
+// object is consumed by tcpSend/tcpRecv/tcpRecvBytes/tcpClose unchanged. The
+// async connect worker never produces the DNS outcome for the Unix family.
+LangSlot SocketUnixConnect(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
+  (void)data;
+  SocketContext *ctx = static_cast<SocketContext *>(api->coro->ResumeContext(api));
+  if (ctx != nullptr) {
+    // Defensive timer cancel (same pre-arm race as the TCP resume path).
+    CancelSocketTimer(api, ctx);
+    if (ctx->handle == nullptr && (ctx->connectError != 0 || ctx->firstErrcode != 0)) {
+      // Connect failed (ENOENT, refused, timeout). Report as typed exception.
+      RaiseSocketCtxError(api, ctx);
+      return api->MakeVoid(api);
+    }
+    if (ctx->handle == nullptr) {
+      // Resume without a result or a recorded error: a spurious wakeup that
+      // should not happen. Report a typed failure instead of silently
+      // returning void (forbids silent-failure returns).
+      ctx->cancelled = 1;
+      SocketContextRelease(ctx);
+      RaiseErr(api, "OSError", "unixConnect: connection did not complete");
+      return api->MakeVoid(api);
+    }
+    // Success: return connection dict
+    LangSlot connObj = api->NewContainer(api, LANG_CONTAINER_DICT);
+    BindSocketCtx(api, connObj, ctx, SocketTcpCtxFinalize);
+    return connObj;
+  }
+  if (argc < 1 || args[0].type != LANG_SLOT_STRING || args[0].value.strVal == nullptr) {
+    RaiseErr(api, "TypeError", "unixConnect requires (path: str[, timeout: num])");
+    return api->MakeVoid(api);
+  }
+  int pathLen = (int)LangSlotStrLen(&args[0]);
+  const char *path = args[0].value.strVal;
+  if (pathLen == 0) {
+    RaiseErr(api, "TypeError", "unixConnect path must not be empty");
+    return api->MakeVoid(api);
+  }
+  if (pathLen >= SocketUnixPathLimit()) {
+    RaiseSockErrno(api, "unixConnect: path too long", ENAMETOOLONG);
+    return api->MakeVoid(api);
+  }
+  double timeoutSec = 0.0;
+  if (argc >= 2 && args[1].type != LANG_SLOT_VOID) {
+    if (args[1].type != LANG_SLOT_INT && args[1].type != LANG_SLOT_FLOAT) {
+      RaiseErr(api, "TypeError", "unixConnect timeout must be a number");
+      return api->MakeVoid(api);
+    }
+    timeoutSec = args[1].type == LANG_SLOT_FLOAT ? args[1].value.floatVal : static_cast<double>(args[1].value.intVal);
+  }
+  ctx = SocketContextNew();
+  ctx->langCoro = api->coro->Frame(api);
+  ctx->langApi = api;
+  ctx->timeoutSec = timeoutSec;
+  ctx->resultPort = 0;
+  ctx->peerHost = (char *)malloc((size_t)pathLen + 1);
+  if (ctx->peerHost == nullptr) {
+    SocketContextRelease(ctx);
+    RaiseErr(api, "OSError", "unixConnect: out of memory");
+    return api->MakeVoid(api);
+  }
+  memcpy((void *)ctx->peerHost, path, (size_t)pathLen);
+  ((char *)ctx->peerHost)[pathLen] = '\0';
+  ctx->op = 1;
+  ctx->cancelled = 0;
+  ctx->kind = 3;
+  // Launch the async connect in a background thread. The thread ALWAYS posts
+  // OnTcpConnectReady(ctx) when done - even on cancellation - so the posted
+  // callback holds a reference from here until it runs on the event loop.
+  SocketContextRetain(ctx);
+  SocketUnixConnectAsync(path, api, OnTcpConnectReady, ctx, &ctx->cancelled);
+  if (timeoutSec > 0.0) {
+    uint32_t delayMs = static_cast<uint32_t>(timeoutSec * 1000.0);
+    if (delayMs < 1) {
+      delayMs = 1;
+    }
+    ctx->timerHandle = SocketArmTimer(api, ctx, delayMs);
+  }
+  int resumed = LANG_RESUMED;
+  // A nested-native park refusal raises the pending RuntimeError at the call
+  // boundary: return MakeVoid without further VM calls.
+  (void)SocketPark(api, ctx, SocketCoroContextCleanup, SocketCoroContextCleanup, &resumed);
+  return api->MakeVoid(api);
+}
 // Connect-completion dispatch (EPOLLOUT on the in-progress socket). Same ctx
 // discipline as the read events: langCoro cached and field writes staged
 // before the cancel calls. Mid-run nothing but the parked coroutine owns
@@ -730,13 +836,16 @@ static void OnTcpConnectEvent(LangModuleApi *api, void *ctxVoid, int fd, uint32_
   }
   // Connected successfully - cancel timeout and register for read events.
   // NODELAY keeps request-response round-trips out of the Nagle + delayed-ACK
-  // stall window (the client function set is streaming-oriented by contract).
-  // recvArmed stays 0: no recv is parked yet, so read events are inert until
-  // the first recv arms its wait - an early EOF/RST waits in the kernel for
-  // the caller's first read instead of delivering into a coro that already
-  // resumed from the connect.
+  // stall window (the client function set is streaming-oriented by contract);
+  // it is TCP-only and skipped for Unix-domain connections. recvArmed stays
+  // 0: no recv is parked yet, so read events are inert until the first recv
+  // arms its wait - an early EOF/RST waits in the kernel for the caller's
+  // first read instead of delivering into a coro that already resumed from
+  // the connect.
   CancelSocketTimer(api, ctx);
-  SocketTcpSetNoDelay(fd);
+  if (ctx->kind != 3) {
+    SocketTcpSetNoDelay(fd);
+  }
   ctx->fdHandle = SocketRewatchFd(api, ctx, fd, LANG_LOOP_READ, OnTcpReadEvent);
   // A concurrent tcpClose/finalize claim may have landed while the rewatch
   // was in flight: without the revert the fresh watch would outlive the
@@ -1117,10 +1226,10 @@ LangSlot SocketTcpRecv(LangModuleApi *api, void *data, const LangSlot *args, int
   if (ctx->handle == nullptr) {
     return api->MakeString(api, "", 0);
   }
-  if (ctx->kind != 0) {
-    // A listener or UDP handle carries a context too; recv needs a
-    // connected socket. The syscall-level failure of a recv on a listening
-    // fd (ENOTCONN) must not surface instead of the contract error.
+  if (ctx->kind != 0 && ctx->kind != 3) {
+    // A listener, UDP handle or non-connection carries a context too; recv
+    // needs a connected socket. The syscall-level failure of a recv on a
+    // listening fd (ENOTCONN) must not surface instead of the contract error.
     RaiseErr(api, "TypeError", "tcpRecv requires a connection object (from tcpConnect or tcpAccept)");
     return api->MakeVoid(api);
   }
@@ -1281,8 +1390,9 @@ LangSlot SocketTcpRecvBytes(LangModuleApi *api, void *data, const LangSlot *args
   if (ctx->handle == nullptr) {
     return api->MakeBytes(api, "", 0);
   }
-  if (ctx->kind != 0) {
-    // Listener or UDP handle: recv needs a connected socket (see tcpRecv).
+  if (ctx->kind != 0 && ctx->kind != 3) {
+    // Listener, UDP handle or non-connection: recv needs a connected socket
+    // (see tcpRecv).
     RaiseErr(api, "TypeError", "tcpRecvBytes requires a connection object (from tcpConnect or tcpAccept)");
     return api->MakeVoid(api);
   }

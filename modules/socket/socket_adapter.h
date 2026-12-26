@@ -9,6 +9,7 @@ LangSlot SocketDnsResolve(LangModuleApi *api, void *data, const LangSlot *args, 
 LangSlot SocketTcpListen(LangModuleApi *api, void *data, const LangSlot *args, int argc);
 LangSlot SocketTcpAccept(LangModuleApi *api, void *data, const LangSlot *args, int argc);
 LangSlot SocketTcpConnect(LangModuleApi *api, void *data, const LangSlot *args, int argc);
+LangSlot SocketUnixConnect(LangModuleApi *api, void *data, const LangSlot *args, int argc);
 LangSlot SocketTcpSend(LangModuleApi *api, void *data, const LangSlot *args, int argc);
 LangSlot SocketTcpRecv(LangModuleApi *api, void *data, const LangSlot *args, int argc);
 LangSlot SocketTcpRecvBytes(LangModuleApi *api, void *data, const LangSlot *args, int argc);

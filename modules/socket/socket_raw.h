@@ -24,6 +24,16 @@ int SocketTcpConnect(const char *host, int port);
 // connecting socket as writable with SO_ERROR == 0, which misclassifies
 // refused connections as successful.
 int SocketTcpConnectEx(const char *host, int port, int *err, const std::atomic<int> *cancelFlag);
+
+// Starts a non-blocking connect on an AF_UNIX stream socket. Same contract
+// as SocketTcpConnectEx: a valid fd on success, -1 with *err carrying either
+// a SOCK_CONNECT_ERR_* marker or the platform error code on failure. Unix
+// domain connects complete or fail synchronously on POSIX (no EINPROGRESS),
+// so the fd, when returned, is already writable.
+int SocketUnixConnectEx(const char *path, int *err, const std::atomic<int> *cancelFlag);
+// Maximum usable path length for a sockaddr_un sun_path (without the NUL);
+// the adapter validates against this before parking.
+int SocketUnixPathLimit(void);
 int SocketTcpWrite(int fd, const char *data, int len);
 void RawTcpClose(int fd);
 
@@ -49,5 +59,11 @@ void SocketDnsResolve(const char *hostname, LangModuleApi *api, void (*cb)(void 
 // later at EPOLLOUT time (SO_ERROR), not reported through this callback.
 void SocketTcpConnectAsync(const char *host, int port, LangModuleApi *api, void (*cb)(void *ctx, int fd, int err),
                            void *userCtx, const std::atomic<int> *cancelFlag);
+
+// Async Unix-domain connect: creates the socket and starts the non-blocking
+// connect in a background thread, posting the same completion shape as the
+// TCP variant (cb(ctx, fd, err) on the event loop thread).
+void SocketUnixConnectAsync(const char *path, LangModuleApi *api, void (*cb)(void *ctx, int fd, int err), void *userCtx,
+                            const std::atomic<int> *cancelFlag);
 
 #endif

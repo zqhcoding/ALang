@@ -1989,6 +1989,11 @@ class VM {
 
   CapabilityDecision CheckFsPath(const std::string &path, bool write);
   CapabilityDecision CheckNetHost(const std::string &host, bool listen);
+  // Unix-domain socket path connect: same lists as the net.connect host
+  // rules, matched EXACTLY against the path (no host suffix folding, no
+  // case folding) so a path grant cannot widen into a different spelling
+  // on case-sensitive filesystems.
+  CapabilityDecision CheckUnixSocketPath(const std::string &path);
   CapabilityDecision CheckEnvName(const std::string &name, bool write);
   // Whether a child process of this run may inherit the host environment
   // variable `name`: the env.read decision of an enforcing, denying policy.

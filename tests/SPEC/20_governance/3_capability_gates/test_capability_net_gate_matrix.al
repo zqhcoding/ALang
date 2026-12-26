@@ -87,6 +87,18 @@ AssertAllowed(r, "http.staticFile")
 r = Run("--permission --allow-net --deny-net=127.0.0.1", "socket.tcpConnect")
 assert(r.find("DENIED net.connect") >= 0, %"deny-net must win over allow-net, got: {r}")
 
+# 6) Unix-domain connect: net.connect on the exact socket path. The exact
+#    path grant must not widen to another socket path in the same directory
+#    (path rules compare exactly, no host-style suffix or case folding).
+r = Run("--permission", "socket.unixConnect")
+assert(r.find("DENIED net.connect") >= 0, %"unixConnect without a grant must deny net.connect, got: {r}")
+r = Run("--permission --allow-net=" + FX + "/ctl.sock", "socket.unixConnect")
+AssertAllowedClosedPort(r, "socket.unixConnect")
+r = Run("--permission --allow-net=" + FX + "/ctl.sock", "socket.unixConnectOther")
+assert(r.find("DENIED net.connect") >= 0, %"an exact path grant must not cover another socket path, got: {r}")
+r = Run("--permission --allow-net --deny-net=" + FX + "/ctl.sock", "socket.unixConnect")
+assert(r.find("DENIED net.connect") >= 0, %"deny-net must win over allow-net for unix paths, got: {r}")
+
 fs.removeTree(FX)
 
 <: "PASS: net gate matrix"
