@@ -75,7 +75,35 @@ static void RaisePtyErrnoError(LangModuleApi *api, const char *msg, int err) {
   LangSlot errnoVal = api->MakeInt(api, err);
   const char *names[] = {"errno"};
   LangSlot vals[] = {errnoVal};
-  RaiseErrEx(api, "OSError", msg, names, vals, 1);
+  // The errno refines the class where a typed subclass exists (file opens),
+  // so a missing stderr-file directory reports FileNotFoundError the same way
+  // an fs.open would.
+  const char *typeName = "OSError";
+  if (err == ENOENT) {
+    typeName = "FileNotFoundError";
+  } else if (err == EACCES || err == EPERM) {
+    typeName = "PermissionError";
+  }
+  RaiseErrEx(api, typeName, msg, names, vals, 1);
+}
+// Open the stderr redirection file for a spawn: create if missing, append.
+// The parent opens it so an unusable path fails the spawn with a typed error
+// instead of an opaque child exit status; the fd is inherited by the forked
+// child, which dups it onto descriptor 2 before exec. Returns -1 after
+// reporting the error.
+static int PtyOpenStderrFile(LangModuleApi *api, const std::string &path) {
+  if (api->policy != nullptr && api->policy->EnforceCapability != nullptr) {
+    // A governed run must hold the fs.write grant for the redirection
+    // target: the child writes there outside the script's own file calls,
+    // so the call-boundary gate cannot judge it.
+    api->policy->EnforceCapability(api, "fs.write", path.c_str());
+  }
+  int fd = open(path.c_str(), O_WRONLY | O_CREAT | O_APPEND, 0644);
+  if (fd < 0) {
+    RaisePtyErrnoError(api, "pty.spawn: cannot open stderr file", errno);
+    return -1;
+  }
+  return fd;
 }
 // Monotonic clock in milliseconds for wait-window deadlines.
 static double PtyNowMs() {
@@ -591,14 +619,34 @@ LangSlot PtySpawn(LangModuleApi *api, void *data, const LangSlot *args, int argc
   ws.ws_col = static_cast<unsigned short>(cols);
   ws.ws_xpixel = 0;
   ws.ws_ypixel = 0;
+  // stderr redirection: with stderrFile the child's descriptor 2 opens the
+  // file (create if missing, append) while stdin/stdout stay on the pseudo
+  // terminal. The parent opens the file so an unusable path fails the spawn
+  // with a typed error instead of an opaque child exit status.
+  int stderrFd = -1;
+  if (!opts.stderrFile.empty()) {
+    stderrFd = PtyOpenStderrFile(api, opts.stderrFile);
+    if (stderrFd < 0) {
+      return api->MakeVoid(api);
+    }
+  }
   int masterFd;
   const rlim_t childFsLimit = ChildFsSizeLimit(api);
   pid_t childPid = forkpty(&masterFd, nullptr, nullptr, &ws);
   if (childPid == -1) {
+    if (stderrFd >= 0) {
+      close(stderrFd);
+    }
     RaisePtyErrnoError(api, "pty.spawn: forkpty failed", errno);
     return api->MakeVoid(api);
   }
   if (childPid == 0) {
+    if (stderrFd >= 0) {
+      dup2(stderrFd, 2);
+      if (stderrFd > 2) {
+        close(stderrFd);
+      }
+    }
     if (!opts.cwd.empty() && chdir(opts.cwd.c_str()) != 0) {
       _exit(126);
     }
@@ -616,6 +664,9 @@ LangSlot PtySpawn(LangModuleApi *api, void *data, const LangSlot *args, int argc
     }
     execve(resolvedExe.c_str(), childArgv.data(), envp.data());
     _exit(127);
+  }
+  if (stderrFd >= 0) {
+    close(stderrFd);
   }
   LangSlot obj = api->NewContainer(api, LANG_CONTAINER_NONE);
   if (obj.type != LANG_SLOT_OBJECT) {

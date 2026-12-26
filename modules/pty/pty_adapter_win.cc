@@ -257,6 +257,40 @@ LangSlot PtySpawn(LangModuleApi *api, void *data, const LangSlot *args, int argc
     argv.push_back(command);
   }
   std::string cmdline = BuildCommandLine(argv);
+  // stderr redirection: with stderrFile the child's standard error handle
+  // opens the file (create if missing, append) while stdin/stdout stay wired
+  // to the pseudo console. The parent opens the file so an unusable path
+  // fails the spawn with a typed error instead of an opaque child exit.
+  HANDLE stderrHandle = nullptr;
+  if (!opts.stderrFile.empty()) {
+    if (api->policy != nullptr && api->policy->EnforceCapability != nullptr) {
+      // A governed run must hold the fs.write grant for the redirection
+      // target: the child writes there outside the script's own file calls,
+      // so the call-boundary gate cannot judge it.
+      api->policy->EnforceCapability(api, "fs.write", opts.stderrFile.c_str());
+    }
+    SECURITY_ATTRIBUTES inheritSa;
+    inheritSa.nLength = sizeof(inheritSa);
+    inheritSa.bInheritHandle = TRUE;
+    inheritSa.lpSecurityDescriptor = nullptr;
+    stderrHandle =
+      CreateFileW(U8ToWide(opts.stderrFile.c_str()).c_str(), FILE_APPEND_DATA | SYNCHRONIZE,
+                  FILE_SHARE_READ | FILE_SHARE_WRITE, &inheritSa, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (stderrHandle == INVALID_HANDLE_VALUE) {
+      DWORD err = GetLastError();
+      const char *typeName = "OSError";
+      if (err == ERROR_FILE_NOT_FOUND || err == ERROR_PATH_NOT_FOUND) {
+        typeName = "FileNotFoundError";
+      } else if (err == ERROR_ACCESS_DENIED) {
+        typeName = "PermissionError";
+      }
+      LangSlot errnoVal = api->MakeInt(api, static_cast<long long>(err));
+      const char *names[] = {"errno"};
+      LangSlot vals[] = {errnoVal};
+      RaiseErrEx(api, typeName, "pty.spawn: cannot open stderr file", names, vals, 1);
+      return api->MakeVoid(api);
+    }
+  }
   HANDLE inRead = nullptr, inWrite = nullptr, outRead = nullptr, outWrite = nullptr;
   HPCON hpc = nullptr;
   STARTUPINFOEXW si;
@@ -268,6 +302,9 @@ LangSlot PtySpawn(LangModuleApi *api, void *data, const LangSlot *args, int argc
   sa.bInheritHandle = TRUE;
   sa.lpSecurityDescriptor = nullptr;
   if (!CreatePipe(&inRead, &inWrite, &sa, 0) || !CreatePipe(&outRead, &outWrite, &sa, 0)) {
+    if (stderrHandle != nullptr) {
+      CloseHandle(stderrHandle);
+    }
     RaiseErr(api, "RuntimeError", "pty.spawn: CreatePipe failed");
     return api->MakeVoid(api);
   }
@@ -277,6 +314,9 @@ LangSlot PtySpawn(LangModuleApi *api, void *data, const LangSlot *args, int argc
     CloseHandle(inWrite);
     CloseHandle(outRead);
     CloseHandle(outWrite);
+    if (stderrHandle != nullptr) {
+      CloseHandle(stderrHandle);
+    }
     RaiseErr(api, "RuntimeError", "pty.spawn: SetHandleInformation failed");
     return api->MakeVoid(api);
   }
@@ -289,6 +329,10 @@ LangSlot PtySpawn(LangModuleApi *api, void *data, const LangSlot *args, int argc
     CloseHandle(inWrite);
     CloseHandle(outRead);
     CloseHandle(outWrite);
+    ClosePseudoConsole(hpc);
+    if (stderrHandle != nullptr) {
+      CloseHandle(stderrHandle);
+    }
     RaiseErr(api, "RuntimeError", "pty.spawn: CreatePseudoConsole failed");
     return api->MakeVoid(api);
   }
@@ -300,18 +344,28 @@ LangSlot PtySpawn(LangModuleApi *api, void *data, const LangSlot *args, int argc
   // pseudo-console attachment wires the child's console handles. Do NOT pass
   // the ConPTY pipes as the child's std handles: the child's stdin then becomes
   // a raw pipe that console reads (GetConsoleMode / cmd.exe input) fail on, so
-  // interactive input never reaches the child.
+  // interactive input never reaches the child. With stderrFile, hStdError is
+  // the (inheritable) file handle instead of NULL; the pseudo-console
+  // attachment wires the remaining NULL std handles and the handle list
+  // restricts inheritance to exactly that file.
   si.StartupInfo.cb = sizeof(si);
   si.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
+  if (stderrHandle != nullptr) {
+    si.StartupInfo.hStdError = stderrHandle;
+  }
   SIZE_T sz = 0;
-  InitializeProcThreadAttributeList(nullptr, 1, 0, &sz);
+  InitializeProcThreadAttributeList(nullptr, stderrHandle != nullptr ? 2 : 1, 0, &sz);
   si.lpAttributeList = static_cast<PPROC_THREAD_ATTRIBUTE_LIST>(malloc(sz));
-  if (si.lpAttributeList == nullptr || !InitializeProcThreadAttributeList(si.lpAttributeList, 1, 0, &sz)) {
+  if (si.lpAttributeList == nullptr ||
+      !InitializeProcThreadAttributeList(si.lpAttributeList, stderrHandle != nullptr ? 2 : 1, 0, &sz)) {
     CloseHandle(inRead);
     CloseHandle(inWrite);
     CloseHandle(outRead);
     CloseHandle(outWrite);
     ClosePseudoConsole(hpc);
+    if (stderrHandle != nullptr) {
+      CloseHandle(stderrHandle);
+    }
     RaiseErr(api, "RuntimeError", "pty.spawn: InitializeProcThreadAttributeList failed");
     return api->MakeVoid(api);
   }
@@ -324,8 +378,28 @@ LangSlot PtySpawn(LangModuleApi *api, void *data, const LangSlot *args, int argc
     DeleteProcThreadAttributeList(si.lpAttributeList);
     free(si.lpAttributeList);
     ClosePseudoConsole(hpc);
+    if (stderrHandle != nullptr) {
+      CloseHandle(stderrHandle);
+    }
     RaiseErr(api, "RuntimeError", "pty.spawn: UpdateProcThreadAttribute failed");
     return api->MakeVoid(api);
+  }
+  HANDLE inheritList[1];
+  if (stderrHandle != nullptr) {
+    inheritList[0] = stderrHandle;
+    if (!UpdateProcThreadAttribute(si.lpAttributeList, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, inheritList,
+                                   sizeof(inheritList), nullptr, nullptr)) {
+      CloseHandle(inRead);
+      CloseHandle(inWrite);
+      CloseHandle(outRead);
+      CloseHandle(outWrite);
+      DeleteProcThreadAttributeList(si.lpAttributeList);
+      free(si.lpAttributeList);
+      ClosePseudoConsole(hpc);
+      CloseHandle(stderrHandle);
+      RaiseErr(api, "RuntimeError", "pty.spawn: UpdateProcThreadAttribute(handle list) failed");
+      return api->MakeVoid(api);
+    }
   }
   // A governed run hands a child only the host variables it may read.
   const std::function<bool(const std::string &)> inheritFilter = MakeEnvInheritFilter(api);
@@ -394,7 +468,8 @@ LangSlot PtySpawn(LangModuleApi *api, void *data, const LangSlot *args, int argc
   if (opts.newProcessGroup) {
     creationFlags |= CREATE_NEW_PROCESS_GROUP;
   }
-  BOOL ok = CreateProcessW(nullptr, const_cast<wchar_t *>(wcmdline.c_str()), nullptr, nullptr, FALSE, creationFlags,
+  BOOL ok = CreateProcessW(nullptr, const_cast<wchar_t *>(wcmdline.c_str()), nullptr, nullptr,
+                           stderrHandle != nullptr ? TRUE : FALSE, creationFlags,
                            (opts.clearEnv || !opts.env.empty() || envFiltered) ? envBlock.data() : nullptr,
                            opts.cwd.empty() ? nullptr : wcwd.c_str(), &si.StartupInfo, &pi);
   if (!ok) {
@@ -405,8 +480,16 @@ LangSlot PtySpawn(LangModuleApi *api, void *data, const LangSlot *args, int argc
     DeleteProcThreadAttributeList(si.lpAttributeList);
     free(si.lpAttributeList);
     ClosePseudoConsole(hpc);
+    if (stderrHandle != nullptr) {
+      CloseHandle(stderrHandle);
+    }
     RaiseErr(api, "RuntimeError", "pty.spawn: CreateProcess failed");
     return api->MakeVoid(api);
+  }
+  if (stderrHandle != nullptr) {
+    // The child holds its own copy of the handle; this side can close it.
+    CloseHandle(stderrHandle);
+    stderrHandle = nullptr;
   }
   HANDLE job = CreateJobObjectW(nullptr, nullptr);
   if (job != nullptr) {

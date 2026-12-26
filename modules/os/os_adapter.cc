@@ -2382,6 +2382,13 @@ LangSlot OsSpawnProcess(LangModuleApi *api, void *data, const LangSlot *args, in
     if (!ParseProcessOptions(api, args[2], &opts)) {
       return api->MakeVoid(api);
     }
+    if (!opts.stderrFile.empty()) {
+      // The shared option parser accepts the pty-only key; spawnProcess has
+      // no stderr redirection, and silently dropping it would lose event
+      // streams the caller believes are captured.
+      RaiseErr(api, "TypeError", "spawnProcess does not support stderrFile (pty.spawn only)");
+      return api->MakeVoid(api);
+    }
   }
   if (argc > 3) {
     RaiseErr(api, "TypeError", "spawnProcess takes at most 3 arguments");
@@ -2716,6 +2723,13 @@ LangSlot OsSpawnProcess(LangModuleApi *api, void *data, const LangSlot *args, in
   ProcessLaunchOptions opts;
   if (argc >= 3 && args[2].type != LANG_SLOT_VOID) {
     if (!ParseProcessOptions(api, args[2], &opts)) {
+      return api->MakeVoid(api);
+    }
+    if (!opts.stderrFile.empty()) {
+      // The shared option parser accepts the pty-only key; spawnProcess has
+      // no stderr redirection, and silently dropping it would lose event
+      // streams the caller believes are captured.
+      RaiseErr(api, "TypeError", "spawnProcess does not support stderrFile (pty.spawn only)");
       return api->MakeVoid(api);
     }
   }

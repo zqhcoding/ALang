@@ -20,6 +20,7 @@ struct ProcessLaunchOptions {
   bool shell{false};
   int timeoutMs{-1};
   std::string cwd;
+  std::string stderrFile;
   std::vector<std::pair<std::string, std::string>> env;
 };
 
@@ -71,6 +72,10 @@ inline bool ParseProcessOptions(LangModuleApi *api, const LangSlot &optsSlot, Pr
   v = api->Get(api, optsSlot, ProcessKeySlot(api, "cwd"), 0);
   if (v.type == LANG_SLOT_STRING && v.value.strVal != nullptr) {
     out->cwd = std::string(v.value.strVal, v.strLen != 0 ? v.strLen : strlen(v.value.strVal));
+  }
+  v = api->Get(api, optsSlot, ProcessKeySlot(api, "stderrFile"), 0);
+  if (v.type == LANG_SLOT_STRING && v.value.strVal != nullptr) {
+    out->stderrFile = std::string(v.value.strVal, v.strLen != 0 ? v.strLen : strlen(v.value.strVal));
   }
   v = api->Get(api, optsSlot, ProcessKeySlot(api, "env"), 0);
   if (v.type == LANG_SLOT_OBJECT) {
