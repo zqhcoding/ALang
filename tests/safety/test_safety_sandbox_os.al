@@ -135,8 +135,16 @@ if sys.platform == "darwin" {
                  "{\"version\":1,\"fs\":{\"read\":[\"" + real +
                  "\"],\"write\":[\"" + writeDir + "\"],\"deny\":[\"" + secretReal + "\"]},\"net\":\"none\"}")
     rc = os.system("\"" + bin + "\" --sandbox-os=\"" + policyPath + "\" \"" + child + "\" \"" + okPath + "\" \"" +
-                   denyPath + "\" \"" + roProbePath + "\" >NUL 2>&1")
-    assert(rc == 0, "Windows sandbox child failed: " + str(rc))
+                   denyPath + "\" \"" + roProbePath + "\" >\"" + real + "/launch_out.txt\" 2>&1")
+    if rc != 0 {
+        # The launcher (or the container child) failed: surface its stderr in
+        # the assert instead of reducing the failure to an exit code - a
+        # filtered-token session fails the grants, and the launcher's
+        # fail-closed diagnostic (path, win32 error, remedy) is the useful
+        # artifact. Redirect into the scratch dir (parent-owned, unsandboxed).
+        detail = fs.exists(real + "/launch_out.txt") ? fs.readFile(real + "/launch_out.txt") : ""
+        assert(false, "Windows sandbox child failed: rc=" + str(rc) + ": " + detail)
+    }
     assert(fs.exists(okPath), "allowed path was not writable under sandbox")
     report = fs.readFile(okPath)
     assert(report.find("RO-DENIED") >= 0, "application dir must be read-only under sandbox: " + report)

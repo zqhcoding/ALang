@@ -113,13 +113,18 @@ struct AclPatch {
 
 // Adds one inheritable trustee ACE to a path's DACL and propagates it through
 // the subtree. Returns false when the entry cannot be written (the caller
-// fails closed).
-bool GrantPathAccess(const std::wstring &path, PSID sid, DWORD accessMask, bool allow) {
+// fails closed). *errCode carries the win32 error of the failing call so the
+// caller reports the real cause: the trace through this function ends with
+// LocalFree, which does not preserve GetLastError.
+bool GrantPathAccess(const std::wstring &path, PSID sid, DWORD accessMask, bool allow, int *errCode) {
   PACL oldDacl = nullptr;
   PSECURITY_DESCRIPTOR sd = nullptr;
   const DWORD getRc = GetNamedSecurityInfoW(path.c_str(), SE_FILE_OBJECT, DACL_SECURITY_INFORMATION, nullptr, nullptr,
                                             &oldDacl, nullptr, &sd);
   if (getRc != ERROR_SUCCESS) {
+    if (errCode != nullptr) {
+      *errCode = static_cast<int>(getRc);
+    }
     return false;
   }
   EXPLICIT_ACCESSW ea{};
@@ -132,13 +137,33 @@ bool GrantPathAccess(const std::wstring &path, PSID sid, DWORD accessMask, bool 
   const DWORD setEntriesRc = SetEntriesInAclW(1, &ea, oldDacl, &newDacl);
   LocalFree(sd);
   if (setEntriesRc != ERROR_SUCCESS) {
+    if (errCode != nullptr) {
+      *errCode = static_cast<int>(setEntriesRc);
+    }
     return false;
   }
   const DWORD setRc = SetNamedSecurityInfoW(const_cast<LPWSTR>(path.c_str()), SE_FILE_OBJECT, DACL_SECURITY_INFORMATION,
                                             nullptr, nullptr, newDacl, nullptr);
   LocalFree(newDacl);
-  return setRc == ERROR_SUCCESS;
+  if (setRc != ERROR_SUCCESS) {
+    if (errCode != nullptr) {
+      *errCode = static_cast<int>(setRc);
+    }
+    return false;
+  }
+  return true;
 }
+
+// The launcher must write the DACL of every granted path and the Low label of
+// every write path. A UAC filtered token (schtasks default, non-elevated CI
+// agents) carries the Administrators membership as deny-only, so those writes
+// fail on a tree owned by Administrators - the filter grants no channel to
+// self-authorize WRITE_DAC or the ownership check the label write needs. The
+// error text points at the two working remedies instead of leaving a bare
+// win32 code.
+const char *kGrantDeniedHint =
+  " (this session's token cannot modify the ACL of a tree it does not own; "
+  "run elevated - scheduled tasks: /RL HIGHEST - or move the checkout under a user-owned path)";
 
 // Best-effort cleanup: removes every ACE that belongs to the sandbox identity
 // from the path's DACL (propagates through the subtree the same way).
@@ -297,6 +322,7 @@ int RunSandboxLauncher(const std::string &policyPath, const std::string &scriptP
     std::string policyErr;
     if (!LoadSandboxPolicy(policyPath, &policy, &policyErr)) {
       FreeSid(containerSid);
+      DeleteAppContainerProfile(containerName.c_str());
       if (error != nullptr) {
         *error = policyErr;
       }
@@ -304,31 +330,45 @@ int RunSandboxLauncher(const std::string &policyPath, const std::string &scriptP
     }
     if (!policy.execAllow.empty()) {
       FreeSid(containerSid);
+      DeleteAppContainerProfile(containerName.c_str());
       if (error != nullptr) {
         *error = "the Windows AppContainer backend cannot express an executable allowlist";
       }
       return -1;
     }
   }
+  // Fail-closed cleanup: revoke every granted path, drop the container
+  // identity and report the error. Every failure return after the profile
+  // exists goes through this - a skipped cleanup used to leak the AppContainer
+  // profile directory per failed run (LOCALAPPDATA\Packages\alang.sandbox.*
+  // accumulated dozens of residues on one host).
   std::vector<std::wstring> grantedPaths;
+  auto failClosed = [&](const std::string &msg) -> int {
+    for (const std::wstring &path : grantedPaths) {
+      RevokePathAccess(path, containerSid);
+    }
+    FreeSid(containerSid);
+    DeleteAppContainerProfile(containerName.c_str());
+    if (error != nullptr) {
+      *error = msg;
+    }
+    return -1;
+  };
   auto grant = [&](const std::string &pathUtf8, DWORD mask, bool allow) -> bool {
     const std::wstring path = WideFromUtf8(pathUtf8);
     if (path.empty() || GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES) {
-      if (error != nullptr) {
-        *error = "sandbox policy path does not exist: " + pathUtf8;
-      }
+      failClosed("sandbox policy path does not exist: " + pathUtf8);
       return false;
     }
-    if (allow && !GrantPathAccess(path, containerSid, mask, true)) {
-      if (error != nullptr) {
-        *error = LastErrorText(("cannot grant access to " + pathUtf8).c_str(), GetLastError());
-      }
+    int grantErr = 0;
+    if (allow && !GrantPathAccess(path, containerSid, mask, true, &grantErr)) {
+      failClosed(LastErrorText(("cannot grant access to " + pathUtf8).c_str(), static_cast<DWORD>(grantErr)) +
+                 kGrantDeniedHint);
       return false;
     }
-    if (!allow && !GrantPathAccess(path, containerSid, mask, false)) {
-      if (error != nullptr) {
-        *error = LastErrorText(("cannot deny access to " + pathUtf8).c_str(), GetLastError());
-      }
+    if (!allow && !GrantPathAccess(path, containerSid, mask, false, &grantErr)) {
+      failClosed(LastErrorText(("cannot deny access to " + pathUtf8).c_str(), static_cast<DWORD>(grantErr)) +
+                 kGrantDeniedHint);
       return false;
     }
     grantedPaths.push_back(path);
@@ -338,21 +378,16 @@ int RunSandboxLauncher(const std::string &policyPath, const std::string &scriptP
   const DWORD writeMask = FILE_GENERIC_READ | FILE_GENERIC_WRITE | DELETE;
   for (const std::string &path : policy.fsRead) {
     if (!grant(path, readMask, true)) {
-      FreeSid(containerSid);
       return -1;
     }
   }
   for (const std::string &path : policy.fsWrite) {
     if (!grant(path, writeMask, true)) {
-      FreeSid(containerSid);
       return -1;
     }
     std::string labelErr;
     if (!SetLowMandatoryLabel(WideFromUtf8(path), &labelErr)) {
-      FreeSid(containerSid);
-      if (error != nullptr) {
-        *error = labelErr + ": " + path;
-      }
+      failClosed(labelErr + ": " + path + kGrantDeniedHint);
       return -1;
     }
   }
@@ -364,7 +399,6 @@ int RunSandboxLauncher(const std::string &policyPath, const std::string &scriptP
       continue;
     }
     if (!grant(path, FILE_GENERIC_READ | FILE_GENERIC_WRITE | FILE_GENERIC_EXECUTE, false)) {
-      FreeSid(containerSid);
       return -1;
     }
   }
@@ -395,7 +429,15 @@ int RunSandboxLauncher(const std::string &policyPath, const std::string &scriptP
   for (const std::string &path : implicitReads) {
     const std::wstring wide = WideFromUtf8(path);
     if (!wide.empty() && GetFileAttributesW(wide.c_str()) != INVALID_FILE_ATTRIBUTES) {
-      GrantPathAccess(wide, containerSid, readMask, true);
+      // Explicit validation: an implicit grant the token cannot write used to
+      // be ignored, and the container child started against an unreadable
+      // interpreter tree - the first import failed with rc=1, which masked the
+      // real cause. Fail closed with the grant error instead.
+      int grantErr = 0;
+      if (!GrantPathAccess(wide, containerSid, readMask, true, &grantErr)) {
+        return failClosed(LastErrorText(("cannot grant read access to " + path).c_str(), static_cast<DWORD>(grantErr)) +
+                          kGrantDeniedHint);
+      }
       grantedPaths.push_back(wide);
     }
   }
@@ -417,11 +459,7 @@ int RunSandboxLauncher(const std::string &policyPath, const std::string &scriptP
     wchar_t exePathW[MAX_PATH + 2] = {};
     const DWORD exeLen = GetModuleFileNameW(nullptr, exePathW, MAX_PATH + 1);
     if (exeLen == 0) {
-      FreeSid(containerSid);
-      if (error != nullptr) {
-        *error = LastErrorText("cannot locate this executable", GetLastError());
-      }
-      return -1;
+      return failClosed(LastErrorText("cannot locate this executable", GetLastError()));
     }
     cmdline = "\"" + Utf8FromWide(exePathW) + "\"";
   }
@@ -442,11 +480,19 @@ int RunSandboxLauncher(const std::string &policyPath, const std::string &scriptP
   HANDLE errWrite = nullptr;
   if (!CreatePipe(&outRead, &outWrite, &inheritable, 0) || !SetHandleInformation(outRead, HANDLE_FLAG_INHERIT, 0) ||
       !CreatePipe(&errRead, &errWrite, &inheritable, 0) || !SetHandleInformation(errRead, HANDLE_FLAG_INHERIT, 0)) {
-    FreeSid(containerSid);
-    if (error != nullptr) {
-      *error = LastErrorText("cannot create the launcher pipes", GetLastError());
+    if (outRead != nullptr) {
+      CloseHandle(outRead);
     }
-    return -1;
+    if (outWrite != nullptr) {
+      CloseHandle(outWrite);
+    }
+    if (errRead != nullptr) {
+      CloseHandle(errRead);
+    }
+    if (errWrite != nullptr) {
+      CloseHandle(errWrite);
+    }
+    return failClosed(LastErrorText("cannot create the launcher pipes", GetLastError()));
   }
 
   std::vector<SID_AND_ATTRIBUTES> capabilityAttrs;
@@ -487,15 +533,12 @@ int RunSandboxLauncher(const std::string &policyPath, const std::string &scriptP
   if (!InitializeProcThreadAttributeList(si.lpAttributeList, 1, 0, &attrSize) ||
       !UpdateProcThreadAttribute(si.lpAttributeList, 0, PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES, &capabilities,
                                  sizeof(capabilities), nullptr, nullptr)) {
+    const DWORD attrErr = GetLastError();
     CloseHandle(outRead);
     CloseHandle(outWrite);
     CloseHandle(errRead);
     CloseHandle(errWrite);
-    FreeSid(containerSid);
-    if (error != nullptr) {
-      *error = LastErrorText("cannot prepare the container process attributes", GetLastError());
-    }
-    return -1;
+    return failClosed(LastErrorText("cannot prepare the container process attributes", attrErr));
   }
 
   std::vector<wchar_t> envBlock = ChildEnvironment();
@@ -511,14 +554,11 @@ int RunSandboxLauncher(const std::string &policyPath, const std::string &scriptP
   CloseHandle(outWrite);
   CloseHandle(errWrite);
   if (!created) {
+    const DWORD createErr = GetLastError();
     CloseHandle(outRead);
     CloseHandle(errRead);
     DeleteProcThreadAttributeList(si.lpAttributeList);
-    FreeSid(containerSid);
-    if (error != nullptr) {
-      *error = LastErrorText("cannot start the sandboxed process", GetLastError()) + ": " + cmdline;
-    }
-    return -1;
+    return failClosed(LastErrorText("cannot start the sandboxed process", createErr) + ": " + cmdline);
   }
   HANDLE job = CreateJobObjectW(nullptr, nullptr);
   if (job != nullptr) {

@@ -157,6 +157,50 @@ if ($list) {
     exit 0
 }
 
+# Environment warning for the Windows AppContainer sandbox guards (one-time,
+# header, non-fatal). The launcher must write the DACL of the interpreter tree
+# and the Low label of the write paths; a UAC filtered token (schtasks default,
+# non-elevated CI agents) carries admin membership deny-only and cannot modify
+# a tree it does not own, so tests/safety fails on a checkout owned by another
+# principal (typically Administrators). Surface the remedy at the head instead
+# of leaving a per-test launcher failure to decode.
+if (-not $list) {
+    try {
+        $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+        $elevated = ([Security.Principal.WindowsPrincipal]$identity).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+        if (-not $elevated) {
+            $tokenUser = $identity.Name
+            $foreignOwner = $null
+            $rootOwner = (Get-Acl $projectRoot).Owner
+            if ($rootOwner -ne $tokenUser) {
+                $foreignOwner = $rootOwner
+            }
+            # An elevated build can leave the interpreter subtree Administrators-
+            # owned even in a user-owned checkout; the sandbox launcher must
+            # write the DACL of exactly that subtree, so probe it too.
+            $binDir = Join-Path $projectRoot "output\bin"
+            if ($null -eq $foreignOwner -and (Test-Path $binDir)) {
+                $binOwner = (Get-Acl $binDir).Owner
+                if ($binOwner -ne $tokenUser) {
+                    $foreignOwner = $binOwner
+                }
+            }
+            if ($null -ne $foreignOwner) {
+                Write-Host ""
+                Write-Host ("WARNING (Windows sandbox): a sandbox-required tree is owned by '{0}' while this session" -f $foreignOwner)
+                Write-Host "runs under a non-elevated token. The AppContainer sandbox guards (tests/safety)"
+                Write-Host "cannot grant the interpreter tree and will fail with a launcher error. Run the"
+                Write-Host "suite elevated (scheduled tasks: /RL HIGHEST) or move the checkout under a"
+                Write-Host "user-owned path."
+                Write-Host ""
+            }
+        }
+    } catch {
+        # Owner or elevation queries are best-effort context hints; never let
+        # them stop the suite.
+    }
+}
+
 # Suite-switch derivation. A focused run (-Only / -Test) is a fast loop:
 # sub-suites are excluded unless explicitly re-included; a full run keeps
 # the defaults with the orthogonal -No* opt-outs.
