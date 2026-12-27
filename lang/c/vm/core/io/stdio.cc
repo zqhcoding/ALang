@@ -1803,10 +1803,32 @@ void VM::EnsureStdinWatcher() {
 // records. Both channels funnel into inputQueue_:
 //  * pipe chunk -> records drained first, then the chunk pushed, then a
 //    posted wake (PostCallback also wakes the loop itself on Windows);
-//  * EOF -> final record drain, BOM flush, "" sentinel, MarkInputClosed.
+//  * EOF -> final record drain, BOM flush, "" sentinel, MarkInputClosed,
+//    then the same posted wake: a reader that consumed the last chunk and
+//    parked again before the write end closed finds the sentinel through
+//    that wake, and without it it would never run again.
 // The loop thread's stdin callback drains records that land after this
 // thread's own drain (the parser may finish converting a batch it already
 // won at any time) and wakes parked readers; console queries never block.
+static void PostStdinReaderWake(VM *vm) {
+  // The wake runs on the loop thread (PostCallback also wakes the loop
+  // itself on Windows). If no loop exists yet, queued entries stay visible
+  // to every consumer's pre-park re-check.
+  if (vm->GetEventLoop() == nullptr) {
+    return;
+  }
+  lang::PostCallback(
+    vm->GetEventLoop(),
+    [](void *ctx) {
+      auto *v = static_cast<VM *>(ctx);
+      for (auto *hf : v->TakeStdinBlockedCoros()) {
+        v->CoroUnblock(hf, nullptr);
+      }
+      lang::StopEventLoop(v->GetEventLoop());
+    },
+    vm);
+}
+
 void VM::StdinPipeReaderLoop(VM *vm, HANDLE hStdin) {
   char buf[4096];
   // Service thread: an escaping exception has no ALang frame to surface
@@ -1840,6 +1862,7 @@ void VM::StdinPipeReaderLoop(VM *vm, HANDLE hStdin) {
         }
         vm->PushInputQueue("");
         vm->MarkInputClosed();
+        PostStdinReaderWake(vm);
         break;
       }
       std::string chunk(buf, n);
@@ -1847,21 +1870,7 @@ void VM::StdinPipeReaderLoop(VM *vm, HANDLE hStdin) {
       if (!chunk.empty()) {
         vm->PushInputQueue(std::move(chunk));
       }
-      // Wake parked readers on the loop thread (PostCallback also wakes the
-      // loop itself on Windows). If no loop exists yet, queued bytes stay
-      // visible to every consumer's pre-park re-check.
-      if (vm->GetEventLoop() != nullptr) {
-        lang::PostCallback(
-          vm->GetEventLoop(),
-          [](void *ctx) {
-            auto *v = static_cast<VM *>(ctx);
-            for (auto *hf : v->TakeStdinBlockedCoros()) {
-              v->CoroUnblock(hf, nullptr);
-            }
-            lang::StopEventLoop(v->GetEventLoop());
-          },
-          vm);
-      }
+      PostStdinReaderWake(vm);
     }
   } catch (const std::exception &e) {
     std::fprintf(stderr, "[FATAL] stdin reader thread exception: %s\n", e.what());

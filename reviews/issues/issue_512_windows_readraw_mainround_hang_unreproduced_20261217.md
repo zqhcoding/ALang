@@ -52,3 +52,9 @@ Windows 全量套件 2026-12-17 基线轮（win_suite3.log）中 `io/test_readra
 powershell -File tests\run.ps1
 # 关注 io/test_readraw_raw_byte_semantics.al 的主轮 verdict 与输出段
 ```
+
+## 关联记录（2026-12-27）
+
+#577 在同一类形状（Windows 管道 stdin 上的 readRaw 子进程）上确定了可稳定复现的挂死机制：
+管道读取线程的 EOF 分支不唤醒已停泊的读取协程，子进程在父进程延迟关闭写端后永久停泊。
+本单记录的主轮单次挂死是否同源没有证据，本单保持 open。
