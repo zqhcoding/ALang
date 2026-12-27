@@ -45,3 +45,9 @@ cd <checkout>
 powershell -NoProfile -ExecutionPolicy Bypass -File .\tests\run.ps1 -only coroutine -fresh
 # Forced-Parallel 轮观察 test_channel_select_fifo_deadline
 ```
+
+- 2026-12-26，树 `9776adc32` 全量轮（merge 验证，round r4=Stress）：
+  `tests/http/test_http_post_streaming_stale_wake_reuse.al` 仅 Stress 轮判负，其余轮全绿——
+  同族单次翻转第 4 例（此前 FP×2、Single-Worker×1）。本轮起 Windows 套件的失败现场改由
+  `tests/.run_state/failures_r<N>.txt` 捕获（`9776adc32` 落库的输出镜像兜底），断言现场
+  可回读；该例的现场在 failures_r4.txt。

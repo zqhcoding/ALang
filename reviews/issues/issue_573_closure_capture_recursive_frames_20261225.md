@@ -68,3 +68,15 @@ SavedVars 恢复同样不关闭 finishing 层的开上值。
 状态改 tofix：修复与守卫落库，待审计方验收。聚焦回归（functions/class/coroutine/
 module）与基准对照（自递归热路径新增一次开上值链扫描，`openUpvalues_` 为空时零
 开销）随验证轮补记。
+
+## 验证（2026-12-26，macOS，树 7ad93301a）
+
+- 守卫直跑：主段 `r0=0 r1=100 r2=200 r3=300`、mixed 段返回自身帧值 200，全过（修复前
+  `r0..r3` 全 300、mixed NameError）。
+- macOS 全量套件（合并 `24a91f695` + 本修复）七轮全绿 rc=0——functions/class/coroutine/
+  module 等闭包与递归密集类目全部通过。
+- 基准对照（`--al-only --c-only`）：recursion/fibonacci 6ms、deep 90ms、mutual 32ms，
+  全部持平或优于既有基线行（mutual 非自递归不经过复用路径）——自递归热路径新增的开上值
+  链扫描在无闭包形态下被 `openUpvalues_ == nullptr` 守卫跳过，无可测开销。
+- Linux 全量轮（修复前二进制）三个模式轮仅本守卫判负（`r0..r3` 全 300 的共享槽形态），
+  其余全绿；Windows 同。修复后轮次随验证记录补记。
