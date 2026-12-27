@@ -2374,3 +2374,28 @@ verdict recheck.
 
 No open-ticket red remains on any platform at this head. The #563 symbols
 build and FP loop on Windows run as background evidence collection.
+
+## Upstream-Merge Verification Rounds (2026-12-26/27)
+
+**Date:** 2026-12-26/27 | **Binary:** output/bin/al(.exe) Release on all three
+platforms | **Heads:** 24a91f695 (merge validation), 7ad93301a (final)
+
+The upstream batch (unix-domain socket client, sandbox loopback/display
+grants, pty stderrFile, verify-control channels) plus the session's five
+fixes were verified. Three findings came out of the merge and landed as
+fixes: the POSIX stdio serve path broke the Windows MSVC build (guarded out),
+the self-recursive frame reuse leaked closed-over slots through open upvalues
+(#573, fixed), and the Windows pty/spawnProcess environment blocks parsed as
+ANSI without CREATE_UNICODE_ENVIRONMENT (fixed; the pre-fix passing rounds
+were false greens - the spawned children ran with a corrupted environment).
+
+| Platform | Result |
+|---|---|
+| macOS arm64 | Full suite green (7 rounds + suites, rc=0) with the #573 fix; the verification-sandbox fail-closed guard green at the final head; benchmark recursion rows at or better than baseline (deep 90ms, fibonacci 6ms, mutual 32ms) |
+| Linux x86_64 | Full suite green at 7ad93301a (resume completed, all rounds, zero failures). The pre-fix merge validation showed only the #573 guard red in three mode rounds. All the merged-feature guards (unix socket, sandbox display/unix/loopback, pty stderrFile) pass |
+| Windows x64 | Main round 1774/1775 (the one failure: the pty stderrFile read race, fixed by the bounded-marker wait; 4/4 direct passes under load after), single-worker round green, FP round hung at os/test_os_spawn_edges - the readRaw child spin filed as its own ticket (575, renumbered from 574 after an upstream number collision) with a narrowing repro; stress round not reached. Pre-fix rounds confirm: #573 red in three mode rounds, the pty env shapes red in the main round, one #561-family stress-round flip (stale-wake-reuse) |
+
+Open at this head: the Windows FP round waits on ticket 575 (the readRaw child
+spin in FP mode blocks any FP-round completion). Linux and macOS carry no
+known red. The stderrFile read race is fixed by the bounded-marker wait but
+keeps a watch item: one intermittent empty read observed before the fix.
