@@ -825,6 +825,52 @@ Slot VM::EvalOrExec(const char *codeStr, Object *globalDict, Object *localDict, 
         for (auto &c : evalCodes) {
           codes_.push_back(std::move(c));
         }
+        // Adjust code-table references from the eval compiler's own numbering
+        // to the merged table. Instruction offsets shift exactly like the
+        // module-import path; a class's methodTable and a method code's
+        // parentClassCodeIndex also hold code indices, and method dispatch
+        // reads them - an eval-defined class otherwise calls into the stale
+        // numbering and lands on an unrelated callable. This must run before
+        // the intern pass below, which builds the flat dispatch mirrors from
+        // these values. The whole merge and adjustment run under the append
+        // mutex: the loop's range re-reads codes_.size(), so a concurrent
+        // import or reload appending between the publish above and this loop
+        // would extend the range past this eval's own codes and add this
+        // eval's base a second time to the importer's already remapped
+        // operands (the DefineFunc operand corruption behind the eval+reload
+        // crash). The unlocked growth of code 0's pool below would equally
+        // race a concurrent InternCodeSymbols reader that reallocates the
+        // same vector.
+        size_t numEval = codes_.size() - baseIdx;
+        for (size_t i = 0; i < numEval; ++i) {
+          auto &code = codes_[baseIdx + i];
+          for (auto &methodEntry : code.methodTable) {
+            methodEntry.second += baseIdx;
+          }
+          if (code.parentClassCodeIndex != 0) {
+            code.parentClassCodeIndex += baseIdx;
+          }
+          for (auto &inst : code.insts) {
+            if (inst.inst == Inst_DefineFunc || inst.inst == Inst_DefineGraph || inst.inst == Inst_DefineClass ||
+                inst.inst == Inst_EnterBlock) {
+              inst.offset += baseIdx;
+            } else if (inst.inst == Inst_CallDirect) {
+              uint64_t packed = static_cast<uint64_t>(inst.offset);
+              size_t codeIdx = static_cast<size_t>(packed >> 32);
+              int argc = static_cast<int>(packed & 0xFFFFFFFFULL);
+              inst.offset =
+                static_cast<ssize_t>((static_cast<uint64_t>(codeIdx + baseIdx) << 32) | static_cast<uint64_t>(argc));
+            } else if (inst.inst == Inst_CallDirectLocalConstSub) {
+              uint64_t packed = static_cast<uint64_t>(inst.offset);
+              size_t codeIdx = static_cast<size_t>(packed >> 32);
+              size_t localIdx = static_cast<size_t>((packed >> 16) & 0xFFFFULL);
+              size_t constIdx = static_cast<size_t>(packed & 0xFFFFULL);
+              inst.offset =
+                static_cast<ssize_t>((static_cast<uint64_t>(codeIdx + baseIdx) << 32) |
+                                     (static_cast<uint64_t>(localIdx) << 16) | static_cast<uint64_t>(constIdx));
+            }
+          }
+        }
         InternCodeSymbols(baseIdx);
         evalCache_[cacheKey] = {baseIdx};
 
@@ -853,40 +899,6 @@ Slot VM::EvalOrExec(const char *codeStr, Object *globalDict, Object *localDict, 
           // new globals leaves code 0's tables untouched (workers read them on
           // every name resolution). It re-enters the append mutex held here.
           InternCodeSymbols(0);
-        }
-
-        // Step 4: Adjust code index offsets for
-        // DefineFunc/DefineGraph/DefineClass/CallDirect. The whole merge and
-        // adjustment run under the append mutex: the loop's range re-reads
-        // codes_.size(), so a concurrent import or reload appending between
-        // the publish above and this loop would extend the range past this
-        // eval's own codes and add this eval's base a second time to the
-        // importer's already remapped operands (the DefineFunc operand
-        // corruption behind the eval+reload crash). The unlocked growth of
-        // code 0's pool above would equally race a concurrent
-        // InternCodeSymbols reader that reallocates the same vector.
-        size_t numEval = codes_.size() - baseIdx;
-        for (size_t i = 0; i < numEval; ++i) {
-          for (auto &inst : codes_[baseIdx + i].insts) {
-            if (inst.inst == Inst_DefineFunc || inst.inst == Inst_DefineGraph || inst.inst == Inst_DefineClass ||
-                inst.inst == Inst_EnterBlock) {
-              inst.offset += baseIdx;
-            } else if (inst.inst == Inst_CallDirect) {
-              uint64_t packed = static_cast<uint64_t>(inst.offset);
-              size_t codeIdx = static_cast<size_t>(packed >> 32);
-              int argc = static_cast<int>(packed & 0xFFFFFFFFULL);
-              inst.offset =
-                static_cast<ssize_t>((static_cast<uint64_t>(codeIdx + baseIdx) << 32) | static_cast<uint64_t>(argc));
-            } else if (inst.inst == Inst_CallDirectLocalConstSub) {
-              uint64_t packed = static_cast<uint64_t>(inst.offset);
-              size_t codeIdx = static_cast<size_t>(packed >> 32);
-              size_t localIdx = static_cast<size_t>((packed >> 16) & 0xFFFFULL);
-              size_t constIdx = static_cast<size_t>(packed & 0xFFFFULL);
-              inst.offset =
-                static_cast<ssize_t>((static_cast<uint64_t>(codeIdx + baseIdx) << 32) |
-                                     (static_cast<uint64_t>(localIdx) << 16) | static_cast<uint64_t>(constIdx));
-            }
-          }
         }
       }
     }
