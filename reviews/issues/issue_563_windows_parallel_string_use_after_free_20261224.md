@@ -80,3 +80,14 @@ output\bin\al.exe tests\gc\test_gc_vm_mechanics_rc.al
 套件外以 `AL_RC_MECHANICS_CHILD=1 AL_CO_MN=2` 连续 200 次直跑同一子进程工作负载
 （ASan 构建，detect_leaks=0）：零崩溃、零 sanitizer 报告。未在 macOS 复现，与三平台画像一致
 （Windows 专属面，或时序窗口在 macOS 的 ASan 下未命中）。
+
+## 探针记录（2026-12-26，Windows 主机，树 253d250df，带符号 Release 构建）
+
+按本单取证清单第 3 步完成带符号构建（build-sym，/Zi + /DEBUG，收集
+output-sym/bin 含 PDB 与全部模块 DLL），`AL_CO_MN=2` 直跑
+test_gc_vm_mechanics_rc 连续 100 次：零崩溃、零非零退出（NO-CRASH-100）。
+立案时的单次 ACCESS_VIOLATION 未复现；崩溃点所在的操作面与本窗口内落库的
+temp-root 移除 no-op 契约修正与就绪队列身份 erase（#552 修正批次）重叠，属
+销毁级联/引用交接的候选面。窗口未重开，维持 open 观察项：随下次 Windows
+全量轮（Forced-Parallel 模式照常行使该工作负载）继续累计；若再崩溃，带符号
+构建已就绪，崩溃报告器的 PDB 符号化栈可直接定位（勿再依赖 dumpbin RVA 比对）。

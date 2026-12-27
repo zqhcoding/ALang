@@ -2351,3 +2351,26 @@ alang-v0.1-261225-<platform>:
 No new regressions surfaced on any platform: every remaining failure maps to
 a documented open ticket. The archives were pulled to the packaging machine
 after the verification.
+
+## Session Verification Rounds (2026-12-26)
+
+**Date:** 2026-12-26 | **Binary:** output/bin/al(.exe) Release on all three
+platforms | **Heads:** 6910bf7d1 (full suite rounds), 253d250df (targeted
+re-verification of the follow-up fixes)
+
+Four tickets landed and were verified in this session: the Linux connect
+cluster fix (claim-based fd teardown, epoll table-kernel self-heal, the
+coroutine-context contract for tcpConnect/dnsResolve), the Windows sandbox
+launcher fail-closed diagnostics with the suite header warning and the
+AppContainer profile cleanup, the temp-root remove no-op contract fix
+(caught by the Windows ut/gc_pool fail-fast), and the mem-suite short-tail
+verdict recheck.
+
+| Platform | Result |
+|---|---|
+| macOS arm64 | Full suite green at 6910bf7d1 (7 rounds + suites, 6823 PASS verdicts, zero failures). ut/gc_pool green in the focused gc run with suites at 253d250df. mem suite 30/30 after the verdict recheck. ASan focused coroutine+socket green for the connect fix. |
+| Linux x86_64 | Full suite green at 6910bf7d1 (7 rounds: 1773, 1736, 1735, 344, 94x3, zero failures; UT, SPEC and mem suites green). The connect guard ran 160/160 FP direct plus 30/30 stress (21/30 failing before the fix). ut/gc_pool green at 253d250df. |
+| Windows x64 | Full suite at 6910bf7d1+55fd831e4: single-worker 1735/1735, forced-parallel 1735/1735, stress 343/343 all green; the main round carried exactly two failures - ut/gc_pool (fixed and verified by 83848cb88, UT passes all eight tests after the runtime-archive rebuild) and the mem suite (resolved: the grace-pool compounding no longer reproduces, 441 rounds graced=0; the string_join red was the verdict window misreading the designed phase burst, fixed by the short-tail recheck, mem suite 29/29). The sandbox guards pass under an elevated token; under a filtered token the launcher fails closed with the full diagnostic and the suite prints the header warning (the documented environmental shape, ticket 572). The http-free soak passed 2000 pairs. |
+
+No open-ticket red remains on any platform at this head. The #563 symbols
+build and FP loop on Windows run as background evidence collection.

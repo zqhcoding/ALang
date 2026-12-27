@@ -31,6 +31,9 @@
 - 加固后本机全量 http+socket 类目与 gc 类目回归通过。
 - Linux 主机（x86_64，变基前的树 `95bc423c2`，所含的本修复与变基后的树 `da2872313` 相同）：
   `soak.al` 默认 2000 对调用全绿（refused=4000 other=0，退出码 0），2026-12-23。
-- Windows 主机浸泡待补记（验证轮占用时间线，随下一轮执行）。
+- Windows 主机（x86_64，树 6910bf7d1）：`soak.al` 默认 2000 对调用全绿（refused=4000
+  other=0，退出码 0，PASS 行输出于日志尾部），2026-12-26。注：该主机防火墙对 port 1
+  丢弃而非拒绝，每对调用吃满 1s connectTimeout，全程约 70 分钟； refused 计数精确
+  4000 说明每次调用都以类型化连接错误收尾，与 Linux/macOS 画像一致。
 - 复现窗口若再次出现：优先取 `AL_HTTP_LOG=0` 下含 `suppressed` 或中止点前后的
   `[HttpContext]` 日志窗口。
