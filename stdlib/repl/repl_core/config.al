@@ -42,7 +42,10 @@ REPL_HELP_TEXT = [
     "  Tab        - complete keywords, builtins, commands, session names",
     "",
     "Multi-line input: a statement left open (brace, bracket, string, or a",
-    "  trailing operator) moves the prompt to ...> until it closes."
+    "  trailing operator) moves the prompt to ...> until it closes. A line",
+    "  ending in a backslash joins the next line directly (shell-style);",
+    "  the backslash-newline pair is deleted before evaluation. Inside a",
+    "  string or comment a trailing backslash is content, not a request."
 ]
 
 REPL_ABOUT_TEXT = [

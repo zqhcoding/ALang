@@ -40,7 +40,12 @@ available in the session.
 - Multi-line input: a statement left open (bracket/brace/parenthesis depth,
   an unterminated string including `"""`/`'''` blocks, or a trailing
   operator/comma/colon/dot) moves the prompt to `...> ` until the statement
-  closes; Ctrl-C abandons the block.
+  closes; Ctrl-C abandons the block. A line ending in an odd run of
+  backslashes in plain code context is a shell-style explicit continuation:
+  the backslash-newline pair is deleted and the next line joins directly
+  before eval, so ALang source never sees a backslash. Inside a string or
+  comment the run is content, not a request. REPL input convenience only -
+  ALang source files have no backslash-continuation syntax.
 - Ctrl-C aborts the current line (raw mode cleared ISIG, so it arrives as a
   byte, not a signal); Ctrl-D exits on an empty line and deletes forward
   otherwise. A typed `exit()` call still exits - `SystemExit` passes through

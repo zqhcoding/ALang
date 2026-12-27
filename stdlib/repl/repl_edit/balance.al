@@ -2,17 +2,18 @@
 # Multi-line input detection and user-name scanning for the REPL.
 # NeedsContinuation reports whether the accumulated statement text can end
 # here: unbalanced brackets, an unterminated string or comment, or a trailing
-# operator/comma all ask for a continuation line. ScanUserNames collects the
-# names a session has defined (assignments, function/class declarations) so
-# Tab completion can offer them.
+# operator/comma all ask for a continuation line. ScanStatement is the shared
+# one-pass scanner behind those rules; EndsInCodeContext tells the loop
+# whether a trailing backslash would sit in plain code, which gates the
+# shell-style explicit-join rule. ScanUserNames collects the names a session
+# has defined (assignments, function/class declarations) so Tab completion
+# can offer them.
 
-# Continue scanning when any of these hold at the end of the text:
-# - a bracket depth is positive ({} () []);
-# - the text ends inside a string ("..." '...' """...""" '''...''' f"...")
-#   or inside a // # /* */ comment;
-# - the last significant character is an operator, comma, colon, or dot that
-#   cannot legally terminate a statement.
-function NeedsContinuation(text) {
+# One scan pass over statement text with the lexer-like states the
+# continuation rules need. Returns a dict of the bracket depths (paren,
+# brace, bracket), the final state ("code", a string state, or a comment
+# state), and the last significant code character (lastSig).
+function ScanStatement(text) {
     paren = 0
     brace = 0
     bracket = 0
@@ -103,13 +104,44 @@ function NeedsContinuation(text) {
         }
         i += 1
     }
-    if paren > 0 || brace > 0 || bracket > 0 {
+    return {"paren": paren, "brace": brace, "bracket": bracket, "state": state, "lastSig": lastSig}
+}
+
+# Continue scanning when any of these hold at the end of the text:
+# - a bracket depth is positive ({} () []);
+# - the text ends inside a string ("..." '...' """...""" '''...''' f"...")
+#   or inside a // # /* */ comment;
+# - the last significant character is an operator, comma, colon, or dot that
+#   cannot legally terminate a statement.
+function NeedsContinuation(text) {
+    s = ScanStatement(text)
+    if s["paren"] > 0 || s["brace"] > 0 || s["bracket"] > 0 {
         return true
     }
-    if state != "code" {
+    if s["state"] != "code" {
         return true
     }
-    return "+-*/%<>=&|?:.!~".contains(lastSig)
+    return "+-*/%<>=&|?:.!~".contains(s["lastSig"])
+}
+
+# True when text ends in plain code context: not inside a string literal or
+# a comment. The trailing-backslash join rule fires only there, so a
+# backslash that is string or comment content is never mistaken for a
+# continuation request.
+function EndsInCodeContext(text) {
+    return ScanStatement(text)["state"] == "code"
+}
+
+# Number of backslashes that close the line from the right. The join rule
+# treats an odd run as a continuation request (the last backslash escapes
+# the newline, the rest are literal - the shell parity rule); an even run is
+# literal content throughout.
+function TrailingBackslashRun(line) {
+    i = line.len
+    while i > 0 && line[i - 1] == "\\" {
+        i -= 1
+    }
+    return line.len - i
 }
 
 # Collect names the session defines, for Tab completion. Two shapes count:

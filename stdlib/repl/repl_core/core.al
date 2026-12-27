@@ -67,8 +67,12 @@ function ReplLoop() {
     }
 
     pending = ""
+    bsJoin = false
     while replRunning {
-        prompt = pending.len > 0 ? cfg.REPL_CONTINUE_PROMPT : cfg.REPL_PROMPT
+        prompt = cfg.REPL_PROMPT
+        if pending.len > 0 || bsJoin {
+            prompt = cfg.REPL_CONTINUE_PROMPT
+        }
         kind = ""
         line = ""
         if interactive {
@@ -97,8 +101,9 @@ function ReplLoop() {
             break
         }
         if kind == "interrupt" {
-            if pending.len > 0 {
+            if pending.len > 0 || bsJoin {
                 pending = ""
+                bsJoin = false
                 <: "Continuation aborted.\n"
             }
             continue
@@ -143,8 +148,27 @@ function ReplLoop() {
             continue
         }
 
-        pending = pending.len > 0 ? pending + "\n" + line : line
-        if bal.NeedsContinuation(pending) {
+        # Shell-style explicit continuation: a line ending in an odd run of
+        # backslashes that sits in plain code context joins the next physical
+        # line directly - the backslash-newline pair is deleted before eval,
+        # so ALang source never sees a backslash. Inside a string or comment
+        # the run is literal content, not a request. The rule lives in this
+        # shared assembly step, so the raw-mode editor and the plain
+        # readLine loop behave identically.
+        sep = bsJoin ? "" : "\n"
+        bsJoin = false
+        joinLine = line
+        run = bal.TrailingBackslashRun(line)
+        if run > 0 && run % 2 == 1 {
+            head = line.slice(0, line.len - run)
+            probe = pending.len > 0 ? pending + sep + head : head
+            if bal.EndsInCodeContext(probe) {
+                joinLine = head
+                bsJoin = true
+            }
+        }
+        pending = pending.len > 0 ? pending + sep + joinLine : joinLine
+        if bsJoin || bal.NeedsContinuation(pending) {
             continue
         }
 
