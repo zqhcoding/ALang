@@ -2817,7 +2817,11 @@ LangSlot OsSpawnProcess(LangModuleApi *api, void *data, const LangSlot *args, in
   STARTUPINFOW si{};
   si.cb = sizeof(si);
   PROCESS_INFORMATION pi{};
-  DWORD flags = CREATE_SUSPENDED | (opts.newProcessGroup ? CREATE_NEW_PROCESS_GROUP : 0);
+  // The environment block below is UTF-16: without CREATE_UNICODE_ENVIRONMENT
+  // CreateProcess parses the wide bytes as ANSI entries and rejects the block
+  // with ERROR_INVALID_PARAMETER (the spawn-env option was never exercised on
+  // a Windows host before, so the missing flag stayed invisible).
+  DWORD flags = CREATE_SUSPENDED | CREATE_UNICODE_ENVIRONMENT | (opts.newProcessGroup ? CREATE_NEW_PROCESS_GROUP : 0);
   BOOL ok = CreateProcessW(nullptr, const_cast<wchar_t *>(wcmd.c_str()), nullptr, nullptr, FALSE, flags,
                            opts.clearEnv || !opts.env.empty() || envFiltered ? envBlock.data() : nullptr,
                            opts.cwd.empty() ? nullptr : wcwd.c_str(), &si, &pi);
