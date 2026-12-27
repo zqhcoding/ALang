@@ -123,6 +123,29 @@ function Test-StateHasPass([string]$key) {
 }
 $script:stateFile = Join-Path $stateDir "round_unknown.state"
 
+function Write-FailureDetail([string]$key, [string]$detail) {
+    # Headless sessions lose the output mirror: Start-Transcript fails under a
+    # scheduled task or an ssh session, so everything this script Write-Host's
+    # would be lost. A failing test's captured output must therefore reach a
+    # file on its own - the assertion site (the AL3001 report, the crash dump
+    # banner, the UT failure tail) is the artifact a later diagnosis reads.
+    # Appends verbatim to the round's failure log, one keyed section per
+    # failing test; the per-failure line prints the file so the console alone
+    # still points at the artifact.
+    if ($null -eq $script:failureLogFile) {
+        return
+    }
+    try {
+        Add-Content -Path $script:failureLogFile -Value "===== FAIL $key ====="
+        Add-Content -Path $script:failureLogFile -Value $detail
+        Add-Content -Path $script:failureLogFile -Value ""
+        Write-Host "  failure detail: $script:failureLogFile"
+    } catch {
+        # The state dir is writable by everything else in this script; a
+        # failure-log write failing is not worth failing the round over.
+    }
+}
+
 # Final-summary bookkeeping shared by all rounds (RunTestRound appends).
 $script:roundIdx = 0
 $script:summaryIndexFile = Join-Path $stateDir "summary_index.txt"
@@ -725,6 +748,7 @@ function Invoke-SingleTest {
             Write-Host $output
             Write-Host "--- expected patterns ---"
             Get-Content $expectedFile
+            Write-FailureDetail $key ("$output`n--- expected patterns ---`n" + (Get-Content $expectedFile -Raw))
             $script:OnePassed = 0
         }
     } else {
@@ -753,6 +777,7 @@ function Invoke-SingleTest {
             Write-Host "Exit code: $($result.ExitCode)"
             if ($result.Output) { Write-Host $result.Output }
             if ($result.StdErr) { Write-Host $result.StdErr }
+            Write-FailureDetail $key ("Exit code: $($result.ExitCode)`n$($result.Output)`n$($result.StdErr)")
             $script:OnePassed = 0
         }
     }
@@ -785,6 +810,11 @@ function RunTestRound {
     $script:roundIdx++
     $script:VerdictFile = Join-Path $stateDir ("summary_r" + $script:roundIdx + ".txt")
     [System.IO.File]::WriteAllText($script:VerdictFile, "")
+    # Failure detail log for this round (fresh each round, same hygiene as
+    # the summary files): Write-FailureDetail appends every failing test's
+    # captured output here, keyed by test.
+    $script:failureLogFile = Join-Path $stateDir ("failures_r" + $script:roundIdx + ".txt")
+    [System.IO.File]::WriteAllText($script:failureLogFile, "")
     $roundSw = [System.Diagnostics.Stopwatch]::StartNew()
 
     $script:RoundAllOpts = "$($alangOpts -join ' ') $extraOpts".Trim()
@@ -1273,11 +1303,21 @@ function RunTestRound {
                     Add-Content -Path $script:VerdictFile -Value "VERDICT PASS ut/$utName $utSecs"
                 } elseif ($utTimedOut) {
                     Write-Host "    TIMEOUT (${utTimeoutSec}s budget)"
+                    $utDetail = ""
+                    foreach ($f in @($utOutFile, $utErrFile)) {
+                        if (Test-Path $f) { $utDetail += (Get-Content $f -Raw) }
+                    }
+                    Write-FailureDetail "ut/$utName" $utDetail
                     $failedTests += "ut/$utName"
                     Record-Verdict "TIMEOUT" "ut/$utName" "$utSecs"
                     Add-Content -Path $script:VerdictFile -Value "VERDICT TIMEOUT ut/$utName $utSecs"
                 } else {
                     Write-Host "    FAIL"
+                    $utDetail = ""
+                    foreach ($f in @($utOutFile, $utErrFile)) {
+                        if (Test-Path $f) { $utDetail += (Get-Content $f -Raw) }
+                    }
+                    Write-FailureDetail "ut/$utName" $utDetail
                     $failedTests += "ut/$utName"
                     Record-Verdict "FAIL" "ut/$utName" "$utSecs"
                     Add-Content -Path $script:VerdictFile -Value "VERDICT FAIL ut/$utName $utSecs"
@@ -1599,6 +1639,9 @@ if ($resuming) {
 # checkpoint; this captures the whole run for later inspection). Start-
 # Transcript can fail in redirected/headless sessions - track success so
 # the matching Stop-Transcript only fires when a transcript is active.
+# When it fails, the run runs without a transcript: every failing test's
+# captured output still reaches the round's failures_r<N>.log through
+# Write-FailureDetail, which is the artifact a later diagnosis reads.
 $script:transcriptOn = $false
 try {
     Start-Transcript -Path $logFile -Force -ErrorAction Stop | Out-Null
