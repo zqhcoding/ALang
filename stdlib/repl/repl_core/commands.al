@@ -2,12 +2,11 @@
 # REPL command definitions and handlers
 
 import config as cfg
-import ../repl_utils/array_utils as arr_utils
 
 function IsReplCommand(input) {
     commands = ["/", "/help", "/quit", "/history", "/clear", "/version", "/about",
                 "/specials", "/status", "/h", "/q", "/hi", "/c", "/v", "/a", "/s", "/st"]
-    return arr_utils.ArrayContains(commands, input)
+    return commands.contains(input)
 }
 
 function HandleHelp() {

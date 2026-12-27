@@ -659,6 +659,18 @@ collect_to_dir() {
     done
   fi
 
+  # Install the REPL as a stdlib source tree under lib/repl (the flat .alc
+  # pipeline covers single-file modules only, and the module resolver prefers
+  # .al source over bytecode, so the interpreter boots the REPL from source
+  # and per-module caches land in lib/repl/.alc at first use). Local .alc
+  # caches from development runs never ship.
+  if [ -d "${CURRENT_PATH}/stdlib/repl" ]; then
+    rm -rf "${target_dir}/lib/repl"
+    cp -R "${CURRENT_PATH}/stdlib/repl" "${target_dir}/lib/repl"
+    find "${target_dir}/lib/repl" -name '.alc' -type d -prune -exec rm -rf {} + 2>/dev/null || true
+    echo "  ${target_dir}/lib/repl (REPL stdlib module)"
+  fi
+
   # Copy spec with version suffix
   cp "${CURRENT_PATH}/SPEC_zh.md" "${target_dir}/SPEC_zh_${VERSION}.md"
   if [ -f "${CURRENT_PATH}/SPEC_en.md" ]; then

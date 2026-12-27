@@ -917,6 +917,21 @@ foreach ($targetDir in $targetDirs) {
         }
     }
 
+    # Install the REPL as a stdlib source tree under lib\repl (the flat .alc
+    # pipeline covers single-file modules only, and the module resolver
+    # prefers .al source over bytecode, so the interpreter boots the REPL
+    # from source). Local .alc caches from development runs never ship.
+    $replSrcDir = Join-Path $currentPath "stdlib\repl"
+    if (Test-Path $replSrcDir) {
+        $replDstDir = Join-Path $targetDir "lib\repl"
+        if (Test-Path $replDstDir) {
+            Remove-Item $replDstDir -Recurse -Force
+        }
+        Copy-Item $replSrcDir $replDstDir -Recurse
+        Get-ChildItem $replDstDir -Recurse -Directory -Filter ".alc" | Remove-Item -Recurse -Force
+        Write-Host "  $replDstDir (REPL stdlib module)"
+    }
+
     # Verify all required artifacts made it into the target dir
     foreach ($mod in $moduleTargets) {
         if (-not (Test-Path "$targetDir\lib\$mod.dll")) {

@@ -28,7 +28,7 @@ inputPath = tmpRoot + "/al_repl_bare_name_" + str(time.timeMs()) + ".txt"
 
 # Case 1: a bound name alone on a line displays its value.
 fs.writeFile(inputPath, "val = 5\nval\n/quit\n")
-out = os.popen("\"" + ALBIN + "\" repl/repl.al < \"" + inputPath + "\"", "r")
+out = os.popen("\"" + ALBIN + "\" < \"" + inputPath + "\"", "r")
 fs.removeFile(inputPath)
 assert(out.contains("5"),
        "REPL did not display the bound name's value; output:\n" + out)
@@ -36,7 +36,7 @@ assert(out.contains("5"),
 # Case 2: an unbound name alone on a line errors instead of silently
 # declaring (the legacy read behavior drives the guiding errors).
 fs.writeFile(inputPath, "go work()\n/quit\n")
-out2 = os.popen("\"" + ALBIN + "\" repl/repl.al < \"" + inputPath + "\"", "r")
+out2 = os.popen("\"" + ALBIN + "\" < \"" + inputPath + "\"", "r")
 fs.removeFile(inputPath)
 assert(out2.contains("not defined symbol"),
        "REPL swallowed the undefined-name error; output:\n" + out2)

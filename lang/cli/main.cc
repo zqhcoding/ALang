@@ -1049,6 +1049,9 @@ static void InstallAbortForensics() {
 
 /* Command-Line Interface */
 int main(int argc, char **argv) {
+  // The raw last token decides the no-script shape below: argp permutes argv
+  // during parsing, so the original tail is captured before any rewriting.
+  const std::string lastRawArg = argc > 1 ? argv[argc - 1] : "";
   std::vector<std::string> verifyStorage;
   std::vector<char *> verifyArgv;
   if (argc > 1 && strcmp(argv[1], "verify") == 0) {
@@ -1322,17 +1325,36 @@ int main(int argc, char **argv) {
       return 0;
     }
 
-    // No entry program. Every positional token was consumed as an option
-    // value: the space form of a value-taking option binds the token after
-    // it, so `--allow-net app.al` leaves no script. Report that instead of
-    // compiling the empty placeholder as a code string.
+    // No entry program. Two shapes reach this point: the interpreter was
+    // invoked with no positional token at all (start the REPL - the boot
+    // every mainstream interpreter uses for a bare invocation), or a
+    // value-taking option consumed the script token in its space form
+    // (`--allow-net app.al` leaves no script). A real misplaced script is
+    // visible as the raw last argv token ending in an existing .al path;
+    // that shape keeps the placement guidance, everything else boots the
+    // REPL through the code-string entry. The shipped stdlib module
+    // bin/../lib/repl hosts the loop, so the boot resolves from any working
+    // directory; capability gating applies unchanged (--no-eval or a gated
+    // run without --allow-eval is refused by the module's own startup probe
+    // with usage guidance).
     if (args.codeString == nullptr && strcmp(args.scriptFile, "?") == 0) {
-      std::cerr << "al: no script given" << std::endl;
-      std::cerr << "A value-taking option binds the token after it (--allow-net app.al passes app.al to the option)."
-                << std::endl;
-      std::cerr << "Put the script after the last option or use the '=' form: --allow-net= app.al" << std::endl;
-      std::cerr << "Try `al --help' or `al --usage' for more information." << std::endl;
-      return EXIT_FAILURE;
+      bool misplacedScript = lastRawArg.size() >= 3 && lastRawArg.compare(lastRawArg.size() - 3, 3, ".al") == 0;
+      if (misplacedScript) {
+        try {
+          misplacedScript = fs::exists(lastRawArg);
+        } catch (...) {
+          misplacedScript = false;
+        }
+      }
+      if (misplacedScript) {
+        std::cerr << "al: no script given" << std::endl;
+        std::cerr << "A value-taking option binds the token after it (--allow-net app.al passes app.al to the option)."
+                  << std::endl;
+        std::cerr << "Put the script after the last option or use the '=' form: --allow-net= app.al" << std::endl;
+        std::cerr << "Try `al --help' or `al --usage' for more information." << std::endl;
+        return EXIT_FAILURE;
+      }
+      args.codeString = "import repl/repl\nrepl.Main()\n";
     }
 
     // Determine input source: code string or file

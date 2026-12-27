@@ -7880,7 +7880,7 @@ Weak-side constraint: keys of `WeakKeyDict` and `WeakDict` must be registry-atta
 
 The standard library has two kinds of modules. A native module is a `.so` dynamic library written in C/C++, loaded through `dlopen` at runtime and installed together with the interpreter. A built-in source module is ALang source code shipped with the library (see 16.21). Both kinds are imported with `import` and called in the form `module.function()`, and each kind has its own namespace. Unlike both kinds of modules, built-in functions need no import to be usable.
 
-The native modules are re, socket, http, math, array, fs, path, time, os, json, pty, sys, debug, signal, codec, digest, uuid, and random. The only source module is logging.
+The native modules are re, socket, http, math, array, fs, path, time, os, json, pty, sys, debug, signal, codec, digest, uuid, and random. The source modules are logging and repl (the interactive REPL environment, started by running `al` with no script argument from the install tree `bin/../lib/repl/`, see 18.1).
 
 ### 16.1 Module Conventions
 
@@ -14010,6 +14010,7 @@ ALang programs receive configuration through command-line arguments, accessed in
 al [interpreter options] script.al [script options...]
 al [interpreter options] --code "code string" [script options...]
 al [interpreter options] script.al -- [script options...]   # an explicit separator
+al [interpreter options]                                # no script argument: start the REPL (see 18.1)
 ```
 
 Argument-forwarding rules:
@@ -15201,6 +15202,8 @@ al --version
 ```
 
 The `--` separator divides interpreter options from script options. Everything after it reaches the ALang program through `sys.argv` and `sys.opts` (see §16.14).
+
+With no script positional argument `al` starts the built-in REPL (the bare invocation `python`, `node`, and `lua` share): the interpreter loads the REPL stdlib module from the install tree `bin/../lib/repl/` through the code-string entry and runs the interactive loop. On an interactive terminal (stdin is a tty, non-Windows) the loop enters line-editing mode: the arrow keys walk the input history (a non-empty buffer filters by prefix, a draft buffer is preserved and restored), Left/Right/Home/End/Backspace/Delete edit in place, Ctrl-A/E/B/F/K/U/W/L provide line editing, Ctrl-C aborts the current input (raw mode clears ISIG, so Ctrl-C arrives as a byte), Ctrl-D exits on an empty line, and Tab completes keywords, builtin globals, `/` commands, and names the session has defined (a unique candidate inserts in place, a common prefix extends the word, otherwise candidates list in columns). An unclosed bracket or quote, or a trailing operator, moves the prompt to `...> ` for continuation. Accepted lines flush to `~/.al_repl_history` (`AL_REPL_HISTORY` redirects it; piped sessions never touch the file) and load back at startup, capped at 1000 entries. Expression results echo through `repr` (strings quoted), `void` stays silent. The REPL is eval-driven: it refuses to start under `--no-eval`, and a gated run (§20) without `--allow-eval` is refused with guidance. One exception keeps the misplaced-script guidance: when the raw last argument is a real `.al` path and no script positional survived (`al --allow-net app.al`, the option value swallowed the script), the interpreter still reports the misplacement instead of silently starting the REPL.
 
 ### 18.2 The Full Option Table
 

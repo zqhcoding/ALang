@@ -7964,7 +7964,7 @@ big = void           # 键 "cache" 仍被容器强持有
 
 标准库分为两类。一类是原生模块，也就是用 C/C++ 编写、运行时通过 `dlopen` 加载、随解释器一起安装的 `.so` 动态库；另一类是内置源码模块，也就是随库一起分发的 ALang 源码（见 16.21）。两类模块都要用 `import` 导入，都以 `模块名.函数()` 的形式调用，各自拥有独立的命名空间。与这两类模块不同，内置函数不需要导入就能直接使用。
 
-原生模块包括 re、socket、http、math、array、fs、path、time、os、json、pty、sys、debug、signal、codec、digest、uuid、random；源码模块只有 logging。
+原生模块包括 re、socket、http、math、array、fs、path、time、os、json、pty、sys、debug、signal、codec、digest、uuid、random；源码模块有 logging 和 repl（REPL 交互环境，`al` 无脚本参数时从发布目录 `bin/../lib/repl/` 启动，见 §18.1）。
 
 ### 16.1 模块通用约定
 
@@ -14190,6 +14190,7 @@ ALang 程序可通过命令行启动参数传入配置信息，在程序内通�
 al [解释器选项] script.al [脚本选项...]
 al [解释器选项] --code "代码字符串" [脚本选项...]
 al [解释器选项] script.al -- [脚本选项...]   # 显式分隔符
+al [解释器选项]                              # 无脚本参数：启动 REPL（见 §18.1）
 ```
 
 参数转发规则：
@@ -15379,6 +15380,8 @@ al --version
 ```
 
 `--` 分隔符将解释器选项与脚本选项分开。分隔符后的所有参数通过 `sys.argv` 和 `sys.opts` 暴露给 ALang 程序（见 §16.14）。
+
+无脚本位置参数时 `al` 启动内置 REPL（与 `python`、`node`、`lua` 的裸调用一致）：解释器经代码串入口装载发布目录 `bin/../lib/repl/` 下的 REPL 标准库模块并运行交互循环。交互终端（stdin 为 tty 且非 Windows）进入行编辑模式：方向键在输入历史中移动（非空缓冲按前缀过滤，撤回草稿缓冲）、Left/Right/Home/End/Backspace/Delete 就地编辑、Ctrl-A/E/B/F/K/U/W/L 行编辑、Ctrl-C 中止当前输入（raw 模式关闭 ISIG，Ctrl-C 以字节送达）、Ctrl-D 空行退出、Tab 补全（关键字、内建全局、`/` 命令、会话内定义的名字；唯一候选直接插入，公共前缀扩展，否则按列列出）。括号/引号未闭合或行尾以操作符结尾时提示转为 `...> ` 续行。已接受的行实时写入 `~/.al_repl_history`（`AL_REPL_HISTORY` 可重定向；管道会话不读写该文件）并在下次启动加载，上限 1000 条。表达式的值经 `repr` 回显（字符串带引号），`void` 静默。REPL 由 `eval` 驱动：`--no-eval` 下拒绝启动，门控（§20）未授予 `--allow-eval` 时同样拒绝并给出指引。一个例外维持脚本错位指引：最后一个原始参数是真实存在的 `.al` 路径、且没有脚本位置参数存活时（`al --allow-net app.al` 的选项取值吞掉了脚本），仍按错位报错而不是静默启动 REPL。
 
 ### 18.2 完整选项表
 

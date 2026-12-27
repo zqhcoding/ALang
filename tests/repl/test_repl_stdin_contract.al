@@ -16,6 +16,9 @@
 # The contract: /quit dispatches as a command and the loop exits with
 # the Goodbye message; an empty line followed by EOF ends the loop without a
 # crash and without eval'ing the terminator-kept line.
+# The REPL is spawned through the shipped entry (`al` with no script argument
+# resolves the stdlib module bin/../lib/repl; the piped-stdin shape covers the
+# non-tty fallback the interactive tty editor must preserve).
 import os
 import fs
 import sys
@@ -40,7 +43,7 @@ inputPath = tmpRoot + "/al_repl_stdin_contract_" + str(time.timeMs()) + ".txt"
 
 # Case 1: /quit must dispatch as a command and exit gracefully.
 fs.writeFile(inputPath, "/quit\n")
-out = os.popen("\"" + ALBIN + "\" repl/repl.al < \"" + inputPath + "\"", "r")
+out = os.popen("\"" + ALBIN + "\" < \"" + inputPath + "\"", "r")
 fs.removeFile(inputPath)
 assert(out.contains("Goodbye from ALang REPL!"),
        "REPL /quit did not dispatch as a command (fell through to eval); output:\n" + out)
@@ -48,7 +51,7 @@ assert(out.contains("Goodbye from ALang REPL!"),
 # Case 2: an empty line plus EOF must end the loop without a crash and
 # without eval'ing the terminator-kept line.
 fs.writeFile(inputPath, "\n")
-out2 = os.popen("\"" + ALBIN + "\" repl/repl.al < \"" + inputPath + "\"", "r")
+out2 = os.popen("\"" + ALBIN + "\" < \"" + inputPath + "\"", "r")
 fs.removeFile(inputPath)
 assert(!out2.contains("TypeError"),
        "REPL crashed on empty input / EOF (readLine void hit .len); output:\n" + out2)

@@ -185,11 +185,11 @@ for f2 : files {
     filesDict[f2] = true
 }
 ordered = []
-if filesDict.get("repl/repl.al", false) == true {
-    ordered.append("repl/repl.al")
+if filesDict.get("stdlib/repl/repl.al", false) == true {
+    ordered.append("stdlib/repl/repl.al")
 }
 for f : files {
-    if f != "repl/repl.al" {
+    if f != "stdlib/repl/repl.al" {
         ordered.append(f)
     }
 }
