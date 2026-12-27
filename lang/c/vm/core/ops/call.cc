@@ -1034,6 +1034,15 @@ void VM::InstReturnVal(ssize_t offset) {
     // Decode returnStack entry: bit 63 = saved flag, lower bits = PC
     size_t retEntry = E().frame_->returnStack->back();
     E().frame_->returnStack->pop_back();
+    // The finishing recursive invocation reused this frame's vars storage;
+    // its open upvalues alias those slots. Close them BEFORE the saved vars
+    // are restored (and before the caller level keeps executing over the
+    // same storage): the finishing level's closures keep that level's
+    // values, and the restored level binds fresh open upvalues when it
+    // creates closures later.
+    if (E().openUpvalues_ != nullptr) {
+      CloseUpvaluesForFrame(E().frame_);
+    }
     if (retEntry >> 63) {
       for (size_t i = 0; i < E().frame_->numVars; ++i) {
         E().frame_->vars[E().frame_->numVars - 1 - i] = std::move(E().frame_->savedVars->back());
@@ -1404,6 +1413,20 @@ void VM::InstCallDirect(ssize_t offset) {
       bool isTailCall =
         (E().ip_ < E().ipEnd_ && (E().ip_->inst == Inst_ReturnVal || E().ip_->inst == Inst_LoadLocalReturn ||
                                   E().ip_->inst == Inst_BinaryAddReturn));
+      // The recursive invocation reuses this frame's vars storage. Open
+      // upvalues alias those slots (closures created at this level bound
+      // them), so the reset below - and the deeper frame's writes to the
+      // same slots - would surface through those closures: every closure
+      // would read the LAST frame's local, and a level that never assigns
+      // the name would surface the reset's uninitialized slot as a
+      // NameError. Close them first: each closure keeps the value its
+      // creating level wrote, and bindings created inside the recursive
+      // invocation bind fresh open upvalues over the same storage, closed
+      // by the reuse-frame return path below. Closing is a no-op for the
+      // common shape (no closures created before the recursive call).
+      if (E().openUpvalues_ != nullptr) {
+        CloseUpvaluesForFrame(E().frame_);
+      }
       if (isTailCall) {
         E().frame_->ReturnStack().push_back(E().frame_->pc);
       } else {
