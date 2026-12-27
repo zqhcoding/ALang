@@ -3060,6 +3060,18 @@ LangSlot OsSpawn(LangModuleApi *api, void *data, const LangSlot *args, int argc)
   return obj;
 #endif
 }
+#ifndef _WIN32
+// Report a start-failure errno to the openUrl parent through the status pipe.
+// Returns false when the report itself could not go out; the reporting child
+// then exits with a distinct code so a lost report is not read as success.
+static bool OsWriteStartErr(int fd, int err) {
+  ssize_t wrote = 0;
+  do {
+    wrote = ::write(fd, &err, sizeof(err));
+  } while (wrote < 0 && errno == EINTR);
+  return wrote == static_cast<ssize_t>(sizeof(err));
+}
+#endif
 // os.openUrl(url) - hand a URL to the platform's default handler. The URL is
 // passed as one argv element (no shell), so URL characters cannot inject a
 // command. The call starts the opener and returns; a failure of the opener
@@ -3111,8 +3123,7 @@ LangSlot OsOpenUrl(LangModuleApi *api, void *data, const LangSlot *args, int arg
     pid_t leaf = ::fork();
     if (leaf < 0) {
       int forkErr = errno;
-      ::write(fds[1], &forkErr, sizeof(forkErr));
-      ::_exit(127);
+      ::_exit(OsWriteStartErr(fds[1], forkErr) ? 127 : 126);
     }
     if (leaf > 0) {
       ::_exit(0);  // The grandchild is re-parented to init.
@@ -3129,8 +3140,7 @@ LangSlot OsOpenUrl(LangModuleApi *api, void *data, const LangSlot *args, int arg
     char *openerArgv[3] = {const_cast<char *>(opener), const_cast<char *>(url.c_str()), nullptr};
     ::execvp(opener, openerArgv);
     int execErr = errno;
-    ::write(fds[1], &execErr, sizeof(execErr));
-    ::_exit(127);
+    ::_exit(OsWriteStartErr(fds[1], execErr) ? 127 : 126);
   }
   ::close(fds[1]);
   int status = 0;
@@ -3150,6 +3160,11 @@ LangSlot OsOpenUrl(LangModuleApi *api, void *data, const LangSlot *args, int arg
   if (got == static_cast<ssize_t>(sizeof(startErr))) {
     std::string msg = std::string("openUrl: cannot start the URL opener '") + opener + "': " + ::strerror(startErr);
     RaiseErr(api, "OSError", msg.c_str());
+  } else if (got == 0 && !(WIFEXITED(status) && WEXITSTATUS(status) == 0)) {
+    // The launcher fork failed and its errno report did not come through; a
+    // launcher exit other than a clean 0 with an empty pipe is still a failed
+    // start.
+    RaiseErr(api, "OSError", "openUrl: failed to start the URL opener");
   }
   return api->MakeVoid(api);
 #endif
