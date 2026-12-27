@@ -79,6 +79,16 @@ if(WIN32)
   target_sources(al PRIVATE cli/sandbox_win.cc)
 endif()
 target_link_libraries(al ${ALANG_OBJ})
+if(MSVC)
+  # user32 must stay delay-loaded: the sandbox display grant references the
+  # window-station and desktop APIs, and a static user32 import would fail
+  # its DllMain inside an AppContainer run (STATUS_DLL_INIT_FAILED) before
+  # main starts - the container child never calls them (the launcher holds
+  # the grant and is unsandboxed), and delay-loading keeps the import out of
+  # the process init for exactly that path.
+  target_link_options(al PRIVATE "/DELAYLOAD:user32.dll")
+  target_link_libraries(al delayimp)
+endif()
 if(ALANG_LIBATOMIC)
   target_link_libraries(al ${ALANG_LIBATOMIC})
 endif()

@@ -1208,7 +1208,7 @@ int main(int argc, char **argv) {
         const int childExit =
           lang::cli::RunSandboxLauncher(args.sandboxOs, args.scriptFile, args.eventFd, argc, argv, &sandboxErr);
         if (childExit < 0) {
-          std::fprintf(stderr, "al: sandbox-os: %s\n", sandboxErr.c_str());
+          std::fprintf(stderr, "al: sandbox-os: %s (launcher exit %d)\n", sandboxErr.c_str(), childExit);
           const std::string failedDetails = lang::cli::SandboxStatusJson("sandbox_failed", sandboxErr);
           lang::cli::WriteStartupEvent(args.eventFd, "sandbox_failed", "SANDBOX_FAILED", failedDetails);
           return EXIT_FAILURE;

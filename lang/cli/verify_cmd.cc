@@ -155,6 +155,7 @@ struct VerifyControlServer::Impl {
 
   ~Impl() { Stop(); }
 
+#ifndef _WIN32
   void Serve(int inFd, int outFd, bool closeIn, bool closeOut) {
     auto readChunk = [inFd](char *buf, int cap) -> int {
       ssize_t n = ::read(inFd, buf, static_cast<size_t>(cap));
@@ -179,6 +180,7 @@ struct VerifyControlServer::Impl {
       ::close(outFd);
     }
   }
+#endif
 
 #ifdef _WIN32
   void ServeSocket(SOCKET sock) {
