@@ -3,7 +3,7 @@
 - **分类**：Windows 平台运行时/测试基建（GC 陷阱模式、pty、watchdog、fs 终结器）
 - **风险等级**：中（Windows 全量套件无法全绿，遮蔽未来回归信号）
 - **日期**：2026-10-12
-- **状态**：open（4 项中 3 项已在树内处置：readBytes 补齐、watchdog 平台化、
+- **状态**：tofix（2026-12-27 开发方实机复核：原四项在当前树 d14c45487 的 Windows 全量轮主轮与 GC 内存套件中全部通过，见文末复核节，待审计方验收。以下为历史记录——4 项中 3 项已在树内处置：readBytes 补齐、watchdog 平台化、
   反压守卫加 Windows SKIP 门，均待实机复核。剩余 fs_finalize 0xC0000409 与
   slab trap 两项待实机定位）
 - **发现阶段**：vm 拆分重构的 Windows 验证（macOS→Windows git bundle 交付后）
@@ -61,3 +61,17 @@ powershell -ExecutionPolicy Bypass -File tests\gc\mem_suite\run.ps1
 Windows 全量套件持续存在固定的 4 项失败用例，后续回归（含本次 vm/core/ 拆分的
 后续阶段）在 Windows 上的判别被这 4 项遮蔽。建议按上述 4 项分别登记修复，或在
 run.ps1 中对平台不可用项做 SKIP 标注（参照 conpty/raw_mode 的先例）。
+
+## 2026-12-27 实机复核（Windows 主机，树 d14c45487）
+
+全量轮（`tests\run.ps1 -fresh`）主轮与 GC 内存套件中，原四项对应用例的现状：
+
+| 测试 | 现状 |
+|---|---|
+| `gc/mem_suite` 的 `fs_finalize` 工作负载 | PASS（sawtooth peaks stable，growth=0kB/sample） |
+| `gc/test_gc_slab_trap_churn.al` | PASS |
+| `io/test_stdout_backpressure_pty_reader.al` | PASS |
+| `watchdog/test_watchdog_pool_wait_kill.al` | PASS |
+
+四项自 2026-10-12 立单以来由各修复批次陆续消除，没有逐一对应的修复提交；本单以本次
+实机复核作为验收材料，状态转 tofix，待审计方验收。
