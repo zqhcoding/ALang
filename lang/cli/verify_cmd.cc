@@ -155,6 +155,10 @@ struct VerifyControlServer::Impl {
 
   ~Impl() { Stop(); }
 
+  // POSIX stdio form: JSON lines over inherited fds (0/1). Windows builds
+  // never see this function - their stdio channel reads and writes the
+  // process standard HANDLES through ServeStdHandles below, and the POSIX
+  // read/write/close calls here do not exist under MSVC.
 #ifndef _WIN32
   void Serve(int inFd, int outFd, bool closeIn, bool closeOut) {
     auto readChunk = [inFd](char *buf, int cap) -> int {
