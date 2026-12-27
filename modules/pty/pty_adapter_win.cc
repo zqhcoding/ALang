@@ -463,8 +463,23 @@ LangSlot PtySpawn(LangModuleApi *api, void *data, const LangSlot *args, int argc
   }
   envBlock.push_back(L'\0');
   std::wstring wcmdline = U8ToWide(cmdline.c_str());
-  std::wstring wcwd = opts.cwd.empty() ? std::wstring() : U8ToWide(opts.cwd.c_str());
-  DWORD creationFlags = EXTENDED_STARTUPINFO_PRESENT | CREATE_SUSPENDED;
+  std::wstring wcwd;
+  if (!opts.cwd.empty()) {
+    wcwd = U8ToWide(opts.cwd.c_str());
+    // CreateProcessW's current-directory parameter rejects the forward-slash
+    // spelling a caller may have carried over from a canonicalized path.
+    for (wchar_t &ch : wcwd) {
+      if (ch == L'/') {
+        ch = L'\\';
+      }
+    }
+  }
+  // The block is built as Unicode, so CreateProcessW must be told to parse
+  // lpEnvironment as wide characters: without CREATE_UNICODE_ENVIRONMENT the
+  // system reads the wide bytes as an ANSI block, splits them into nameless
+  // entries and fails the spawn with ERROR_INVALID_PARAMETER (87) for every
+  // non-empty block.
+  DWORD creationFlags = EXTENDED_STARTUPINFO_PRESENT | CREATE_SUSPENDED | CREATE_UNICODE_ENVIRONMENT;
   if (opts.newProcessGroup) {
     creationFlags |= CREATE_NEW_PROCESS_GROUP;
   }
@@ -473,6 +488,10 @@ LangSlot PtySpawn(LangModuleApi *api, void *data, const LangSlot *args, int argc
                            (opts.clearEnv || !opts.env.empty() || envFiltered) ? envBlock.data() : nullptr,
                            opts.cwd.empty() ? nullptr : wcwd.c_str(), &si.StartupInfo, &pi);
   if (!ok) {
+    // Capture the spawn error before the handle cleanup overwrites it: the
+    // code is the only discriminator between a rejected environment block,
+    // a bad path and a denied executable.
+    const DWORD spawnError = GetLastError();
     CloseHandle(inRead);
     CloseHandle(inWrite);
     CloseHandle(outRead);
@@ -483,7 +502,8 @@ LangSlot PtySpawn(LangModuleApi *api, void *data, const LangSlot *args, int argc
     if (stderrHandle != nullptr) {
       CloseHandle(stderrHandle);
     }
-    RaiseErr(api, "RuntimeError", "pty.spawn: CreateProcess failed");
+    RaiseErr(api, "RuntimeError",
+             ("pty.spawn: CreateProcess failed (error " + std::to_string(spawnError) + ")").c_str());
     return api->MakeVoid(api);
   }
   if (stderrHandle != nullptr) {
