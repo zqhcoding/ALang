@@ -7443,11 +7443,11 @@ if type(x) == type(42) {
 | I/O | `print(...)` | `(...any) -> void` | 变参输出到 stdout（参数间以空格分隔，不换行） |
 | I/O | `println(...)` | `(...any) -> void` | 同 `print` 但末尾换行 |
 | I/O | `eprint(...)` | `(...any) -> void` | 变参输出到 stderr |
-| I/O | `readLine(prompt)` | `([str]) -> str\|void` | 读取一行输入（支持提示符）；结果**不包含行尾终止符**（`\n` 和 `\r\n` 都被剥离；无终止符的末尾片段原样返回）；EOF 返回 void |
+| I/O | `readLine(prompt)` | `([str]) -> str\|void` | 读取一行输入（支持提示符）；行只在行终止符处结束，与写入方分几次写入无关：管道、伪终端、控制台分块到达的字节被拼接，未遇终止符的片段等待后续输入而不是单独成行；Windows 控制台的方向键等导航键不计入行文本（其序列经 `readRaw` 可读）；结果**不包含行尾终止符**（`\n` 和 `\r\n` 都被剥离；流结束时仍无终止符的末尾片段原样返回）；EOF 返回 void |
 | I/O | `input(prompt)` | `([str]) -> str\|void` | 读取一行输入并返回这一行的文本，类型恒为 str，不解析内容；空行返回空字符串（与 EOF 的 void 区分）；EOF 返回 void |
 | I/O | `readRaw(n)` | `(int) -> str\|void` | 从 stdin 读取 n 字节；EOF 返回 void。每次调用恰好返回已达字节数，单字节读取永不返回空串，也不丢失已消费字节；结果串可含原始字节（语义见 §10.1 原始字节规则） |
 | I/O | `setRawMode(b)` | `(bool) -> void` | 启用/禁用终端 raw 模式；启用时清除行规程输入翻译位（cfmakeraw 输入集：ICRNL/INLCR/IGNCR/IXON 等）与 `ICANON`/`ECHO`/`ISIG`，按键字节原样可达（Enter=CR `0x0d` 不被改写为 LF）；非 tty stdin 为 no-op |
-| I/O | `feedInput(s)` | `(str\|void) -> void` | 把输入预置到输入队列；传 `void` **关闭输入流**（EOF：`readRaw`/`readLine`/`input` 返回 void，类型槽 `>:x` 抛 `EOFError`）；传 `""` 为空数据项（读取器不可见，非 EOF） |
+| I/O | `feedInput(s)` | `(str\|void) -> void` | 把输入预置到输入队列；多于一个字符的一次调用是一条完整的输入记录：即使不带行终止符，行读取器也把它当作一行的结尾，含多个行终止符时按行依次返回；只有一个字符的一次调用是键击片段，与随后的输入拼在同一行；传 `void` **关闭输入流**（EOF：`readRaw`/`readLine`/`input` 返回 void，类型槽 `>:x` 抛 `EOFError`）；传 `""` 为空数据项（读取器不可见，非 EOF） |
 | I/O | `format(x, spec)` | `(any, str) -> str` | 按格式说明符格式化值（如 `format(3.14, ".2f")` → `"3.14"`） |
 | 控制流 | `exit(code)` | `(int=0) -> void` | 抛 `SystemExit` 终止进程（可被 try/catch 捕获，允许清理后重抛） |
 | 控制流 | `registerExitHandler(fn)` | `(function) -> void` | 注册进程退出钩子（在三类退出路径上按注册逆序 LIFO 运行） |

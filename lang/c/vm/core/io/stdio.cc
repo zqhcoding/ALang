@@ -286,13 +286,15 @@ static bool DrainConsoleRecords(VM *vm, HANDLE hConsole) {
     // In VT input mode, special keys (arrows, Home/End...) arrive as key
     // events with no character; translate them to the same escape sequences a
     // real terminal emits so the language's _ReadKey handles them uniformly.
+    // The entry is marked as a key sequence: byte readers (readRaw) receive
+    // it, line readers skip it, because a navigation key is not line text.
     if (rec.Event.KeyEvent.uChar.UnicodeChar == 0) {
       const char *seq = VtKeySequence(rec.Event.KeyEvent.wVirtualKeyCode);
       if (seq != nullptr) {
         if (rec.Event.KeyEvent.wVirtualKeyCode == VK_TAB && (rec.Event.KeyEvent.dwControlKeyState & SHIFT_PRESSED)) {
           seq = "\x1b[Z";
         }
-        vm->PushInputQueue(std::string(seq));
+        vm->PushInputKeySequence(std::string(seq));
         pushed = true;
       }
       continue;
@@ -683,19 +685,25 @@ std::string TrimInputWhitespace(const std::string &line) {
 
 }  // namespace
 
-// Consume a line from the input queue. Console input arrives as one queue
-// entry per key record (single character, no terminator), so single-character
-// entries are accumulated until a CR/LF appears; multi-character entries are
-// complete lines (feedInput(), pipe chunks) and stop the accumulation so
-// separate feedInput() calls stay separate lines. An empty entry is the EOF
-// sentinel: report the partial line so far but leave the sentinel in the queue
-// so a subsequent read still sees EOF.
+// Consume a line from the input queue.
+//
+// Stream entries (pipe and pseudo-terminal chunks, console keystrokes) are a
+// byte stream: they are assembled until a line terminator shows up, so the
+// writer's chunking never splits a line - a line reader waits for the rest of
+// an unterminated line instead of returning a fragment. A feedInput() record
+// of more than one character is one complete input unit by the embedder
+// contract and ends the line it is appended to; a single-character feed is a
+// keystroke fragment that stays on the line the following input continues.
+// Key sequences carry no text and are dropped. An empty entry is the EOF
+// sentinel: it ends the pending line, which is returned as the final
+// unterminated line, and the sentinel stays queued so a subsequent read still
+// sees EOF.
 //
 // Returns kBlock when no complete line is available: either nothing is queued
-// (caller reads stdin directly / blocks), or only terminator-less single-
-// character keystroke fragments were accumulated and the queue ran dry - those
-// fragments are restored (in order) so the next readLine() after more input
-// resumes the same line instead of returning an unterminated fragment.
+// (caller reads stdin directly / blocks), or only unterminated stream bytes
+// were assembled and the stream is still open - those entries are restored
+// (in order) so the next readLine() after more input resumes the same line
+// instead of returning a fragment.
 QueueLineResult VM::ConsumeInputQueueLine(std::string &out) {
   // inputQueue_ is guarded by stdinMutex_: feedInput may run on any worker
   // thread while StdinReadyCallback (main) and reader coros (any worker)
@@ -714,17 +722,18 @@ QueueLineResult VM::ConsumeInputQueueLine(std::string &out) {
 QueueLineResult VM::ConsumeInputQueueLineLocked(std::string &out) {
   out.clear();
   std::string line;
-  std::vector<std::string> consumed;
+  std::vector<InputChunk> consumed;
   bool hasTerminator = false;
-  bool onlySingleChar = true;
+  bool recordEnded = false;
+  InputChunkKind tailKind = InputChunkKind::Stream;
   while (!inputQueue_.empty()) {
-    if (inputQueue_.front().empty()) {
+    if (inputQueue_.front().data.empty()) {
       // An empty entry is either the EOF sentinel (last entry, keep it for
       // the next read) or a feedInput("") marker (followed by more data -
       // consume it and continue to the next entry).
       bool onlyEmpty = true;
       for (auto it = inputQueue_.begin(); it != inputQueue_.end(); ++it) {
-        if (!it->empty()) {
+        if (!it->data.empty()) {
           onlyEmpty = false;
           break;
         }
@@ -735,31 +744,35 @@ QueueLineResult VM::ConsumeInputQueueLineLocked(std::string &out) {
       inputQueue_.pop_front();
       continue;
     }
-    std::string entry = std::move(inputQueue_.front());
+    if (inputQueue_.front().kind == InputChunkKind::KeySequence) {
+      // A navigation key is not line text: drop it and keep assembling.
+      inputQueue_.pop_front();
+      continue;
+    }
+    InputChunk entry = inputQueue_.front();
     inputQueue_.pop_front();
-    if (entry.size() > 1) {
-      onlySingleChar = false;
-    }
-    if (entry.find('\n') != std::string::npos || entry.find('\r') != std::string::npos) {
-      hasTerminator = true;
-    }
     consumed.push_back(entry);
-    line += entry;
-    if (entry.size() > 1 || hasTerminator) {
+    line += entry.data;
+    tailKind = entry.kind;
+    if (entry.data.find('\n') != std::string::npos || entry.data.find('\r') != std::string::npos) {
+      hasTerminator = true;
+      break;
+    }
+    if (entry.kind == InputChunkKind::Record && entry.data.size() > 1) {
+      recordEnded = true;
       break;
     }
   }
-  if (!line.empty() && !hasTerminator && onlySingleChar && inputQueue_.empty()) {
-    // Only single-character key fragments without a terminator were consumed
-    // and nothing else is pending: the line is not complete yet. Restore the
-    // fragments (in order) and let the caller block until more input or the
-    // EOF sentinel arrives.
+  bool eofPending = (inputClosed_ && inputQueue_.empty()) || (!inputQueue_.empty() && inputQueue_.front().data.empty());
+  if (!hasTerminator && !recordEnded && !line.empty() && !eofPending && !inputClosed_) {
+    // Only unterminated stream bytes were assembled and the stream is still
+    // open: the line is not complete yet. Restore the entries (in order) and
+    // let the caller block until more input or the EOF sentinel arrives.
     for (auto it = consumed.rbegin(); it != consumed.rend(); ++it) {
       inputQueue_.push_front(std::move(*it));
     }
     return QueueLineResult::kBlock;
   }
-  bool eofPending = (inputClosed_ && inputQueue_.empty()) || (!inputQueue_.empty() && inputQueue_.front().empty());
   if (!hasTerminator && line.empty() && (eofPending || inputClosed_)) {
     // Input stream closed and drained (feedInput(void) sets inputClosed_;
     // the readRaw/StdinReadyCallback EOF paths push the "" sentinel and
@@ -776,7 +789,9 @@ QueueLineResult VM::ConsumeInputQueueLineLocked(std::string &out) {
   if (term != std::string::npos) {
     size_t after = term + LineTerminatorLen(line, term);
     if (after < line.size()) {
-      inputQueue_.push_front(line.substr(after));
+      // The rest of the entry that carried the terminator stays queued with
+      // its own kind, so the lines of a multi-line record stay records.
+      inputQueue_.push_front(InputChunk{line.substr(after), tailKind});
     }
     line.erase(after);
   }
@@ -803,15 +818,15 @@ std::pair<std::string, bool> VM::DrainInputQueueBytesLocked(size_t n) {
   std::string out;
   bool eofSeen = false;
   while (out.size() < n && !inputQueue_.empty()) {
-    if (inputQueue_.front().empty()) {
+    if (inputQueue_.front().data.empty()) {
       eofSeen = true;
       break;
     }
-    std::string &line = inputQueue_.front();
-    size_t take = std::min(n - out.size(), line.size());
-    out.append(line, 0, take);
-    if (take < line.size()) {
-      line.erase(0, take);
+    std::string &bytes = inputQueue_.front().data;
+    size_t take = std::min(n - out.size(), bytes.size());
+    out.append(bytes, 0, take);
+    if (take < bytes.size()) {
+      bytes.erase(0, take);
     } else {
       inputQueue_.pop_front();
     }
@@ -819,7 +834,7 @@ std::pair<std::string, bool> VM::DrainInputQueueBytesLocked(size_t n) {
   if (eofSeen) {
     // Only surface EOF when the sentinel is the LAST entry (drained).
     for (const auto &e : inputQueue_) {
-      if (!e.empty()) {
+      if (!e.data.empty()) {
         eofSeen = false;
         break;
       }
@@ -915,20 +930,28 @@ std::string VM::SyncReadLineKeepTerminator() {
   {
     std::lock_guard<std::mutex> stdinLock(stdinMutex_);
     while (!inputQueue_.empty()) {
-      std::string entry = std::move(inputQueue_.front());
+      InputChunk entry = std::move(inputQueue_.front());
       inputQueue_.pop_front();
-      if (entry.empty()) {
+      if (entry.data.empty()) {
         continue;  // wake token / legacy EOF sentinel: reader-invisible
       }
-      line += entry;
+      if (entry.kind == InputChunkKind::KeySequence) {
+        continue;  // a navigation key is not line text
+      }
+      line += entry.data;
       size_t term = line.find_first_of("\r\n");
       if (term != std::string::npos) {
         size_t after = term + LineTerminatorLen(line, term);
         if (after < line.size()) {
-          inputQueue_.push_front(line.substr(after));  // later lines stay queued
+          // Later lines stay queued, keeping the kind of the entry that
+          // carried them.
+          inputQueue_.push_front(InputChunk{line.substr(after), entry.kind});
         }
         line.erase(after);
         return line;
+      }
+      if (entry.kind == InputChunkKind::Record && entry.data.size() > 1) {
+        return line;  // one multi-character feedInput() call is one complete input unit
       }
     }
   }

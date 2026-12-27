@@ -235,6 +235,23 @@ class VM {
   // natives on its own thread/clone instead of mutating the shared struct.
   LangModuleApi *CloneApiForThread(LangModuleApi *orig);
 
+  // One entry of the stdin input queue. The kind names the producer, which
+  // decides what a line reader makes of the entry:
+  //  - Stream: bytes read from stdin (pipe and pseudo-terminal chunks, console
+  //    keystrokes). A line reader assembles stream bytes until a line
+  //    terminator arrives; a chunk boundary is never a line boundary.
+  //  - Record: one feedInput() call. The embedder contract is that a feed of
+  //    more than one character is one complete input unit, so such a record
+  //    ends the line even without a terminator; a single-character feed is a
+  //    keystroke fragment that joins the line the following input continues.
+  //  - KeySequence: a navigation key the Windows console layer synthesizes as
+  //    a terminal escape sequence (arrow, Home, End...). It is input for
+  //    byte readers such as readRaw and carries no text for a line reader.
+  enum class InputChunkKind : unsigned char { Stream, Record, KeySequence };
+  struct InputChunk {
+    std::string data;
+    InputChunkKind kind{InputChunkKind::Stream};
+  };
   // Accessors for StdinReadyCallback (static function needs public access)
   // stdinMutex_-guarded: the callback runs on the main thread while reader
   // coros (any worker) consume inputQueue_ concurrently. The guard also
@@ -243,7 +260,11 @@ class VM {
   // before the registration.
   void PushInputQueue(const std::string &s) {
     std::lock_guard<std::mutex> lock(stdinMutex_);
-    inputQueue_.push_back(s);
+    inputQueue_.push_back(InputChunk{s, InputChunkKind::Stream});
+  }
+  void PushInputKeySequence(std::string s) {
+    std::lock_guard<std::mutex> lock(stdinMutex_);
+    inputQueue_.push_back(InputChunk{std::move(s), InputChunkKind::KeySequence});
   }
 #ifdef _WIN32
   // Strip a stream-head UTF-8 BOM (EF BB BF) that may span multiple reads.
@@ -1484,9 +1505,10 @@ class VM {
   };
   std::unordered_map<std::string, NativeModuleEntry> nativeModuleCache_;
 
-  // Input queue for testing - fed by feedInput(), consumed by input() / readLine() / >:
+  // Input queue: fed by feedInput() and the stdin delivery paths, consumed by
+  // input() / readLine() / readRaw() / >: (entry kinds: see InputChunk).
   mutable std::mutex stdinMutex_;  // guards inputQueue_ / inputClosed_ / stdinBlockedCoros_
-  std::deque<std::string> inputQueue_;
+  std::deque<InputChunk> inputQueue_;
   std::string ReadInputLine();
   // Atomically drain up to n bytes from inputQueue_ (parallel-safe); returns
   // [bytes, eofSeen].

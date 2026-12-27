@@ -1817,9 +1817,9 @@ Slot VM::IntrRead(size_t argsSize, size_t posCount, size_t kwPairCount, const Sl
           // typed >:x slot reads. The pushed empty entry is an internal wake
           // token only -- "" is ordinary (reader-invisible) data, never EOF.
           inputClosed_ = true;
-          inputQueue_.push_back(std::string());
+          inputQueue_.push_back(InputChunk());
         } else {
-          inputQueue_.push_back(ToString(arg));
+          inputQueue_.push_back(InputChunk{ToString(arg), InputChunkKind::Record});
         }
         blocked.swap(stdinBlockedCoros_);
       }
@@ -1955,14 +1955,14 @@ Slot VM::IntrRead(size_t argsSize, size_t posCount, size_t kwPairCount, const Sl
             // registers, so every later push sees the registration.
             std::lock_guard<std::mutex> stdinLock(stdinMutex_);
             if (!buf.empty()) {
-              inputQueue_.push_front(std::move(buf));
+              inputQueue_.push_front(InputChunk{std::move(buf), InputChunkKind::Stream});
               buf.clear();
             }
             auto redrained = DrainInputQueueBytesLocked(static_cast<size_t>(n));
             buf = std::move(redrained.first);
             if (static_cast<size_t>(buf.size()) < static_cast<size_t>(n) && !redrained.second) {
               if (!buf.empty()) {
-                inputQueue_.push_front(std::move(buf));
+                inputQueue_.push_front(InputChunk{std::move(buf), InputChunkKind::Stream});
                 buf.clear();
               }
               // WAITING mark inside the lock BEFORE registration: a pusher
