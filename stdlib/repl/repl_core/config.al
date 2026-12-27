@@ -1,45 +1,52 @@
 #!al
-# REPL configuration constants and settings
+# REPL configuration constants and settings.
 
-REPL_VERSION = "0.1.0"
+REPL_VERSION = "0.2.0"
 REPL_NAME = "ALang REPL"
 
-# Prompt strings
+# Prompt strings: AL > for a fresh statement, ...> while a statement is
+# still open (bracket depth, string, or trailing operator).
 REPL_PROMPT = "AL > "
 REPL_CONTINUE_PROMPT = "  ...> "
 
 # Welcome message
-REPL_WELCOME_MSG = "Welcome to ALang REPL v0.1.0"
+REPL_WELCOME_MSG = %"Welcome to ALang REPL v{REPL_VERSION}"
 REPL_WELCOME_DETAIL = "Type /help for commands, /quit to exit"
 
 # Exit message
 REPL_EXIT_MSG = "Goodbye from ALang REPL!"
 
-# Maximum history entries to track
-REPL_MAX_HISTORY = 100
+# History entries kept in memory and on disk (the file keeps the newest).
+REPL_MAX_HISTORY = 1000
 
-# REPL commands list
 REPL_COMMANDS = ["help", "quit", "history", "clear", "version", "about"]
 
 # Help text
 REPL_HELP_TEXT = [
     "ALang REPL Commands:",
     "  /help      - Show this help message",
-    "  /quit      - Exit the REPL",
-    "  /history   - Show command history",
+    "  /quit      - Exit the REPL (Ctrl-D on an empty line also exits)",
+    "  /history   - Show input history",
     "  /clear     - Clear history and reset state",
     "  /version   - Show REPL version",
     "  /about     - Show about information",
     "",
-    "Notes:",
-    "  - Enter ALang expressions to evaluate them",
-    "  - eval() is used internally to evaluate expressions",
-    "  - Results are displayed after each input",
-    "  - Previous results tracked as history entries"
+    "Editing keys (interactive terminal):",
+    "  Up/Down    - walk the input history (prefix-aware)",
+    "  Left/Right, Home/End, Backspace/Delete - cursor editing",
+    "  Ctrl-A/E   - line start / line end",
+    "  Ctrl-K/U/W - kill to end / kill line / kill word",
+    "  Ctrl-C     - abort the current input",
+    "  Ctrl-D     - exit on an empty line, delete otherwise",
+    "  Ctrl-L     - clear the screen",
+    "  Tab        - complete keywords, builtins, commands, session names",
+    "",
+    "Multi-line input: a statement left open (brace, bracket, string, or a",
+    "  trailing operator) moves the prompt to ...> until it closes."
 ]
 
 REPL_ABOUT_TEXT = [
-    "ALang REPL v0.1.0",
+    %"ALang REPL v{REPL_VERSION}",
     "A Read-Eval-Print Loop for the ALang programming language.",
     "",
     "Language features available in this REPL:",
@@ -51,7 +58,10 @@ REPL_ABOUT_TEXT = [
     "  - Module imports",
     "  - Control flow (if/else, while, for-in, break/continue)",
     "  - eval() for dynamic expression evaluation",
-    "  - readLine() for raw string input",
+    "",
+    "In an interactive terminal the input is a raw-mode line editor with",
+    "  history recall, cursor editing, and Tab completion; multi-line",
+    "  statements continue at the ...> prompt.",
     "",
     "Type /help for a list of REPL commands."
 ]

@@ -1,6 +1,8 @@
 #!al
-# Display formatting for the REPL
-# Handles output formatting, welcome/exit messages, result display
+# Display formatting for the REPL. Results render through repr() so strings
+# show quoted (Python/Node behavior) and containers show their literal form;
+# void stays silent. The output operator writes straight to stdout, so the
+# raw-mode editor can interleave redraws with evaluation output.
 
 import ../repl_core/config as cfg
 
@@ -19,51 +21,12 @@ function DisplayExit() {
 }
 
 function DisplayResult(value) {
-    valueStr = %"{value}"
-    if valueStr != "void" {
-        <: %"=> {value}\n"
+    if value == void {
+        return
     }
-}
-
-function DisplayResultTyped(value) {
-    <: %"=> {value} (type: inferred)\n"
+    <: "=> " + repr(value) + "\n"
 }
 
 function DisplayError(msg) {
     <: %"!! Error: {msg}\n"
-}
-
-function DisplayInputEcho(cmdNum, input) {
-    <: %"[{cmdNum}] {input}\n"
-}
-
-function DisplaySeparator() {
-    <: "---\n"
-}
-
-function DisplayPrompt(prompt) {
-    <: prompt
-}
-
-function DisplayBlankLine() {
-    <: "\n"
-}
-
-function FormatArrayDisplay(arr) {
-    <: "["
-    idx = 0
-    for element : arr {
-        if idx > 0 {
-            <: ", "
-        }
-        <: %"{element}"
-        idx += 1
-    }
-    <: "]\n"
-}
-
-function FormatMultiline(msgLines) {
-    for line : msgLines {
-        <: line + "\n"
-    }
 }
