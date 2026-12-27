@@ -33,13 +33,31 @@ function ReadUntilMark(p, mark, chunks) {
     return out
 }
 
+# close() terminates the child, and the kernel delivers the child's final
+# stderr writes asynchronously: reading the file immediately after close
+# intermittently sees an empty or partial file (observed as an empty stderr
+# marker read under round load). Wait a bounded number of rounds for the
+# expected marker count before reading - the assertion then judges the
+# redirection contract, not a scheduling race.
+function WaitErrMarkers(path, mark, want) {
+    content = ""
+    for i : range(60) {
+        content = fs.readFile(path)
+        if content.split(mark).len - 1 >= want {
+            break
+        }
+        time.sleep(0.05)
+    }
+    return content
+}
+
 # 1) stderr goes to the file, stdout stays on the pty.
 p = pty.spawn(childCmd, 24, 80, {"stderrFile": errPath})
 out = ReadUntilMark(p, "PTYOUT-MARK", 80)
 p.close()
 assert(out.find("PTYOUT-MARK") >= 0, "pty stream must carry the stdout marker: " + out)
 assert(out.find("PTYERR-MARK") < 0, "pty stream must not carry stderr bytes: " + out)
-content = fs.readFile(errPath)
+content = WaitErrMarkers(errPath, "PTYERR-MARK", 1)
 assert(content.find("PTYERR-MARK") >= 0, "stderr file must carry the stderr marker: " + content)
 assert(content.find("PTYOUT-MARK") < 0, "stderr file must not carry stdout bytes: " + content)
 
@@ -47,7 +65,7 @@ assert(content.find("PTYOUT-MARK") < 0, "stderr file must not carry stdout bytes
 p2 = pty.spawn(childCmd, 24, 80, {"stderrFile": errPath})
 ReadUntilMark(p2, "PTYOUT-MARK", 80)
 p2.close()
-content2 = fs.readFile(errPath)
+content2 = WaitErrMarkers(errPath, "PTYERR-MARK", 2)
 parts = content2.split("PTYERR-MARK")
 assert(parts.len == 3, "stderr file must append across spawns, got " + str(parts.len - 1) + " markers")
 
@@ -62,7 +80,7 @@ out3 = ReadUntilMark(p3, "PTYOUT-MARK", 80)
 p3.close()
 assert(out3.find("PTYOUT-MARK") >= 0, "event-fd child must still run on the pty: " + out3)
 assert(out3.find("policy_effective") < 0, "pty stream must not carry event bytes: " + out3)
-events = fs.readFile(eventErr)
+events = WaitErrMarkers(eventErr, "policy_effective", 1)
 assert(events.find("policy_effective") >= 0, "events must land in the stderr file: " + events)
 
 # 4) An unusable path fails the spawn with a typed error, no child runs.
