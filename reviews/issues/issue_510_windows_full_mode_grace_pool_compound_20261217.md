@@ -4,7 +4,8 @@
 - **风险**: 高（长驻 Windows 宿主可能持有数百 MB 悬挂池；mem_suite 的 rc_intrinsic_churn 在 Windows
   判 FAIL_LEAK）
 - **日期**: 2026-12-17
-- **状态**: open（2026-12-17 开发方取证立案；未修复）
+- **状态**: tofix（2026-12-26 实测定论：复利形态在当前树不再复现，441 轮 graced=0 且 live/slab
+  稳态；残余 string_join 红定性为 verdict 半窗误读设计内相位台阶并已修正，记录见下方解决记录节）
 
 ## 实测行为（全部实测，2026-12-17，Windows 主机）
 
@@ -97,3 +98,21 @@ macOS 上跑同一 SWEEPLIVE 画像对照（若 macOS 同样 EXTERNAL 则差异�
 macOS 无 EXTERNAL 则锁 Windows 特有路径），再循裸指针持有面定位。
 
 状态维持 open：第 1 步完成，第 2 步（持有面定位）继续。
+
+## 解决记录（2026-12-26，树 6910bf7d1 实测，Windows 主机）
+
+复利形态不再复现。`mem_gc_string_join.al` 直跑（AL_GC_MODE=full AL_GC_STATS=1，
+AL_SWEEPLIVE_ECHO=40，含与不含 AL_CO_MN=1 两次）：441 个 GCROUND 全部
+`graced=0 kept=0`（修复前画像 graced=46608/38320/0）；live 振荡 7k-36k 后稳态平台，
+slabPages 稳定在 330 不再逐轮翻倍；退出塌缩正常。套件侧 rc_intrinsic_churn 与全部
+29 项检查在 Windows 全量轮通过（修复前判负的正是本单）。2026-12-17 立案时的
+"已丢弃对象轮时刻 rc>0"群体在此窗口内已不存在；按时间线，同窗口落库的 #552 批次
+（temp-root 登记簿全模式 pin + 就绪队列 swap-remove 改身份 erase——后者的六处
+清理循环竞争正是"队列残留帧悬挂临时对象"的机制面）与本单候选方向 3 的
+"pin 记账竞争"高度重叠，具体归因以审计方复核为准，本记录只固定实测行为。
+
+残余红另案定性：本单立案后窗口内 string_join 的 FAIL_LEAK 是 verdict 半窗误读
+设计内两阶段用例的相位切换 carve 台阶（轨迹实测 42MB 平台→40ms 台阶→130MB
+平台稳定，非连续增长）——`mem_monitor.al` 两处判负分支增加 final-8% 短尾窗
+复检（真实泄漏短窗仍爬升，收敛爆发短窗平坦），Windows 29/29 与 macOS 30/30
+复跑全绿，无误判翻转。

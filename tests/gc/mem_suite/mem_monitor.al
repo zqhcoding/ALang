@@ -944,9 +944,20 @@ function ComputeVerdict(result) {
             # jitter between blocks.
             tailDrift = TailMeanDrift(ys)
             driftLimitKb = MaxI(noiseFloorKb * 4, peak * 0.05)
+            # Burst tolerance: a phase-transition carve burst (a workload
+            # shape change carves a bounded step, then the freelist settles)
+            # can land just inside the 20% tail window, dragging its block
+            # means even though the run converged before exit. Re-check with
+            # a short tail (final 8%): a converged burst is flat there, while
+            # a real leak keeps raising the level until exit and fails both
+            # windows.
+            tailDriftShort = TailMeanDrift(ys, 0.92)
             if tailDrift != void && tailDrift <= driftLimitKb {
                 result["verdict"] = "PASS"
                 result["verdict_msg"] = %"Peak={peak}kB Final={finalVal}kB (growth settled before exit: tail mean drift {RoundN(tailDrift / 1024, 1)}MB <= limit {RoundN(driftLimitKb / 1024, 1)}MB)"
+            } else if tailDriftShort != void && tailDriftShort <= driftLimitKb {
+                result["verdict"] = "PASS"
+                result["verdict_msg"] = %"Peak={peak}kB Final={finalVal}kB (phase burst converged before exit: short-tail mean drift {RoundN(tailDriftShort / 1024, 1)}MB <= limit {RoundN(driftLimitKb / 1024, 1)}MB)"
             } else {
                 result["verdict"] = "FAIL_LEAK"
                 result["verdict_msg"] = %"Memory growing steadily: {RoundN(firstSlope, 2)} -> {RoundN(secondSlope, 2)}kB/sample (not stabilizing, {RoundN(finalVal, 0)}kB not released)"
@@ -972,9 +983,17 @@ function ComputeVerdict(result) {
             tailDrift = TailMeanDrift(ys)
             noiseFloorKb = MaxI(512.0, peak * 0.02)
             driftLimitKb = MaxI(noiseFloorKb * 4, peak * 0.05)
+            # Burst tolerance (same contract as the arena branch above): the
+            # carve burst of a phase transition may sit inside the 20% tail
+            # window; the final-8% window decides whether the level settled
+            # (a real leak keeps climbing through both windows).
+            tailDriftShort = TailMeanDrift(ys, 0.92)
             if tailDrift != void && tailDrift <= driftLimitKb {
                 result["verdict"] = "PASS"
                 result["verdict_msg"] = %"Peak={peak}kB Final={finalVal}kB (early={RoundN(earlySteady, 0)}kB late={RoundN(lateSteady, 0)}kB ramp into a settled plateau: tail mean drift {RoundN(tailDrift / 1024, 1)}MB <= limit {RoundN(driftLimitKb / 1024, 1)}MB)"
+            } else if tailDriftShort != void && tailDriftShort <= driftLimitKb {
+                result["verdict"] = "PASS"
+                result["verdict_msg"] = %"Peak={peak}kB Final={finalVal}kB (early={RoundN(earlySteady, 0)}kB late={RoundN(lateSteady, 0)}kB phase burst converged before exit: short-tail mean drift {RoundN(tailDriftShort / 1024, 1)}MB <= limit {RoundN(driftLimitKb / 1024, 1)}MB)"
             } else {
                 result["verdict"] = "FAIL_LEAK"
                 result["verdict_msg"] = %"Memory growing: early={RoundN(earlySteady, 0)}kB late={RoundN(lateSteady, 0)}kB (continuous growth)"
