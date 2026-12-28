@@ -33,8 +33,11 @@ spins = 0
 while w.state != "waiting" && w.state != "running" && spins < 2000000 {
     spins = spins + 1
 }
-assert(w.state == "waiting" || w.state == "running",
-       "waitAny observer must be inside the wait, state=" + w.state)
+# One read: the target may change state between two attribute reads,
+       # and a disjunction over separate reads can observe none of them.
+stateNow = w.state
+assert(stateNow == "waiting" || stateNow == "running",
+       "waitAny observer must be inside the wait, state=" + stateNow)
 
 ok = w.cancel()
 assert(ok == true, "cancel accepted on the parked observer")

@@ -67,3 +67,14 @@ TSan 复跑以可靠复现为前提（无复现则无信号），维持 open 待
 运行再触发该形态时，崩溃输出即可直接定位读取点与污染槽，无需独立复现脚本。当前
 树（含诊断）coroutine 类目聚焦套件全绿；`AL_CO_SCHED_STRESS=on` 下句柄状态观测用例
 30 跑零失败，诊断行零触发（该形态仍未复现）。复现重建与 TSan 复跑维持待办。
+
+## 2026-12-27 一次套件目击的归因
+
+Windows 主机全量轮主轮（树 d14c45487）`tests/coroutine/test_co_state_matrix.al` 判负：消息为
+`state must be one of the five SPEC states, got done`，现场没有 `[LOADATTR-DIAG]` 行。推演与
+实测归因为守卫自身的竞态，不是本单记录的句柄槽形态：该断言对五个字面量各做一次
+`c.state` 属性读取，工作协程在求值期间经历 RUNNING → SUSPENDED → RUNNING → DONE 时，五次
+读取可以分别落在不与对应字面量相等的位置，随后消息里的读取已是 done。`state` 字段是
+`std::atomic<CoroState>`，取值恒在五种状态之内。六个同写法的守卫已改为读取一次后比较
+（`test_co_state_matrix.al` 与五个 cancel/waitany 窗口守卫），单次读取形式下全部通过。本单
+记录的 TypeError 形态仍未复现，维持 open。

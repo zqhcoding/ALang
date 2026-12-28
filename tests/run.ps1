@@ -46,7 +46,8 @@ Options:
   -NoSpec           Skip the SPEC suite (full run).
   -NoUT             Skip C++ unit tests (full run).
   -NoMem            Skip the GC memory suite (full run).
-  -ParallelOnly     Skip the single-worker and stress scheduling rounds.
+  -ParallelOnly     Default round only: skip the single-worker, forced-parallel
+                    and stress scheduling rounds.
   -Fresh            Discard the resume checkpoint; re-run everything.
 
 Examples:

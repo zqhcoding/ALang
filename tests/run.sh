@@ -123,7 +123,7 @@ mkdir -p "$AL_CRASH_DUMP_DIR"
 # Parse our own flags, pass the rest to al
 RUN_MODE="single"   # single: 1 round (default); double: 2 rounds
 RUN_SPEC_SET=""     # set by --spec / --no-spec; empty = derive from the run shape
-MODE_ROUNDS=true    # single-worker + stress rounds run by default; --parallel-only skips
+MODE_ROUNDS=true    # single-worker + forced-parallel rounds run by default; --parallel-only skips them
 STRESS_ROUNDS=true  # stress scheduling + GC stress rounds run by default; --no-stress skips
 STRESS_ONLY=""      # --stress-only [cats]: run ONLY the stress rounds (crash-topic focus)
 FRESH=false         # --fresh discards the resume checkpoint and runs everything
@@ -162,7 +162,8 @@ Options:
   --no-spec         Skip the SPEC suite (full run).
   --no-ut           Skip C++ unit tests (full run).
   --no-mem          Skip the GC memory suite (full run).
-  --parallel-only   Skip the single-worker and stress scheduling rounds.
+  --parallel-only   Default round only: skip the single-worker, forced-parallel
+                    and stress scheduling rounds.
   --no-stress       Skip the stress scheduling and GC stress rounds (the
                     single-worker round still runs).
   --stress-only [cats]

@@ -31,8 +31,11 @@ spins = 0
 while t.state != "running" && t.state != "waiting" && spins < 2000000 {
     spins = spins + 1
 }
-assert(t.state == "running" || t.state == "waiting",
-       "target must be observed mid-native or parked, state=" + t.state)
+# One read: the target may change state between two attribute reads,
+       # and a disjunction over separate reads can observe none of them.
+stateNow = t.state
+assert(stateNow == "running" || stateNow == "waiting",
+       "target must be observed mid-native or parked, state=" + stateNow)
 
 t.cancel()
 

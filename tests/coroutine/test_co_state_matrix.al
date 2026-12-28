@@ -34,9 +34,14 @@ assert(cp.done == true, ".done after result is true")
 c = co Worker()
 # A yielding worker has not completed by the time main's next statement runs
 # only in cooperative scheduling; under parallel it may already be done, so
-# .done is not pinned here (the parked shape above covers it).
-assert(c.state == "ready" || c.state == "running" || c.state == "suspended" || c.state == "waiting" || c.state == "done",
-       "state must be one of the five SPEC states, got " + c.state)
+# .done is not pinned here (the parked shape above covers it). The state is
+# read once: a disjunction over separate reads watches a moving target (the
+# worker can pass through several states during the evaluation) and may match
+# none of them although every single read showed a valid state.
+stateNow = c.state
+assert(stateNow == "ready" || stateNow == "running" || stateNow == "suspended" || stateNow == "waiting" ||
+       stateNow == "done",
+       "state must be one of the five SPEC states, got " + stateNow)
 
 # deterministic suspended observation: main yields once, handing the worker
 # its slice; the worker parks at its yield and main resumes (dance)

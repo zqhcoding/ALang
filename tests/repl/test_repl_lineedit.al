@@ -14,6 +14,14 @@ import sys
 import time
 import fs
 
+# The raw-mode line editor is the interactive path for tty stdin on non-Windows
+# platforms; Windows keeps the plain readLine loop (see the REPL section of the
+# spec), so the editing contract has nothing to guard there.
+if sys.platform == "windows" {
+    print("SKIP: the raw-mode line editor is not active on Windows")
+    exit(0)
+}
+
 function fail(msg) {
     <: "FAIL: " + msg + "\n"
     exit(1)
