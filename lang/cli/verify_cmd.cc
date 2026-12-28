@@ -21,6 +21,42 @@
 #include <ws2tcpip.h>
 #endif
 
+#ifdef _WIN32
+namespace lang {
+namespace cli {
+namespace {
+// The Windows SDK ships no sockaddr_un for its AF_UNIX support; this mirrors
+// the POSIX layout the Winsock AF_UNIX provider expects (family plus a
+// 108-byte endpoint path).
+struct SockaddrUn {
+  unsigned short family;
+  char path[108];
+};
+// The Winsock AF_UNIX endpoint resolves the path with the ANSI code page, so
+// a UTF-8 policy path crosses the code page before it lands in the address.
+std::string Utf8ToNativePath(const std::string &u8) {
+  const int wideLen = ::MultiByteToWideChar(CP_UTF8, 0, u8.c_str(), -1, nullptr, 0);
+  if (wideLen <= 0) {
+    return u8;
+  }
+  std::wstring wide(static_cast<size_t>(wideLen), L'\0');
+  ::MultiByteToWideChar(CP_UTF8, 0, u8.c_str(), -1, &wide[0], wideLen);
+  const int nativeLen = ::WideCharToMultiByte(CP_ACP, 0, wide.c_str(), -1, nullptr, 0, nullptr, nullptr);
+  if (nativeLen <= 0) {
+    return u8;
+  }
+  std::string out(static_cast<size_t>(nativeLen), '\0');
+  ::WideCharToMultiByte(CP_ACP, 0, wide.c_str(), -1, &out[0], nativeLen, nullptr, nullptr);
+  while (!out.empty() && out.back() == '\0') {
+    out.pop_back();
+  }
+  return out;
+}
+}  // namespace
+}  // namespace cli
+}  // namespace lang
+#endif
+
 namespace lang {
 namespace cli {
 
@@ -150,6 +186,7 @@ struct VerifyControlServer::Impl {
 #else
   SOCKET listenSocket{INVALID_SOCKET};
   SOCKET clientSocket{INVALID_SOCKET};
+  std::string unixPath;
 #endif
   bool stdioMode{false};
 
@@ -239,6 +276,13 @@ struct VerifyControlServer::Impl {
     if (listenSocket != INVALID_SOCKET) {
       ::closesocket(listenSocket);
       listenSocket = INVALID_SOCKET;
+    }
+    // Best-effort unlink of the unix endpoint: the file is held open while a
+    // connection lives, so the delete can lose the race and the caller's
+    // scratch cleanup removes the rest.
+    if (!unixPath.empty()) {
+      ::DeleteFileA(unixPath.c_str());
+      unixPath.clear();
     }
 #endif
     if (thread.joinable()) {
@@ -354,17 +398,19 @@ bool VerifyControlServer::Start(vm::VM *vm, const std::string &spec, std::string
   });
   return true;
 #else
-  // Windows: tcp:PORT (loopback Winsock listener) or stdio. Unix-domain
-  // paths are a POSIX form; a named-pipe control channel is the future
-  // Windows equivalent and is not implemented yet.
+  // Windows: tcp:PORT (loopback Winsock listener), unix:PATH (Winsock AF_UNIX
+  // endpoint, Windows 10 1803 or newer) or stdio (standard handles).
+  std::string unixPath;
   int tcpPort = 0;
-  if (spec.rfind("tcp:", 0) == 0) {
+  if (spec.rfind("unix:", 0) == 0) {
+    unixPath = spec.substr(5);
+  } else if (spec.rfind("tcp:", 0) == 0) {
     tcpPort = std::atoi(spec.substr(4).c_str());
   } else if (spec.rfind("127.0.0.1:", 0) == 0) {
     tcpPort = std::atoi(spec.substr(10).c_str());
   } else {
     if (error != nullptr) {
-      *error = "control channel not supported on Windows (tcp:PORT or stdio)";
+      *error = "control channel not supported on Windows (tcp:PORT, unix:PATH or stdio)";
     }
     return false;
   }
@@ -375,26 +421,61 @@ bool VerifyControlServer::Start(vm::VM *vm, const std::string &spec, std::string
     }
     return false;
   }
-  SOCKET listenSocket = ::socket(AF_INET, SOCK_STREAM, 0);
-  if (listenSocket == INVALID_SOCKET) {
-    if (error != nullptr) {
-      *error = "cannot create control socket";
+  SOCKET listenSocket = INVALID_SOCKET;
+  if (!unixPath.empty()) {
+    // The endpoint is the socket file itself: a stale file from a previous
+    // run must go before the bind, and Stop unlinks the file again. The
+    // path rides in the sockaddr's endpoint field, whose size caps the path
+    // length.
+    SockaddrUn addr{};
+    addr.family = AF_UNIX;
+    const std::string native = Utf8ToNativePath(unixPath);
+    if (native.empty() || native.size() >= sizeof(addr.path)) {
+      if (error != nullptr) {
+        *error = "the unix control socket path is missing or too long";
+      }
+      return false;
     }
-    return false;
-  }
-  int yes = 1;
-  ::setsockopt(listenSocket, SOL_SOCKET, SO_REUSEADDR, reinterpret_cast<const char *>(&yes), sizeof(yes));
-  SOCKADDR_IN addr{};
-  addr.sin_family = AF_INET;
-  addr.sin_port = htons(static_cast<uint16_t>(tcpPort));
-  addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-  if (::bind(listenSocket, reinterpret_cast<struct sockaddr *>(&addr), sizeof(addr)) != 0 ||
-      ::listen(listenSocket, 1) != 0) {
-    ::closesocket(listenSocket);
-    if (error != nullptr) {
-      *error = "cannot bind control socket";
+    ::DeleteFileA(native.c_str());
+    std::memcpy(addr.path, native.c_str(), native.size());
+    listenSocket = ::socket(AF_UNIX, SOCK_STREAM, 0);
+    if (listenSocket == INVALID_SOCKET) {
+      if (error != nullptr) {
+        *error = "cannot create the unix control socket (AF_UNIX needs Windows 10 1803 or newer)";
+      }
+      return false;
     }
-    return false;
+    if (::bind(listenSocket, reinterpret_cast<struct sockaddr *>(&addr), sizeof(addr)) != 0 ||
+        ::listen(listenSocket, 1) != 0) {
+      ::closesocket(listenSocket);
+      if (error != nullptr) {
+        *error = "cannot bind the unix control socket";
+      }
+      return false;
+    }
+    impl_->unixPath = native;
+  } else {
+    listenSocket = ::socket(AF_INET, SOCK_STREAM, 0);
+    if (listenSocket == INVALID_SOCKET) {
+      if (error != nullptr) {
+        *error = "cannot create control socket";
+      }
+      return false;
+    }
+    int yes = 1;
+    ::setsockopt(listenSocket, SOL_SOCKET, SO_REUSEADDR, reinterpret_cast<const char *>(&yes), sizeof(yes));
+    SOCKADDR_IN addr{};
+    addr.sin_family = AF_INET;
+    addr.sin_port = htons(static_cast<uint16_t>(tcpPort));
+    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    if (::bind(listenSocket, reinterpret_cast<struct sockaddr *>(&addr), sizeof(addr)) != 0 ||
+        ::listen(listenSocket, 1) != 0) {
+      ::closesocket(listenSocket);
+      if (error != nullptr) {
+        *error = "cannot bind control socket";
+      }
+      return false;
+    }
   }
   impl_->listenSocket = listenSocket;
   impl_->thread = std::thread([this, listenSocket] {
