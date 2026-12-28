@@ -174,3 +174,20 @@ AL_MODULE_PATH=../atui/native/lib FA_START_DIR=$PWD \
 复现驱动需 FreeAccess 宿主应用检出（AL_APP/AL_MODULE_PATH 前置），本会话按"仓库内
 独立复现"纪律未运行宿主侧探针；最近一次双臂复测（2026-10-12，当前 HEAD A/B user
 0.23s/0.34s / 38s real，空转未复现）记录仍有效，维持 open 待下游会话复核。
+
+## 2026-12-28 仓库内最小形态探针（macOS arm64，release，stdin 修复批次代码）
+
+按 2026-10-24 节的机制线索（鼠标事件后 ResizeLoop 的等待被立即重派发）搭建仓库内最小
+形态探针：子进程常驻一个 `signal.waitSignal("SIGWINCH")` 协程（ATUI resize loop 的等待
+面）+ `setRawMode(true)` + `readRaw(1)` 键盘循环，pty 母端注入一次 SGR 鼠标按下/释放
+（`ESC[<0;10;10M` / `ESC[<0;10;10m`），对比注入前后的子进程累计 CPU 增量与 `q` 退出
+延迟。两个变体均无 churn：
+
+| 变体 | 无鼠标臂 3s CPU 增量 | 鼠标臂 3s CPU 增量 | 鼠标臂 `q` 退出延迟 |
+|---|---|---|---|
+| 阻塞式 `waitSignal("SIGWINCH")` | 0.00s | 0.04s | 53ms |
+| 轮询式 `waitSignal("SIGWINCH", 50)` | 0.00s | 0.05s | 52ms |
+
+（轮询式变体的基线增量即 20Hz 轮询自身的开销。）最小等待形态未复现，与宿主应用的差异
+面——渲染循环、定时器密度、channel 流量、原生模块注册的窗口 resize 钩子——仍是候选
+触发面。本单维持 open，复现仍需宿主应用检出（AL_APP 前置）。
