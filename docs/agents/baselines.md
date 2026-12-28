@@ -2399,3 +2399,43 @@ Open at this head: the Windows FP round waits on ticket 575 (the readRaw child
 spin in FP mode blocks any FP-round completion). Linux and macOS carry no
 known red. The stderrFile read race is fixed by the bounded-marker wait but
 keeps a watch item: one intermittent empty read observed before the fix.
+
+## Final-Head Rounds (2026-12-27, d085e3b73)
+
+The rebased head (upstream eval-class-method fix + openUrl pipe fix + the hook
+trailer strip, plus the session's renumbered docs) ran full suites on the two
+POSIX platforms:
+
+| Platform | Result |
+|---|---|
+| macOS arm64 | Full suite green: 6851 PASS verdicts, rc=0 - covers the upstream eval-class-method fix (its guard passes) and the renumbered #575 docs |
+| Linux x86_64 | The run at that head was cut by the time budget inside the GC rounds (6797 PASS verdicts, 0 failures) and the worktree was reset to a newer head while it ran, so it attributes to no single head; the full run at 6e62f5fe2 below supersedes it |
+
+The Windows forced-parallel round remained blocked by the readRaw child spin
+(record 575). The three narrow runs reported as passed during that hunt used
+the parallel-only switch, which keeps the default round alone; they carried no
+forced-parallel evidence. The stdin-trace probe build stayed deployed on the
+Windows verification worktree (AL_STDIN_TRACE=1 names the delivery branch and
+the re-park cycle when a spin lands).
+
+## Stdin Delivery Fix Rounds (2026-12-27, 5de5a675c)
+
+Two stdin delivery fixes landed with guards: pipe EOF now wakes parked readers
+on Windows (record 577), and lines are assembled on terminators instead of
+queue chunk boundaries, with Windows navigation keys kept out of line text
+(record 576). Three suite corrections rode along: the REPL line-editor guard
+skips Windows, the parallel-only help names the forced-parallel round it
+skips, and six coroutine guards read the state once inside a disjunction.
+
+| Platform | Result |
+|---|---|
+| macOS arm64 | Focused run (io, pty, coroutine, builtin, repl, os, time, fs, signal) on the code of d14c45487: default 445/445, single-worker 445/445, forced-parallel 445/445, stress 206/206, rc=0 |
+| Linux x86_64 | Full suite at 6e62f5fe2 (before the fixes, with the upstream REPL features): 6824 PASS verdicts, 0 failures; the default, GC memory suite, single-worker, forced-parallel and stress scheduling rounds completed, the GC stress round was cut by the 5400 s budget. Focused run at 5de5a675c: default 445/445, single-worker 445/445, forced-parallel 445/445, stress 206/206, rc=0 |
+| Windows x64 | Full suite on the code of d14c45487, with the REPL guard already scoped for Windows: main round 1780 of 1781 including the SPEC, unit-test and GC memory sub-suites, fs_finalize PASS (the one failure is the multi-read state disjunction guard, corrected by 5de5a675c); single-worker 1748/1748, forced-parallel 1748/1748, stress 344/344, rc=0 |
+
+Forced-parallel note for record 575: on the fixed binary the narrow
+forced-parallel reproduction (`-Only fs,time,os -fresh`, which runs the
+default, single-worker, forced-parallel and stress rounds) passed 7 times,
+the forced-parallel round 95/95 each time, and the full forced-parallel round
+of the Windows run above passed 1748/1748 with the spawn-edges guard green.
+The spin did not reproduce in any of these eight forced-parallel rounds.
