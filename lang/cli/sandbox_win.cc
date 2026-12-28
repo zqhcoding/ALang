@@ -23,6 +23,7 @@
 #include <userenv.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cstdio>
 #include <cstring>
 #include <io.h>
@@ -190,6 +191,18 @@ bool SetNamedObjectTrustee(const wchar_t *name, PSID sid, DWORD accessMask, Trus
     }
     return false;
   }
+  // Preserve the DACL protection control bit on every write: writing the
+  // list back without PROTECTED_DACL_SECURITY_INFORMATION re-enables ACE
+  // inheritance, and the session object directory's entries then displace
+  // the explicit ones - after a few grant/deny cycles the launcher itself
+  // loses access to the station and every later write fails with
+  // ACCESS_DENIED.
+  BOOL daclProtected = FALSE;
+  SECURITY_DESCRIPTOR_CONTROL ctrl = 0;
+  DWORD sdRev = 0;
+  if (sd != nullptr && GetSecurityDescriptorControl(sd, &ctrl, &sdRev)) {
+    daclProtected = (ctrl & SE_DACL_PROTECTED) != 0;
+  }
   EXPLICIT_ACCESSW ea{};
   ea.grfAccessPermissions = accessMask;
   ea.grfAccessMode =
@@ -206,8 +219,9 @@ bool SetNamedObjectTrustee(const wchar_t *name, PSID sid, DWORD accessMask, Trus
     }
     return false;
   }
-  const DWORD setRc = SetNamedSecurityInfoW(const_cast<LPWSTR>(name), SE_WINDOW_OBJECT, DACL_SECURITY_INFORMATION,
-                                            nullptr, nullptr, newDacl, nullptr);
+  const DWORD writeInfo = DACL_SECURITY_INFORMATION | (daclProtected ? PROTECTED_DACL_SECURITY_INFORMATION : 0);
+  const DWORD setRc =
+    SetNamedSecurityInfoW(const_cast<LPWSTR>(name), SE_WINDOW_OBJECT, writeInfo, nullptr, nullptr, newDacl, nullptr);
   LocalFree(newDacl);
   if (setRc != ERROR_SUCCESS) {
     if (errCode != nullptr) {
@@ -624,7 +638,12 @@ int RunSandboxLauncher(const std::string &policyPath, const std::string &scriptP
   // fails the launcher instead of starting a window program that cannot
   // reach the desktop.
   bool displayGranted = false;
-  bool displayDenied = false;
+  // The private per-run station for a withheld display: handles live until
+  // the child exits, then the whole station goes away with them.
+  HWINSTA privateStationHandle = nullptr;
+  HDESK privateDesktopHandle = nullptr;
+  std::wstring privateDesktopPath;
+  static std::atomic<unsigned> privateStationSeq{0};
   if (policy.display) {
     int stationErr = 0;
     if (!SetNamedObjectTrustee(L"WinSta0", containerSid, kWinStaDisplayMask, TrusteeMode::Grant, &stationErr)) {
@@ -640,27 +659,76 @@ int RunSandboxLauncher(const std::string &policyPath, const std::string &scriptP
     }
     displayGranted = true;
   } else {
-    // Withheld display: deny-by-absence cannot stop an AppContainer from
-    // reaching the desktop - the stock WinSta0 and Default DACLs already
-    // grant ALL APPLICATION PACKAGES the window-creation rights, so a
-    // container without an explicit entry still opens windows. Explicit
-    // deny entries for the container identity sit ahead of those allows
-    // and close exactly the right set the grant path would have given. An
-    // unwritable object fails the launcher: a sandbox that cannot state
-    // its denial must not start a window program that can.
-    int stationErr = 0;
-    if (!SetNamedObjectTrustee(L"WinSta0", containerSid, kWinStaDisplayMask, TrusteeMode::Deny, &stationErr)) {
-      return failClosed(
-        LastErrorText("the display deny cannot write the window station entry", static_cast<DWORD>(stationErr)));
+    // Withheld display: launch the child on a private per-run window
+    // station whose DACL grants only the launcher's user. The container
+    // identity then has no station or desktop access at all, and
+    // deny-by-absence holds on a DACL we author ourselves - the session
+    // station cannot be used this way because its stock DACL grants
+    // ALL APPLICATION PACKAGES the window-creation rights, and rewriting
+    // that DACL per spawn fails on restricted logon stations outright and
+    // degrades it across repeated cycles in the same session.
+    HANDLE token = nullptr;
+    std::wstring userSidStr;
+    if (OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token)) {
+      DWORD tokLen = 0;
+      GetTokenInformation(token, TokenUser, nullptr, 0, &tokLen);
+      if (tokLen > 0 && GetLastError() == ERROR_INSUFFICIENT_BUFFER) {
+        std::vector<unsigned char> tokBuf(tokLen);
+        if (GetTokenInformation(token, TokenUser, tokBuf.data(), tokLen, &tokLen) &&
+            tokBuf.size() >= sizeof(TOKEN_USER)) {
+          auto *tokenUser = reinterpret_cast<TOKEN_USER *>(tokBuf.data());
+          LPWSTR str = nullptr;
+          if (ConvertSidToStringSidW(tokenUser->User.Sid, &str) && str != nullptr) {
+            userSidStr = str;
+            LocalFree(str);
+          }
+        }
+      }
+      CloseHandle(token);
     }
-    int desktopErr2 = 0;
-    if (!SetNamedObjectTrustee(L"WinSta0\\Default", containerSid, kDesktopDisplayMask, TrusteeMode::Deny,
-                               &desktopErr2)) {
-      SetNamedObjectTrustee(L"WinSta0", containerSid, kWinStaDisplayMask, TrusteeMode::Revoke, nullptr);
-      return failClosed(
-        LastErrorText("the display deny cannot write the desktop entry", static_cast<DWORD>(desktopErr2)));
+    if (userSidStr.empty()) {
+      return failClosed("cannot resolve the launcher user for the private display station (win32 error " +
+                        std::to_string(GetLastError()) + ")");
     }
-    displayDenied = true;
+    const DWORD stationAttrs = READ_CONTROL | WRITE_DAC | WINSTA_CREATEDESKTOP | WINSTA_ENUMDESKTOPS |
+                               WINSTA_READATTRIBUTES | WINSTA_ACCESSCLIPBOARD | WINSTA_ACCESSGLOBALATOMS;
+    const std::wstring sddl = L"D:(A;;GA;;;" + userSidStr + L")";
+    PSECURITY_DESCRIPTOR stationSd = nullptr;
+    if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl.c_str(), SDDL_REVISION_1, &stationSd, nullptr)) {
+      return failClosed(LastErrorText("cannot build the private display station descriptor", GetLastError()));
+    }
+    SECURITY_ATTRIBUTES stationSa{sizeof(SECURITY_ATTRIBUTES), stationSd, FALSE};
+    wchar_t stationName[48];
+    swprintf(stationName, 48, L"ALangSB%08X%04X", GetCurrentProcessId(), static_cast<unsigned>(++privateStationSeq));
+    privateStationHandle = CreateWindowStationW(stationName, 0, stationAttrs, &stationSa);
+    LocalFree(stationSd);
+    if (privateStationHandle == nullptr) {
+      return failClosed(LastErrorText("cannot create the private display station", GetLastError()));
+    }
+    HWINSTA previousStation = GetProcessWindowStation();
+    if (!SetProcessWindowStation(privateStationHandle)) {
+      const DWORD switchErr = GetLastError();
+      CloseWindowStation(privateStationHandle);
+      privateStationHandle = nullptr;
+      return failClosed(LastErrorText("cannot enter the private display station", switchErr));
+    }
+    PSECURITY_DESCRIPTOR desktopSd = nullptr;
+    HDESK desktop = nullptr;
+    if (ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl.c_str(), SDDL_REVISION_1, &desktopSd, nullptr)) {
+      SECURITY_ATTRIBUTES desktopSa{sizeof(SECURITY_ATTRIBUTES), desktopSd, FALSE};
+      desktop = CreateDesktopW(L"Default", nullptr, nullptr, 0, GENERIC_ALL, &desktopSa);
+      LocalFree(desktopSd);
+    }
+    SetProcessWindowStation(previousStation);
+    if (desktop == nullptr) {
+      const DWORD deskErr = GetLastError();
+      CloseWindowStation(privateStationHandle);
+      privateStationHandle = nullptr;
+      return failClosed(LastErrorText("cannot create the private display desktop", deskErr));
+    }
+    privateDesktopHandle = desktop;
+    privateDesktopPath = std::wstring(stationName) + L"\\Default";
+    si.StartupInfo.lpDesktop = privateDesktopPath.data();
   }
   std::vector<wchar_t> envBlock = ChildEnvironment();
   PROCESS_INFORMATION pi{};
@@ -684,9 +752,8 @@ int RunSandboxLauncher(const std::string &policyPath, const std::string &scriptP
       SetNamedObjectTrustee(L"WinSta0\\Default", containerSid, kDesktopDisplayMask, TrusteeMode::Revoke, nullptr);
       SetNamedObjectTrustee(L"WinSta0", containerSid, kWinStaDisplayMask, TrusteeMode::Revoke, nullptr);
     }
-    if (displayDenied) {
-      SetNamedObjectTrustee(L"WinSta0\\Default", containerSid, kDesktopDisplayMask, TrusteeMode::Revoke, nullptr);
-      SetNamedObjectTrustee(L"WinSta0", containerSid, kWinStaDisplayMask, TrusteeMode::Revoke, nullptr);
+    if (privateStationHandle != nullptr) {
+      CloseWindowStation(privateStationHandle);
     }
     return failClosed(LastErrorText("cannot start the sandboxed process", createErr) + ": " + cmdline);
   }
@@ -718,12 +785,13 @@ int RunSandboxLauncher(const std::string &policyPath, const std::string &scriptP
     SetNamedObjectTrustee(L"WinSta0\\Default", containerSid, kDesktopDisplayMask, TrusteeMode::Revoke, nullptr);
     SetNamedObjectTrustee(L"WinSta0", containerSid, kWinStaDisplayMask, TrusteeMode::Revoke, nullptr);
   }
-  if (displayDenied) {
-    // Same best-effort revocation for the withheld-display denies: the
-    // container identity is per-run, but a leaked deny entry would break
-    // the next sandbox that reuses the identity naming scheme.
-    SetNamedObjectTrustee(L"WinSta0\\Default", containerSid, kDesktopDisplayMask, TrusteeMode::Revoke, nullptr);
-    SetNamedObjectTrustee(L"WinSta0", containerSid, kWinStaDisplayMask, TrusteeMode::Revoke, nullptr);
+  if (privateDesktopHandle != nullptr) {
+    CloseDesktop(privateDesktopHandle);
+  }
+  if (privateStationHandle != nullptr) {
+    // The child has exited; closing the last launcher handle tears the
+    // per-run station and its desktop down with it.
+    CloseWindowStation(privateStationHandle);
   }
   for (const std::wstring &path : grantedPaths) {
     RevokePathAccess(path, containerSid);

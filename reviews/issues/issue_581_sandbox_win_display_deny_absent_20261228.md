@@ -3,7 +3,7 @@
 - **类别**: 安全/沙箱（lang/cli/sandbox_win.cc，Windows AppContainer 路线）
 - **风险**: 高（沙箱的 display 隔离在 Windows 上整体失守）
 - **日期**: 2026-12-28
-- **状态**: tofix（2026-12-28 开发方修复完成，待审计方验收）
+- **状态**: tofix（2026-12-28 开发方修复完成（第二版方案），待审计方验收）
 
 ## 现象
 
@@ -34,17 +34,31 @@ stock DACL 已向 ALL APPLICATION PACKAGES 授予建窗所需权限（打包应�
 POSIX 侧（sandbox.cc）的对应契约是显式 deny mach-lookup 覆盖 blanket
 允许，Windows 侧缺同构的显式 deny 半边。
 
-## 修复
+## 修复（第二版，替换首版 deny 写入方案）
 
-- `SetNamedObjectTrustee` 的 `bool grant` 参数改为 `TrusteeMode`
-  （Grant/Deny/Revoke），deny 走 `DENY_ACCESS`——authz 的
-  SetEntriesInAclW 自动把 deny ACE 排到既有 allow 之前，恰好压过
-  stock 的 ALL APPLICATION PACKAGES 授权。
-- `display == false` 分支写两条显式 deny（WinSta0 全量显示掩码 +
-  Default 桌面全量显示掩码），任一写失败即 fail-closed：无法陈述拒绝
-  的沙箱不得放行建窗程序。
-- 子进程退出后与创建失败路径均按既有 grant 撤销模式 best-effort 撤销
-  deny 项（容器身份按次生成，泄漏的 deny 会伤及后续同命名沙箱）。
+首版对 WinSta0/Default 写显式 DENY ACE（`DENY_ACCESS`，authz 自动排前），
+sandbox_display 守卫随之转绿；但同会话多周期后 launcher 自身对 station 的
+DACL 写入开始失败（win32 error 5，ACCESS_DENIED）：套件第 1 轮 sandbox_os
+通过、第 2 轮起 launcher 在 deny 写入处 fail-closed，独立复跑同败。另有
+受限登录会话（ssh/网络登录）的 station 本就不向该令牌授 WRITE_DAC，
+deny/grant 写入一律失败——A/B 实测 grant 与 deny 同败于同一调用点。
+结论：在会话 station 的 DACL 上做每 spawn 一次的写入，形态本身脆弱
+（受限会话直接不可用；同会话反复重写跨周期失效）。
+
+第二版改为 Windows 沙箱的标准形态——私有窗口站：
+
+- `display == false` 时 launcher 以本用户 SID 的 DACL
+  （`CreateWindowStationW`）创建私有 station 并在其中建 Default 桌面，
+  子进程经 `STARTUPINFO.lpDesktop` 落在该桌面。容器身份对 station/桌面
+  无任何授权，deny-by-absence 在自铸 DACL 上成立（不碰会话 station 的
+  DACL，无跨周期劣化，受限会话同样可用）。
+- 探针的 user32 动态加载后 RegisterClassW/CreateWindowExW 因无 station
+  访问被拒，返回 0；display=true 路径维持上游 grant 写入不变。
+- station 句柄存活至子进程退出，随句柄关闭一并销毁；创建失败路径
+  fail-closed 并清理句柄。
+- `SetNamedObjectTrustee` 保留 `TrusteeMode`（Grant/Deny/Revoke）与
+  DACL 保护位保留（`SE_DACL_PROTECTED` 经 `PROTECTED_DACL_SECURITY_
+  INFORMATION` 写回），grant 路径的重写不再重新启用继承。
 
 ## 复现
 
