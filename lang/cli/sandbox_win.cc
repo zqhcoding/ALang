@@ -172,7 +172,14 @@ const char *kGrantDeniedHint =
 // call and the launcher would fail closed before any entry is written.
 // *errCode carries the win32 error of the failing call so the caller reports
 // the real cause.
-bool SetNamedObjectTrustee(const wchar_t *name, PSID sid, DWORD accessMask, bool grant, int *errCode) {
+// The trustee write modes for SetNamedObjectTrustee: a grant adds an allow
+// entry, a deny adds an access-denied entry (authz places deny entries
+// ahead of the existing allows, which is what overrides the stock
+// ALL APPLICATION PACKAGES rights), and a revoke removes the trustee's
+// entries from the object.
+enum class TrusteeMode { Grant, Deny, Revoke };
+
+bool SetNamedObjectTrustee(const wchar_t *name, PSID sid, DWORD accessMask, TrusteeMode mode, int *errCode) {
   PACL oldDacl = nullptr;
   PSECURITY_DESCRIPTOR sd = nullptr;
   const DWORD getRc =
@@ -185,7 +192,8 @@ bool SetNamedObjectTrustee(const wchar_t *name, PSID sid, DWORD accessMask, bool
   }
   EXPLICIT_ACCESSW ea{};
   ea.grfAccessPermissions = accessMask;
-  ea.grfAccessMode = grant ? GRANT_ACCESS : REVOKE_ACCESS;
+  ea.grfAccessMode =
+    mode == TrusteeMode::Grant ? GRANT_ACCESS : (mode == TrusteeMode::Deny ? DENY_ACCESS : REVOKE_ACCESS);
   ea.grfInheritance = 0;
   ea.Trustee.TrusteeForm = TRUSTEE_IS_SID;
   ea.Trustee.ptstrName = reinterpret_cast<LPWCH>(sid);
@@ -616,19 +624,43 @@ int RunSandboxLauncher(const std::string &policyPath, const std::string &scriptP
   // fails the launcher instead of starting a window program that cannot
   // reach the desktop.
   bool displayGranted = false;
+  bool displayDenied = false;
   if (policy.display) {
     int stationErr = 0;
-    if (!SetNamedObjectTrustee(L"WinSta0", containerSid, kWinStaDisplayMask, true, &stationErr)) {
+    if (!SetNamedObjectTrustee(L"WinSta0", containerSid, kWinStaDisplayMask, TrusteeMode::Grant, &stationErr)) {
       return failClosed(
         LastErrorText("the display grant cannot write the window station entry", static_cast<DWORD>(stationErr)));
     }
     int desktopErr2 = 0;
-    if (!SetNamedObjectTrustee(L"WinSta0\\Default", containerSid, kDesktopDisplayMask, true, &desktopErr2)) {
-      SetNamedObjectTrustee(L"WinSta0", containerSid, kWinStaDisplayMask, false, nullptr);
+    if (!SetNamedObjectTrustee(L"WinSta0\\Default", containerSid, kDesktopDisplayMask, TrusteeMode::Grant,
+                               &desktopErr2)) {
+      SetNamedObjectTrustee(L"WinSta0", containerSid, kWinStaDisplayMask, TrusteeMode::Revoke, nullptr);
       return failClosed(
         LastErrorText("the display grant cannot write the desktop entry", static_cast<DWORD>(desktopErr2)));
     }
     displayGranted = true;
+  } else {
+    // Withheld display: deny-by-absence cannot stop an AppContainer from
+    // reaching the desktop - the stock WinSta0 and Default DACLs already
+    // grant ALL APPLICATION PACKAGES the window-creation rights, so a
+    // container without an explicit entry still opens windows. Explicit
+    // deny entries for the container identity sit ahead of those allows
+    // and close exactly the right set the grant path would have given. An
+    // unwritable object fails the launcher: a sandbox that cannot state
+    // its denial must not start a window program that can.
+    int stationErr = 0;
+    if (!SetNamedObjectTrustee(L"WinSta0", containerSid, kWinStaDisplayMask, TrusteeMode::Deny, &stationErr)) {
+      return failClosed(
+        LastErrorText("the display deny cannot write the window station entry", static_cast<DWORD>(stationErr)));
+    }
+    int desktopErr2 = 0;
+    if (!SetNamedObjectTrustee(L"WinSta0\\Default", containerSid, kDesktopDisplayMask, TrusteeMode::Deny,
+                               &desktopErr2)) {
+      SetNamedObjectTrustee(L"WinSta0", containerSid, kWinStaDisplayMask, TrusteeMode::Revoke, nullptr);
+      return failClosed(
+        LastErrorText("the display deny cannot write the desktop entry", static_cast<DWORD>(desktopErr2)));
+    }
+    displayDenied = true;
   }
   std::vector<wchar_t> envBlock = ChildEnvironment();
   PROCESS_INFORMATION pi{};
@@ -649,8 +681,12 @@ int RunSandboxLauncher(const std::string &policyPath, const std::string &scriptP
     CloseHandle(errRead);
     DeleteProcThreadAttributeList(si.lpAttributeList);
     if (displayGranted) {
-      SetNamedObjectTrustee(L"WinSta0\\Default", containerSid, kDesktopDisplayMask, false, nullptr);
-      SetNamedObjectTrustee(L"WinSta0", containerSid, kWinStaDisplayMask, false, nullptr);
+      SetNamedObjectTrustee(L"WinSta0\\Default", containerSid, kDesktopDisplayMask, TrusteeMode::Revoke, nullptr);
+      SetNamedObjectTrustee(L"WinSta0", containerSid, kWinStaDisplayMask, TrusteeMode::Revoke, nullptr);
+    }
+    if (displayDenied) {
+      SetNamedObjectTrustee(L"WinSta0\\Default", containerSid, kDesktopDisplayMask, TrusteeMode::Revoke, nullptr);
+      SetNamedObjectTrustee(L"WinSta0", containerSid, kWinStaDisplayMask, TrusteeMode::Revoke, nullptr);
     }
     return failClosed(LastErrorText("cannot start the sandboxed process", createErr) + ": " + cmdline);
   }
@@ -679,8 +715,15 @@ int RunSandboxLauncher(const std::string &policyPath, const std::string &scriptP
   if (displayGranted) {
     // Best-effort revocation of the display grant ACEs; the named writes
     // succeed for the launcher because it authored the entries itself.
-    SetNamedObjectTrustee(L"WinSta0\\Default", containerSid, kDesktopDisplayMask, false, nullptr);
-    SetNamedObjectTrustee(L"WinSta0", containerSid, kWinStaDisplayMask, false, nullptr);
+    SetNamedObjectTrustee(L"WinSta0\\Default", containerSid, kDesktopDisplayMask, TrusteeMode::Revoke, nullptr);
+    SetNamedObjectTrustee(L"WinSta0", containerSid, kWinStaDisplayMask, TrusteeMode::Revoke, nullptr);
+  }
+  if (displayDenied) {
+    // Same best-effort revocation for the withheld-display denies: the
+    // container identity is per-run, but a leaked deny entry would break
+    // the next sandbox that reuses the identity naming scheme.
+    SetNamedObjectTrustee(L"WinSta0\\Default", containerSid, kDesktopDisplayMask, TrusteeMode::Revoke, nullptr);
+    SetNamedObjectTrustee(L"WinSta0", containerSid, kWinStaDisplayMask, TrusteeMode::Revoke, nullptr);
   }
   for (const std::wstring &path : grantedPaths) {
     RevokePathAccess(path, containerSid);
