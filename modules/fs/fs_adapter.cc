@@ -1894,7 +1894,24 @@ LangSlot FsExists(LangModuleApi *api, void *data, const LangSlot *args, int argc
   }
   std::string resolvedPath = ResolvePath(args[0].value.strVal);
   struct stat st;
+#ifdef _WIN32
+  // The CRT stat opens the path, and that open fails for reparse-point files
+  // the CRT does not know how to open - the AF_UNIX endpoint file is one
+  // (its reparse tag is not a link, and an open without
+  // FILE_FLAG_OPEN_REPARSE_POINT refuses it). The attribute query needs no
+  // open and sees every directory entry, so it stands in as the existence
+  // answer: POSIX stat succeeds on socket inodes, and with this fallback the
+  // platforms agree that an AF_UNIX endpoint exists (isFile/isDir stay false
+  // on both, since neither the CRT stat nor S_ISREG/S_ISDIR can classify it).
+  if (PlatformStat(resolvedPath.c_str(), &st) != 0) {
+    std::wstring wpath = U8ToWide(resolvedPath.c_str());
+    DWORD attrs = GetFileAttributesW(wpath.c_str());
+    return api->MakeBool(api, attrs != INVALID_FILE_ATTRIBUTES);
+  }
+  return api->MakeBool(api, 1);
+#else
   return api->MakeBool(api, PlatformStat(resolvedPath.c_str(), &st) == 0);
+#endif
 }
 LangSlot FsRemove(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   if (FsPathArgsHaveNul(api, "removeFile", args, argc, 1)) {

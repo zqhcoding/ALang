@@ -10717,6 +10717,7 @@ try {
 - `fs.isLink` 不跟随，只判断路径本身是否为符号链接
 - 破损的符号链接：`exists` 返回 `false`，`isLink` 返回 `true`
 - `fs.exists("")` 返回 `false`
+- Unix 域套接字的端点文件计入存在性：`fs.exists` 对它返回 `true`（POSIX 上是普通 inode；Windows 上是 AF_UNIX 重解析点文件，存在性查询不要求可打开），`isFile`/`isDir` 对它返回 `false`
 
 用例：
 ```al

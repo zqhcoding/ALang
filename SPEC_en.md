@@ -10328,7 +10328,7 @@ Module-level function overview:
 | `fs.writeFile(path, content)` | `(str, str\|bytes) -> void` | dual-mode | writes str/bytes, overwriting the file (mode `"w"`; a missing parent directory throws `FileNotFoundError`) |
 | `fs.writeBytes(path, data)` | `(str, bytes) -> void` | sync | writes bytes in binary mode (equivalent to `writeFile` when it accepts bytes) |
 | `fs.appendFile(path, content)` | `(str, str\|bytes) -> void` | sync | appends str/bytes (mode `"a"`, the original content is kept) |
-| `fs.exists(path)` | `(str) -> bool` | sync | whether the path exists (follows symlinks; never throws, a missing path returns `false`) |
+| `fs.exists(path)` | `(str) -> bool` | sync | whether the path exists (follows symlinks; never throws, a missing path returns `false`; a Unix-domain socket endpoint file counts as existing - it is a plain inode on POSIX and an AF_UNIX reparse-point file on Windows, and the existence query does not need to open it) |
 | `fs.isDir(path)` | `(str) -> bool` | sync | whether the path is a directory (follows symlinks; never throws) |
 | `fs.isFile(path)` | `(str) -> bool` | sync | whether the path is a regular file (follows symlinks; never throws) |
 | `fs.isLink(path)` | `(str) -> bool` | sync | whether the path is a symlink itself (uses lstat, does not follow; a broken link returns `true`) |
