@@ -679,6 +679,19 @@ void FreeEventLoop(EventLoop *loop) {
     return;
   }
 
+  // Detach the loop from the default slot before it dies: a VM installs its
+  // loop as the default and frees it at teardown, so a dangling default
+  // pointer would hand freed memory to GetDefaultEventLoop (lazy-create
+  // skips a non-null slot) and to the crash forensics' PeekDefaultEventLoop -
+  // the dump that names a memory bug then crashes on the freed loop itself
+  // and masks the original signal.
+  {
+    std::lock_guard<std::mutex> lock(EventLoop::defaultMutex);
+    if (EventLoop::defaultInstance == loop) {
+      EventLoop::defaultInstance = nullptr;
+    }
+  }
+
 #ifdef __linux__
   {
     std::lock_guard<std::mutex> lock(loop->timersMutex);

@@ -3,7 +3,7 @@
 - **类别**: VM / 事件环（Windows）/ C++ UT
 - **风险**: 中（新 UT 首次在 Windows 驱动"codes-vector ctor + Run(args) 单函数模式 + 观测者线程"生命周期即确定性 AV；同域嫌疑 = #214 的 Windows 定时器/抢占脆弱面；阻塞该 UT 的 Windows 覆盖臂）
 - **日期**: 2026-10-28
-- **状态**: open（2026-10-31 在 Windows 主机现行 HEAD 复驱：仍确定性复现（同签名：现场排查头 + 无在途定时器 + 0xC0000005）。已恢复 skip 承载验证；WinDbg 符号化专项待排期；见文末当日节）
+- **状态**: tofix（2026-12-28 开发方修复完成，待审计方验收：AV 的真身是崩溃取证机构解引用已释放的默认事件环，修复=FreeEventLoop 分离默认槽位；skip 已移除，UT 在 Windows 门禁常驻并实测通过；被该 AV 掩盖的 Windows 特有 slab 死解引用信号转入取证可见性缺口，见文末 2026-12-28 节）
 
 ## 观测行为（实测于 Windows 真机：i7-1260P，MSVC /O2 /Zi，树内含抢占标志位/完成语义/stdin 门控批次）
 
@@ -46,3 +46,26 @@ Windows 主机（MSVC Release）套件内重驱 `async_preempt` UT（skip 临时
 （事件环定时器派发域、无在途定时器）。skip 已恢复承载验证；新的现场排查材料是套件
 输出的崩溃头 + 退出码（al_crash 文件未写入磁盘——Windows dump 走 WER 通道，采集需
 LocalDumps 配置，归符号化专项会话）。
+
+## 2026-12-28 定位与修复（Windows 主机，带符号 UT 构建 + SEH 栈）
+
+1. **归因更正**：AV 从未发生在 `DispatchFiringTimers` 本体。带 SEH 符号化回溯的探针构建
+   捕获的故障链是
+   `RunAllProbes → Slot::SlotDestroySlow → BustDeadUnref（slab 死解引用金丝雀）→
+   LangEventLoopCrashDump → DumpEventLoopState+0xAE → AV`。先前的 WER+/MAP 归因把
+   `DumpEventLoopState` 的故障地址映射到了相邻符号。
+2. **AV 真身（已修复）**：VM 析构经 `FreeEventLoop` 释放自己的事件环，但
+   `EventLoop::defaultInstance` 仍指向已释放对象；`GetDefaultEventLoop` 的惰性创建被
+   非空槽挡住而返回悬垂指针，崩溃取证 `PeekDefaultEventLoop → DumpEventLoopState` 锁
+   已释放环的互斥量即 AV。任何在 VM 生命周期结束后触发的取证转储（如本单的
+   slab 死解引用 bust）都会先撞上这个二级 AV。修复=`FreeEventLoop` 释放前在默认槽位
+   锁内分离自身。
+3. **被掩盖的原始信号（未修复，证据受限）**：UT 的 Slot 销毁路径在 Windows 上命中已
+   释放的 slab 对象（死解引用）。POSIX 上同一 UT 三探针通过、无 bust，信号为
+   Windows/MSVC 形态特有；且 Windows 版 crash_dump 的取证输出是空壳
+   （`CrashEmit/CrashDumpBegin` 为 no-op，文件证据由 al.exe 的 SEH reporter 负责，UT
+   不链接它），bust 细节在 Windows 全部静默。修复 AV 后 UT 放行通过（金丝雀按设计
+   扣减解引用并继续）。下一取证步骤：让 Windows 取证输出可见（UT 侧或统一 SEH
+   reporter），捕获 `[SLABDEAD]` 的对象地址与内存字节后归因。
+4. **skip 移除**：`tests/run.ps1` 的 async_preempt Windows SKIP 已删除；实测套件
+   （修复后的语言档案重建）中该 UT 在 Windows PASS。
