@@ -827,11 +827,15 @@ void InstallAllocFailureHandler() { std::set_new_handler(AllocFailureNewHandler)
 // std::getenv/std::snprintf in ResolveDumpDir below: MSVC keeps them only in
 // their own headers, no other include in this branch pulls <cstdlib>/<cstdio>
 // in transitively.
+#include <atomic>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
+#include <io.h>
 #include <system_error>
 #include <windows.h>  // EXCEPTION_EXECUTE_HANDLER for the SafeReadQword SEH guard
+#include <dbghelp.h>
+#pragma comment(lib, "dbghelp.lib")
 
 namespace lang::vm {
 
@@ -842,7 +846,9 @@ namespace lang::vm {
 // reporter in cli/main.cc; stderr here is the whole Windows channel.
 static void WinCrashWrite(const char *buf, size_t len) {
   if (buf != nullptr && len > 0) {
-    (void)!_write(STDERR_FILENO, buf, static_cast<unsigned>(len));
+    // _fileno(stderr) instead of STDERR_FILENO: MSVC keeps that macro behind
+    // a POSIX-name visibility gate the other includes here do not open.
+    (void)!_write(_fileno(stderr), buf, static_cast<unsigned>(len));
   }
 }
 
@@ -966,13 +972,15 @@ void CrashDumpSymbolizePc(uintptr_t pc, char *out, size_t cap) {
     return;
   }
   out[0] = '\0';
-  static bool initialized = false;
-  if (!initialized) {
+  // Magic static: one-shot thread-safe deferred load. A failed init means
+  // no names for the process lifetime; module+offset still identifies the
+  // image for an offline map lookup.
+  static const bool symReady = [] {
     SymSetOptions(SYMOPT_UNDNAME | SYMOPT_DEFERRED_LOADS);
-    initialized = SymInitialize(GetCurrentProcess(), nullptr, TRUE) != 0;
-    if (!initialized) {
-      return;
-    }
+    return SymInitialize(GetCurrentProcess(), nullptr, TRUE) != 0;
+  }();
+  if (!symReady) {
+    return;
   }
   char buf[sizeof(SYMBOL_INFO) + 256] = {0};
   auto *sym = reinterpret_cast<SYMBOL_INFO *>(buf);
