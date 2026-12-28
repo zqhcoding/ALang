@@ -835,23 +835,57 @@ void InstallAllocFailureHandler() { std::set_new_handler(AllocFailureNewHandler)
 
 namespace lang::vm {
 
-void CrashEmit(const char *buf, size_t len) {
-  (void)buf;
-  (void)len;
+// The controlled forensics emitters mirror to stderr on Windows too: the bust
+// instruments (slab canary, dead unref, frame invariant, constant dangle) run
+// in normal context, and without this mirror their evidence never surfaces -
+// a gate round then shows only an exit code. File evidence stays with the SEH
+// reporter in cli/main.cc; stderr here is the whole Windows channel.
+static void WinCrashWrite(const char *buf, size_t len) {
+  if (buf != nullptr && len > 0) {
+    (void)!_write(STDERR_FILENO, buf, static_cast<unsigned>(len));
+  }
 }
 
-void CrashEmitStr(const char *s) { (void)s; }
+void CrashEmit(const char *buf, size_t len) { WinCrashWrite(buf, len); }
+
+void CrashEmitStr(const char *s) {
+  if (s != nullptr) {
+    WinCrashWrite(s, strlen(s));
+  }
+}
+
+// Single-dumper gate (the bust instruments can fire on several threads; the
+// second one parks briefly and exits like the POSIX gate does).
+std::atomic<uint32_t> gWinDumping{0};
 
 bool CrashDumpBegin(const char *why) {
-  (void)why;
-  return false;
+  uint32_t expected = 0;
+  if (!gWinDumping.compare_exchange_strong(expected, 1u, std::memory_order_acq_rel)) {
+    for (int i = 0; i < 50; ++i) {
+      if (!gWinDumping.load(std::memory_order_relaxed)) {
+        break;
+      }
+      Sleep(100);
+    }
+    std::_Exit(139);
+  }
+  char buf[640];
+  WinCrashWrite("[CRASH] ========== TERMINATE ==========\n", 42);
+  std::snprintf(buf, sizeof(buf), "[CRASH] why: %s\n", why != nullptr ? why : "?");
+  WinCrashWrite(buf, strlen(buf));
+  return true;
 }
 
-void CrashDumpEnd() {}
+void CrashDumpEnd() {
+  WinCrashWrite("[CRASH] ========== END ==========\n", 34);
+  gWinDumping.store(0, std::memory_order_release);
+}
 
 void CrashDumpFaultAddress(uintptr_t addr, uintptr_t pc) {
-  (void)addr;
-  (void)pc;
+  char buf[160];
+  std::snprintf(buf, sizeof(buf), "[CRASH] fault addr=0x%016llx pc=0x%016llx\n", (unsigned long long)addr,
+                (unsigned long long)pc);
+  WinCrashWrite(buf, strlen(buf));
 }
 
 uintptr_t CrashDumpFaultPc(void *uctx) {
@@ -862,8 +896,18 @@ uintptr_t CrashDumpFaultPc(void *uctx) {
 void PruneCrashDumps(size_t keep) { (void)keep; }
 
 void CrashDumpMemory(uintptr_t addr, size_t bytes) {
-  (void)addr;
-  (void)bytes;
+  char buf[128];
+  bytes &= ~(size_t)7;
+  for (size_t off = 0; off < bytes; off += 8) {
+    const uintptr_t a = addr + off;
+    uint64_t v = 0;
+    if (SafeReadQword(a, &v)) {
+      std::snprintf(buf, sizeof(buf), "[CRASH]  %04zx: 0x%016llx\n", off, (unsigned long long)v);
+    } else {
+      std::snprintf(buf, sizeof(buf), "[CRASH]  %04zx: <unmapped>\n", off);
+    }
+    WinCrashWrite(buf, strlen(buf));
+  }
 }
 
 void ResolveDumpDir(char *out, size_t cap) {
@@ -912,10 +956,31 @@ void InstallEmbeddedForensics() {}
 // and the SEH reporter owns the resulting crash evidence.
 void InstallAllocFailureHandler() {}
 
+// dbghelp symbolization for the forensic mirror: a bust's own emitters carry
+// addresses only, and without a resolver the gate output names nothing. The
+// initializer runs once (deferred load keeps unrelated processes clean); a
+// PDB next to the binary resolves names, otherwise the module+offset form
+// still identifies the image for an offline map lookup.
 void CrashDumpSymbolizePc(uintptr_t pc, char *out, size_t cap) {
-  (void)pc;
-  if (out != nullptr && cap > 0) {
-    out[0] = '\0';
+  if (out == nullptr || cap == 0) {
+    return;
+  }
+  out[0] = '\0';
+  static bool initialized = false;
+  if (!initialized) {
+    SymSetOptions(SYMOPT_UNDNAME | SYMOPT_DEFERRED_LOADS);
+    initialized = SymInitialize(GetCurrentProcess(), nullptr, TRUE) != 0;
+    if (!initialized) {
+      return;
+    }
+  }
+  char buf[sizeof(SYMBOL_INFO) + 256] = {0};
+  auto *sym = reinterpret_cast<SYMBOL_INFO *>(buf);
+  sym->SizeOfStruct = sizeof(SYMBOL_INFO);
+  sym->MaxNameLen = 255;
+  DWORD64 disp = 0;
+  if (SymFromAddr(GetCurrentProcess(), static_cast<DWORD64>(pc), &disp, sym)) {
+    std::snprintf(out, cap, "%s+0x%llx", sym->Name, (unsigned long long)disp);
   }
 }
 
