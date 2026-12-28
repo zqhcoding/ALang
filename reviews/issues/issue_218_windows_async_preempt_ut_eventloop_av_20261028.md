@@ -67,5 +67,6 @@ LocalDumps 配置，归符号化专项会话）。
    不链接它），bust 细节在 Windows 全部静默。修复 AV 后 UT 放行通过（金丝雀按设计
    扣减解引用并继续）。下一取证步骤：让 Windows 取证输出可见（UT 侧或统一 SEH
    reporter），捕获 `[SLABDEAD]` 的对象地址与内存字节后归因。
-4. **skip 移除**：`tests/run.ps1` 的 async_preempt Windows SKIP 已删除；实测套件
-   （修复后的语言档案重建）中该 UT 在 Windows PASS。
+4. **skip 保留（注释更正）**：AV 面修复后，UT 的 Windows 死解引用 bust 仍间歇触发
+   （同一 HEAD 两轮一 PASS 一 FAIL-marker，进程退出 0），门禁输出携带 `[CRASH]` 标记
+   会被判负；skip 注释更正为当前签名，待死解引用修复后摘除。

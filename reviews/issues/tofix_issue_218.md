@@ -22,15 +22,18 @@ WER+/MAP 归因（DispatchFiringTimers+0x530）实为 DumpEventLoopState 故障�
 
 ## 守卫
 
-`tests/ut/async_preempt`（既有守卫）：`tests/run.ps1` 的 async_preempt Windows SKIP 已
-删除，UT 在 Windows 门禁常驻。修复后套件实测（语言档案随 event_loop.cc 重建）该 UT
-在 Windows PASS。
+`tests/ut/async_preempt`（既有守卫）保留 Windows SKIP：修复消除了确定性 AV，但 UT 的
+Windows 特有死解引用 bust 会间歇触发，其取证行（`[CRASH]` 标记）进入门禁输出后运行器
+按崩溃标记判负（同一 HEAD 两轮一 PASS 一 FAIL，进程本体退出 0）。skip 注释已更正为
+当前签名，待死解引用修复并让 Windows 取证输出可控后摘除。
 
 ## 验证（2026-12-28，Windows 主机）
 
 - 修复前：SEH 探针构建复现 0xC0000005，故障链如上。
-- 修复后：`tests\run.ps1 -Only fs -WithSuites -single -fresh` 全量含 UT 段，
-  async_preempt PASS（与其他 UT 一同），无 AV。
+- 修复后两轮实测：AV 未再现（原形态为确定性复现）；第一轮 async_preempt PASS，第二轮
+  死解引用 bust 间歇触发，UT 以退出 0 结束但运行器按 `[CRASH]` 标记判负。同轮
+  safepoint_pool 一轮 FAIL（exit 15，全部探针通过后的退出阶段）、一轮 PASS，同为该
+  环境下的间歇面，与本次修复的关系未定论。
 
 ## 遗留
 
