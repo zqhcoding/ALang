@@ -78,3 +78,16 @@ Windows 主机全量轮主轮（树 d14c45487）`tests/coroutine/test_co_state_m
 `std::atomic<CoroState>`，取值恒在五种状态之内。六个同写法的守卫已改为读取一次后比较
 （`test_co_state_matrix.al` 与五个 cancel/waitany 窗口守卫），单次读取形式下全部通过。本单
 记录的 TypeError 形态仍未复现，维持 open。
+
+## 2026-12-28 TSan 复跑与句柄槽压力探针
+
+- TSan 复跑（macOS arm64，本机 TSan 流程，io+coroutine 两类目默认轮）：7 份报告全部落在
+  已跟踪的既有家族（exit-worker-state、safepoint 入口、按设计共享对象属性的守卫程序），
+  stdin 队列与协程句柄路径零报告。
+- 句柄槽压力探针（`AL_CO_SCHED_STRESS=on AL_CO_MN=2 AL_GC_THRESHOLD=1`）：24 个 Holder
+  协程各持有 8 个子协程句柄、高频 `.state`/`.done`/`.result` 读取、两轮之间重度字符串
+  churn（低阈值触发频繁回收），连续 5 轮全部干净完成，`[LOADATTR-DIAG]` 零触发、状态值
+  全部在五种 SPEC 状态内。探针初次版本曾触发看门狗中止，归因为探针自身缺陷（子协程
+  带 fault 结束后读取 `.result` 重抛异常杀死 Holder，主协程 `recv` 永久停泊），修正后
+  五轮干净。
+- 结论：本单的 TypeError 形态仍未复现；诊断护栏继续在套件轮内值守。维持 open。
