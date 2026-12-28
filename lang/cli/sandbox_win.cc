@@ -238,8 +238,8 @@ constexpr DWORD kDesktopDisplayMask = READ_CONTROL | DESKTOP_CREATEMENU | DESKTO
 // clipboard and global atoms (WINSTA_ACCESSPUBLICATOMS is absent from the
 // SDK headers the Windows build hosts use).
 constexpr DWORD kWinStaDisplayMask = READ_CONTROL | WINSTA_ENUMDESKTOPS | WINSTA_READATTRIBUTES | WINSTA_READSCREEN |
-                                      WINSTA_WRITEATTRIBUTES | WINSTA_ACCESSCLIPBOARD | WINSTA_ACCESSGLOBALATOMS |
-                                      WINSTA_CREATEDESKTOP;
+                                     WINSTA_WRITEATTRIBUTES | WINSTA_ACCESSCLIPBOARD | WINSTA_ACCESSGLOBALATOMS |
+                                     WINSTA_CREATEDESKTOP;
 
 // Best-effort cleanup: removes every ACE that belongs to the sandbox identity
 // from the path's DACL (propagates through the subtree the same way).
@@ -660,15 +660,16 @@ int RunSandboxLauncher(const std::string &policyPath, const std::string &scriptP
     }
   }
   std::vector<wchar_t> envBlock = ChildEnvironment();
-  (void)envBlock;
   PROCESS_INFORMATION pi{};
-  // The environment block inherits from the launcher for now: passing a
-  // rebuilt block failed with ERROR_ENVVAR_NOT_FOUND (203) on this platform
-  // combination, and the inherited environment carries the policy channel
-  // variables the child needs.
-  const BOOL created =
-    CreateProcessW(nullptr, wcmdline.data(), nullptr, nullptr, TRUE, EXTENDED_STARTUPINFO_PRESENT | CREATE_SUSPENDED,
-                   nullptr, nullptr, &si.StartupInfo, &pi);
+  // The child runs with a rebuilt copy of the launcher environment (the
+  // policy channel variables ride along). The block is Unicode, so
+  // CreateProcessW must parse it as wide characters: without
+  // CREATE_UNICODE_ENVIRONMENT the system reads the wide bytes as ANSI,
+  // splits them into nameless entries and fails the spawn on every
+  // non-empty block.
+  const BOOL created = CreateProcessW(nullptr, wcmdline.data(), nullptr, nullptr, TRUE,
+                                      EXTENDED_STARTUPINFO_PRESENT | CREATE_SUSPENDED | CREATE_UNICODE_ENVIRONMENT,
+                                      envBlock.data(), nullptr, &si.StartupInfo, &pi);
   CloseHandle(outWrite);
   CloseHandle(errWrite);
   if (!created) {
