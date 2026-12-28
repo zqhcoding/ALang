@@ -97,3 +97,23 @@ temp-root 移除 no-op 契约修正与就绪队列身份 erase（#552 修正批�
 stdin 修复批次后的两轮 Windows 全量套件（含 gc 类目全部用例 × 默认/Single-Worker/
 Forced-Parallel/Stress 四轮）全绿，vm-mechanics-rc 子进程无 AV（累计多轮 FP 负样本）。
 本单维持 open（需要复现才能定位；带符号构建与 output-sym 就绪）。
+
+## 2026-12-29 捕获（stderr 取证镜像首例命中，形态定性）
+
+Windows 验证环境（验证树，c7ac714d，release）按工单复现命令循环
+40 次（AL_RC_MECHANICS_CHILD=1 AL_CO_MN=2 AL_DEAD_REF=1），命中 2 例（31/40、38/40，
+复现率 5%），均为**同一确定性签名**：
+
+1. 崩溃前一行：`[SLABBAD] foreign free: ptr=... size=1688 bucket=9 foundIn=-1`
+   —— slab 簿记对一次 free 调用找不到属主页（外来释放），块大小 1688 字节、桶 9。
+2. 紧接 ACCESS_VIOLATION（0xC0000005，faulting addr=0x0），RBX 恰为该外来释放指针
+   —— 对外来释放块的解引用即崩。
+3. 两例 RIP 与栈完全同形（模块基址不同、偏移一致）：#0=al+0x11924B，#2=+0x11D272，
+   #3=+0x11DB64，#4=+0x1A8DE，#5=+0x247B5，#6=+0x10169，#7=+0x12F258，#8=+0x174EB8
+   （release 无 PDB，符号化待带符号构建）。
+4. minidump 双份落在验证树根（al_crash_20261229_003409_22304.dmp / _004022_14996.dmp，
+   各约 26 MB，未随工单归档）。取证文本随工单存档：issue_563_hunt563_31.log /
+   issue_563_hunt563_38.log。
+
+1688 字节 = 桶 9 的固定尺寸类，候选为 VM 核心状态结构（Vm/解释器帧族）。带符号
+debug 构建复现同一负载即可取得符号栈，定位外来释放点。
