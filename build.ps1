@@ -961,6 +961,19 @@ if ($libhvCopied) {
     throw "hv.dll not found in build tree; http module will fail to load at runtime"
 }
 
+# Build fingerprint: record the producing commit into output\build_info.txt.
+# The POSIX builds record the binary's build-id (Mach-O UUID / ELF note); a
+# Windows crash dump maps to sources through the PDB the debugger resolves,
+# so the file carries the commit only. Downstream packagers read the commit
+# to stamp the interpreter they embed.
+$builtExe = Join-Path $outputDir "bin\al.exe"
+if (Test-Path $builtExe) {
+    $binCommit = & git rev-parse --short=12 HEAD 2>$null
+    if (-not $binCommit -or $LASTEXITCODE -ne 0) { $binCommit = "unknown" }
+    Set-Content -LiteralPath (Join-Path $outputDir "build_info.txt") -Value "commit=$binCommit" -Encoding ascii
+    Write-Host "  build_info: commit=$binCommit"
+}
+
 Write-Host "=============================="
 
 # Run essential tests
