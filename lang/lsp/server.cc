@@ -68,11 +68,21 @@ int64_t NowMs() {
 }
 
 // Wait for readable data on `fd` for up to `timeoutMs`. Returns true when
-// data is ready, false on timeout. POSIX uses poll; Windows polls the
-// pipe with short sleeps (PeekNamedPipe).
+// data is ready, false on timeout. POSIX uses poll; Windows polls the pipe
+// with short sleeps (PeekNamedPipe) and reports non-pipe handles readable
+// outright: PeekNamedPipe fails on them (file, console, NUL are not pipe
+// objects) and looping on that failure would never read a byte, while reads
+// on those handles complete immediately (data, EOF or error) - the EOF maps
+// to the server's normal shutdown path.
 bool WaitReadable(int fd, int timeoutMs) {
 #ifdef _WIN32
   HANDLE h = reinterpret_cast<HANDLE>(_get_osfhandle(fd));
+  if (h == INVALID_HANDLE_VALUE) {
+    return false;
+  }
+  if (GetFileType(h) != FILE_TYPE_PIPE) {
+    return true;
+  }
   const int64_t deadline = NowMs() + timeoutMs;
   while (NowMs() < deadline) {
     DWORD avail = 0;

@@ -4,7 +4,7 @@
 - **风险**: 中（lsp 测试类目在 Windows 全部失败：als.exe 缺失、服务端无响应；
   不影响 al 解释器本体）
 - **日期**: 2026-11-05
-- **状态**: open（两段式：构建缺口已修复，stdio 无响应待查）
+- **状态**: tofix（2026-12-28 开发方修复完成，待审计方验收；见文末修复记录节）
 
 ## 观测行为（实测，Windows 构建主机）
 
@@ -49,3 +49,17 @@ powershell -File tests\run.ps1 -Only lsp
 ## 复核（2026-12-07）
 
 审计方复核：本机（macOS arm64）无法驱动 Windows 宿主症状面，状态无变化；随 Windows 实机验证批次一并处理。
+
+## 2026-12-28 修复与实测（Windows 主机，stdin 修复批次代码）
+
+1. **管道对形态已正常**：`os.spawn` 管道对驱动 `als.exe`，initialize 帧写入后 6 秒预算内
+   返回完整的 initialize 能力响应（927 字节）；更正 `exit` 通知的帧长后服务端按通知退出。
+   2026-11-05 的“管道对零响应”现象在当前树不复现（其间多次 stdio/进程通道修复批次覆盖）。
+2. **文件重定向形态确认挂死并修复**：`cmd /c als.exe < init.txt` 修复前 6 秒内零输出、
+   不退出（stderr 为空），与根因方向一致——`WaitReadable` 的 Windows 分支对非管道句柄
+   `PeekNamedPipe` 必然失败，循环永不读取。修复=非管道句柄（磁盘文件、字符设备、NUL）
+   直接报告可读：这些句柄上的读立即返回数据或 EOF，永不阻塞，EOF 走服务端既有的正常
+   退出路径。修复后该形态返回 initialize 响应并在 EOF 处干净退出。
+3. **守卫与回归面**：新增 `tests/lsp/test_lsp_stdin_file_redirect.al`（三平台，修复前在
+   Windows 上挂死到预算超时）；`tests/run.ps1 -Only lsp` 三轮共 20/20 全部通过，rc=0
+   （2026-11-05 时该类目全部失败）。
