@@ -2439,3 +2439,18 @@ default, single-worker, forced-parallel and stress rounds) passed 7 times,
 the forced-parallel round 95/95 each time, and the full forced-parallel round
 of the Windows run above passed 1748/1748 with the spawn-edges guard green.
 The spin did not reproduce in any of these nine forced-parallel rounds.
+
+## Ticket-Refresh Verification Rounds (2026-12-28, 3edd07e08 + 9e84dd446)
+
+The upstream --pack-dir feature and the ticket-refresh verification ran across
+the three hosts:
+
+| Item | Result |
+|---|---|
+| --pack-dir (upstream) | Linux: cli category 26/26 across all four rounds, rc=0. Windows: the cli run failed one new guard every round - it asserted the artifact under the unsuffixed -o name, while the packer appends .exe there; a probe proved the feature sound (the packed tree extracts with its layout and reports all files), the guard now uses the suffixed name and passes on both hosts |
+| #218 | The Windows AV was the crash forensics dereferencing the freed default event loop after VM teardown (SEH symbolized backtrace), not the timer dispatch. FreeEventLoop now detaches the default slot; the async_preempt skip is removed and the unit test passes on the Windows gate |
+| #177 | FreeAccess host A/B rerun (two pairs): the recorded sustained spin is gone (mouse arm ~2% over control); the quit-key latency is current-app behavior in both arms; the record stays open with the numbers |
+| #279 | AUI e2e six-round matrix on Windows: list wheel 6/6, editor wheel 5/6 (one flip), region stream 0/6 with the model rows one above the region bottom while the raw pty stream is correct - the fix location is the AUI testkit's ConPTY replay |
+| #172 | TRAP=1 churn guard five direct runs clean at the current head; negative sample recorded |
+| #563 | No new sample; two full suites (v7/v8) with every gc round green since the fix batches; negative evidence recorded |
+| #512 | Moved to awaiting acceptance per the same-shape inference (the deterministic hang is fixed by the pipe-EOF wake fix, two full green suites since) |
