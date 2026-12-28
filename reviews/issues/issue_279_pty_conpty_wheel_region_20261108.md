@@ -50,3 +50,44 @@ region_stream 的确定性形态已定位到证据级：testkit 模型行里流�
 的坐标处理（POSIX pty 透传无此层），而非 alang pty 模块的转发丢失。修复面在 AUI 仓
 （testkit 的 CUP/滚动序列重放），本单保持 open 并移交 AUI 侧处置；wheel 形态的间歇
 翻转（1/6）继续观察。
+
+## 2026-12-28 闭环（根因证据级定位 + AUI 修复落地，region 形态终结）
+
+### 取证方法
+
+AUI testkit 增设双探针（`probe_region_capture.al` / `probe_region_replay.al`）：
+前者把 ConPTY 原始字节流落盘，后者把同一字节流按多种分块粒度（1/2/3/7/13/16/64/512）
+喂回 testkit 屏模型并逐行对比 blob 重放。macOS 捕获作对照。
+
+### 根因链（逐步实测）
+
+1. 模型重放 Windows 捕获：最新行落在 0 基 19、区底行 20 恒空——**模型重放是忠实的**，
+   ConPTY 自己的缓冲就是该形态；所有分块粒度一致，排除分块边界缺陷。
+2. 字节级定位：ConPTY 流中每次区域滚动被编码为 `ESC[24;1H` + `\n`（视口整滚）+
+   21–24 行的修正重绘。该编码对区域滚动有损：整滚把区域行一并上移，修正重绘只恢复
+   固定行，真实终端回放同一流即呈现"最新行在区底上一行、区底留白"。
+3. 应用侧（macOS 捕获为证）：渲染器 pin 态每 tick 依赖 DECSTBM 做**两次**滚动
+   （预滚 CRLF + 行尾随 CRLF），新行写入区底后立即被尾随滚动移出——真实终端与
+   ConPTY 上"最新行在区底上一行"是普遍形态；macOS 侧 e2e 之所以通过，是 testkit
+   模型忽略 DECSTBM（模型语义下尾随 CRLF 不滚动），恰好掩盖了该形态，且
+   "newest at region bottom" 断言实为读同一行再验证同一行的同义反复。
+
+### 修复（AUI 仓 aui/render/screen.al）
+
+pin 态 AppendRow 去掉尾随 CRLF：每 tick 仅预滚一次、新行驻留区底；镜像簿记
+（_streamTopIdx/_slotGaps）随单滚动语义校正（AUI 提交 20cb985c）。守卫修正：
+ConPTY 内部消化 DECSTBM 不回传，region lift 断言按平台豁免（AUI 提交 951fe591）。
+
+### 验证
+
+- macOS：e2e_region_stream 9/9；e2e_list_wheel 6/6、e2e_code_editor_wheel 4/4、
+  e2e_edit_edge 8/8、e2e_help_popup 8/8；ut_region_mapping 34/34（镜像簿记守卫）；
+  ut_log 52/52、ut_app_log 13/13。
+- Windows（ConPTY）：修复后 e2e_region_stream 9/9；ut_region_mapping 34/34；
+  捕获重放显示最新行驻留区底（行 20），全部分块粒度一致。
+- wheel 形态：e2e_code_editor_wheel 的 1/6 间歇翻转未再现（2026-12-28 修复前
+  6 轮 5/6 与工单记录一致），继续观察。
+
+### 状态
+
+region 形态终结（三端一致）；wheel 间歇形态未再现，随 AUI 侧继续观察。
