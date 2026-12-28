@@ -29,9 +29,13 @@ function Main() {
     fs.writeFile(appSource, "import os\nimport fs\n\nroot = os.getEnv(\"AL_APP_DIR\", \"\")\nreport = \"REPORT:\"\nfor rel : [\"alang/LICENSE\", \"aui/LICENSE\", \"alang/LICENSES/notice.txt\"] {\n    p = root + \"/\" + rel\n    report += \" \" + rel + \"=\" + (fs.exists(p) ? fs.readFile(p).trim() : \"missing\")\n}\nprint(report)\n")
 
     packOut = Run("\"" + bin + "\" -o \"" + artifact + "\" --app-tag alpackdir --pack --pack-dir \"" + tree + "\" \"" + appSource + "\"")
-    assert(fs.exists(artifact), "packing with --pack-dir produced no artifact: " + packOut)
+    # The packer appends .exe to the output name on Windows (the -o contract:
+    # `dist/lama` packs to `dist/lama(.exe)`), so the artifact check and the
+    # run below use the suffixed name there.
+    packed = sys.platform == "windows" ? artifact + ".exe" : artifact
+    assert(fs.exists(packed), "packing with --pack-dir produced no artifact: " + packOut)
 
-    out = Run("\"" + artifact + "\"")
+    out = Run("\"" + packed + "\"")
     start = out.find("REPORT:")
     assert(start >= 0, "the packed app did not print its report: " + out)
     assert(out.find("alang/LICENSE=alang license") >= 0, "the nested file lost its path or content: " + out)
@@ -50,7 +54,6 @@ function Main() {
         assert(!fs.exists(badArtifact), "a tree with an unsafe entry name produced an artifact: " + badOut)
         assert(badOut.find("a\\b.txt") >= 0, "the pack error does not name the rejected entry: " + badOut)
     }
-
     fs.removeTree(scratch)
     print("PASS pack dir layout")
 }
