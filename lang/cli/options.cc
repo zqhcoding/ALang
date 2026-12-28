@@ -1346,6 +1346,11 @@ static struct arguments GetOptionsSfx(int argc, char **argv) {
   arguments.bytecodeCache = true;
   arguments.jitEnabled = true;
   arguments.noScriptOk = true;
+  // The event descriptor uses -1 as its unset sentinel (the source-run
+  // parsers initialize it the same way). Zero-initialized memory would hand
+  // the runtime descriptor 0 -- the terminal for an interactively launched
+  // app -- as its structured event sink.
+  arguments.eventFd = -1;
 
   for (int i = 1; i < argc; ++i) {
     const char *arg = argv[i];
