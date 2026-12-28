@@ -6,7 +6,7 @@
   稳定失败。同一套件在 macOS/Linux 全绿。atui master 基线与 aui-dev 同样失败，说明这是平台
   差异，不是下游回归
 - **日期**: 2026-11-08
-- **状态**: open（待开发方复核根因）
+- **状态**: open（2026-12-28 实测刷新：AUI e2e 三用例 6 轮矩阵 + region_stream 确定性形态归因至 testkit 模型的 ConPTY 重放坐标错位，见文末；修复面在 AUI 仓，本单保持 open 待 AUI 侧处置）
 
 ## 现象（Windows 11 conpty，al.exe 直跑套件）
 
@@ -35,3 +35,18 @@ AUI（或 ATUI）仓的 `tests/e2e/e2e_list_wheel.al`、`tests/e2e/e2e_code_edit
 ## 复核（2026-12-07）
 
 审计方复核：本机（macOS arm64）无法驱动 Windows 宿主症状面，状态无变化；随 Windows 实机验证批次一并处理。
+
+## 2026-12-28 实测（Windows 主机，AUI 检出直跑，6 轮 × 3 用例）
+
+| 用例 | 结果 |
+|---|---|
+| e2e_list_wheel | 6/6 PASS（工单记录的 run1 失败未再现） |
+| e2e_code_editor_wheel | 5/6 PASS（round 1 翻转一次，间歇形态仍在） |
+| e2e_region_stream | 0/6，确定性失败（4–5 条断言齐挂，与工单记录的断言集一致） |
+
+region_stream 的确定性形态已定位到证据级：testkit 模型行里流式行落在 0 基 18/19 行、
+区域底行（0 基 20）恒为空，而应用原始 pty 字节流把最新行写在 1 基 21（=0 基 20）——
+**原始流正确、模型重放错位一行**，归因指向 AUI testkit 的 VT 重放对 ConPTY 重编码输出
+的坐标处理（POSIX pty 透传无此层），而非 alang pty 模块的转发丢失。修复面在 AUI 仓
+（testkit 的 CUP/滚动序列重放），本单保持 open 并移交 AUI 侧处置；wheel 形态的间歇
+翻转（1/6）继续观察。

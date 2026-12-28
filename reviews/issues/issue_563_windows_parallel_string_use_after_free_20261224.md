@@ -91,3 +91,9 @@ temp-root 移除 no-op 契约修正与就绪队列身份 erase（#552 修正批�
 销毁级联/引用交接的候选面。窗口未重开，维持 open 观察项：随下次 Windows
 全量轮（Forced-Parallel 模式照常行使该工作负载）继续累计；若再崩溃，带符号
 构建已就绪，崩溃报告器的 PDB 符号化栈可直接定位（勿再依赖 dumpbin RVA 比对）。
+
+## 2026-12-28 负样本追加
+
+stdin 修复批次后的两轮 Windows 全量套件（含 gc 类目全部用例 × 默认/Single-Worker/
+Forced-Parallel/Stress 四轮）全绿，vm-mechanics-rc 子进程无 AV（累计多轮 FP 负样本）。
+本单维持 open（需要复现才能定位；带符号构建与 output-sym 就绪）。

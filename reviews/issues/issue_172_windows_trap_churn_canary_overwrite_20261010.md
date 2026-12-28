@@ -44,3 +44,10 @@ output\bin\al.exe tests\gc\test_gc_slab_trap_churn.al
    Windows 此前从未跑过 TRAP=1，本单是该平台上的首次暴露。
 3. #168 的 macOS 验收维持；Windows trap 问题修复前，#141 的 TRAP soak
    现场排查路径在 Windows 不可用。
+
+## 2026-12-28 实测（Windows 主机，当前 head）
+
+`AL_SLAB_TRAP=1 AL_GC_THRESHOLD=1` 下 `tests/gc/test_gc_slab_trap_churn.al` 连续 5 轮全部
+干净通过（rc=0，无 SLABCANARY/TRAP/CRASH 输出）。工单记录的 TRAP=1 churn 金丝雀捕获
+槽位覆写形态在当前树未复现（2026-10-10 立单以来的 GC/slab 批次覆盖）。本单维持 open：
+金丝雀按设计工作这一点仍然成立，复现需当时的负载形态或新的触发。
