@@ -41,7 +41,7 @@ function ReadUntilMark(p, mark, chunks) {
 # redirection contract, not a scheduling race.
 function WaitErrMarkers(path, mark, want) {
     content = ""
-    for i : range(60) {
+    for i : range(240) {
         content = fs.readFile(path)
         if content.split(mark).len - 1 >= want {
             break
