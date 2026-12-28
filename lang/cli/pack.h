@@ -82,13 +82,16 @@ bool BuildBundleDir(compiler::Compiler *compiler, const std::string &mainModuleN
 // Pack the compiled entry program together with the running interpreter and
 // the runtime closure into a single self-extracting executable at
 // `outputPath`. `extraLibs` are additional files (--pack-lib) copied into the
-// extraction root by basename. `appTagOverride`/`appVersionOverride` fill the
-// trailer (--app-tag/--app-version); an empty override derives the tag from
-// the output name and leaves the version empty. Returns a process exit code
-// (0 on success).
+// extraction root by basename. `extraDirs` are directories (--pack-dir) whose
+// every file is copied under its path relative to the directory, so the
+// subdirectory layout and same-named files survive. `appTagOverride`/
+// `appVersionOverride` fill the trailer (--app-tag/--app-version); an empty
+// override derives the tag from the output name and leaves the version empty.
+// Returns a process exit code (0 on success).
 int PackApp(compiler::Compiler *compiler, const std::string &mainModuleName, const std::string &entryFile,
-            const std::string &outputPath, const std::vector<std::string> &extraLibs, bool silent,
-            const std::string &appTagOverride, const std::string &appVersionOverride);
+            const std::string &outputPath, const std::vector<std::string> &extraLibs,
+            const std::vector<std::string> &extraDirs, bool silent, const std::string &appTagOverride,
+            const std::string &appVersionOverride);
 
 }  // namespace pack
 }  // namespace lang

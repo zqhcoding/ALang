@@ -752,8 +752,9 @@ bool CloseSoDependencies(const std::vector<std::string> &roots, FlatFiles &flat,
 }  // namespace
 
 int PackApp(compiler::Compiler *compiler, const std::string &mainModuleName, const std::string &entryFile,
-            const std::string &outputPath, const std::vector<std::string> &extraLibs, bool silent,
-            const std::string &appTagOverride, const std::string &appVersionOverride) {
+            const std::string &outputPath, const std::vector<std::string> &extraLibs,
+            const std::vector<std::string> &extraDirs, bool silent, const std::string &appTagOverride,
+            const std::string &appVersionOverride) {
   std::string interpreter = sfx::SelfExePath();
   if (interpreter.empty()) {
     std::cerr << "cannot determine the running interpreter path" << std::endl;
@@ -851,6 +852,27 @@ int PackApp(compiler::Compiler *compiler, const std::string &mainModuleName, con
       return EXIT_FAILURE;
     }
     flat.Add(name, fs::weakly_canonical(lib, ec).string());
+  }
+
+  // 3b. Directory trees (--pack-dir): every regular file below the directory
+  //     enters the payload under its path relative to the directory. The
+  //     extractor creates the parent directories of such entries.
+  for (const auto &dir : extraDirs) {
+    std::vector<sfx::AlpaSource> sources;
+    std::string err;
+    if (!sfx::CollectDirSources(dir, sources, err)) {
+      std::cerr << "--pack-dir " << err << std::endl;
+      cleanupTemp();
+      return EXIT_FAILURE;
+    }
+    for (const auto &src : sources) {
+      if (!sfx::IsSafeEntryName(src.name)) {
+        std::cerr << "--pack-dir entry name is not payload-safe: " << src.name << std::endl;
+        cleanupTemp();
+        return EXIT_FAILURE;
+      }
+      flat.Add(src.name, src.sourcePath);
+    }
   }
 
   // 4. Dynamic-library dependency closure of the collected native libraries

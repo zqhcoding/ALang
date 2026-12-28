@@ -15227,6 +15227,7 @@ With no script positional argument `al` starts the built-in REPL (the bare invoc
 | — | `--bundle-output <DIR>` | a directory path | — | the bundle output directory (with `--bundle`) |
 | — | `--pack` | — | off | creates a self-extracting single-file executable (automatically disables interpretation, see §18.5) |
 | — | `--pack-lib <FILE>` | a file path | — | an extra file copied into the payload root (repeatable, with `--pack`) |
+| — | `--pack-dir <DIR>` | a directory path | — | every file below the directory copied into the payload under its path relative to the directory, so subdirectories and same-named files keep their layout (repeatable, with `--pack`; an entry name that is not payload-safe fails the pack) |
 | — | `--app-tag <TAG>` | a string | — | the app tag written into the trailer (defaults to the `-o` file name; identifies the app, not a version; `--uninstall` sweeps caches by `<TAG>-*`) |
 | — | `--app-version <VER>` | a string | — | the version string written into the trailer, injected into the embedded program at runtime via `AL_APP_VERSION` (<= 16 bytes) |
 | — | `--permission` | — | — | enable the capability gate: fs/net/env/spawn default-deny (see §20.2/§20.3) |
@@ -15313,6 +15314,7 @@ Pack commands:
 al --pack -o dist/tide main.al     # outputs dist/tide(.exe); the app tag comes from the -o file name
 al --pack main.al                  # defaults to <entry file name minus extension> in the current directory
 al --pack --pack-lib data.bin main.al   # extra files copied into the payload root (by file name)
+al --pack --pack-dir licenses main.al   # every file below licenses/ copied under its relative path (licenses/<sub>/<file>)
 ```
 
 Image format: `[interpreter binary][ALPA payload][ALANGSFX trailer]`. The trailer is a fixed 96 bytes carrying the magic, the payload offset/length, the payload SHA-256, and the app tag (<= 16 bytes).

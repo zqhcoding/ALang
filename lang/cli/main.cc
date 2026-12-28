@@ -1613,8 +1613,8 @@ int main(int argc, char **argv) {
     // packed image carries the interpreter + bundle + native-library closure.
     if (args.packApp && compiler != nullptr) {
       std::string packOutput = (args.output != nullptr && strcmp(args.output, "?") != 0) ? args.output : mainModuleName;
-      int packRc = pack::PackApp(compiler, mainModuleName, filename, packOutput, args.packLibs, args.silent,
-                                 args.appTag == nullptr ? std::string() : std::string(args.appTag),
+      int packRc = pack::PackApp(compiler, mainModuleName, filename, packOutput, args.packLibs, args.packDirs,
+                                 args.silent, args.appTag == nullptr ? std::string() : std::string(args.appTag),
                                  args.appVersion == nullptr ? std::string() : std::string(args.appVersion));
       delete lexer;
       delete parser;

@@ -15405,6 +15405,7 @@ al --version
 | — | `--bundle-output <DIR>` | 目录路径 | — | bundle 输出目录（与 `--bundle` 配合） |
 | — | `--pack` | — | 关 | 创建自解压单文件可执行程序（自动禁用解释执行，见 §18.5） |
 | — | `--pack-lib <FILE>` | 文件路径 | — | 额外复制进 payload 根目录的文件（可重复，与 `--pack` 配合） |
+| — | `--pack-dir <DIR>` | 目录路径 | — | 把目录下的全部文件按相对于该目录的路径复制进 payload，子目录结构和同名文件得以保留（可重复，与 `--pack` 配合；条目名不符合 payload 安全要求时打包失败） |
 | — | `--app-tag <TAG>` | 字符串 | — | 写入 trailer 的应用标签（默认取 `-o` 文件名；标识应用而非版本，`--uninstall` 按 `<TAG>-*` 清扫缓存） |
 | — | `--app-version <VER>` | 字符串 | — | 写入 trailer 的版本串，运行时经 `AL_APP_VERSION` 注入内嵌程序（≤16 字节） |
 | — | `--permission` | — | — | 启用能力门控：fs/net/env/spawn 默认拒绝（见 §20.2/§20.3） |
@@ -15492,6 +15493,7 @@ al script.al --name Alice --count 3 pos_arg
 al --pack -o dist/tide main.al     # 输出 dist/tide(.exe)，应用标签取自 -o 的文件名
 al --pack main.al                  # 默认输出为当前目录下 <入口文件名去扩展名>
 al --pack --pack-lib data.bin main.al   # 额外文件复制进 payload 根目录（按文件名）
+al --pack --pack-dir licenses main.al   # licenses/ 下的全部文件按相对路径复制进 payload（licenses/<子目录>/<文件>）
 ```
 
 镜像格式：`[解释器二进制][ALPA payload][ALANGSFX trailer]`。trailer 固定 96 字节，含魔数、payload 偏移/长度、payload SHA-256、应用标签（≤16 字节）。

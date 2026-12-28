@@ -43,9 +43,12 @@ struct arguments {
   const char *bundleOutput;
   // --pack: build a self-extracting single-file executable (implies bundle
   // compilation, no interpretation). --pack-lib: extra files copied into the
-  // payload root by basename (repeatable).
+  // payload root by basename (repeatable). --pack-dir: every file below a
+  // directory copied into the payload under its path relative to that
+  // directory (repeatable), so same-named files keep their layout.
   bool packApp;
   std::vector<std::string> packLibs;
+  std::vector<std::string> packDirs;
   // --app-tag: application tag carried in the SFX trailer (empty = derive
   // from the output file name). Must identify the app, not the release:
   // uninstall sweeps every extraction cache under <tag>-*.

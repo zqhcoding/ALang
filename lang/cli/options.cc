@@ -89,19 +89,20 @@ static bool ShortOptionTakesArg(char c) { return c == 'o'; }
 
 static bool LongOptionTakesArg(const char *name) {
   return strcmp(name, "output") == 0 || strcmp(name, "code") == 0 || strcmp(name, "bundle-output") == 0 ||
-         strcmp(name, "pack-lib") == 0 || strcmp(name, "app-tag") == 0 || strcmp(name, "app-version") == 0 ||
-         strcmp(name, "allow-fs") == 0 || strcmp(name, "deny-fs") == 0 || strcmp(name, "allow-net") == 0 ||
-         strcmp(name, "allow-env") == 0 || strcmp(name, "allow-native") == 0 || strcmp(name, "timeout-ms") == 0 ||
-         strcmp(name, "max-heap") == 0 || strcmp(name, "max-output-bytes") == 0 || strcmp(name, "max-fs-bytes") == 0 ||
-         strcmp(name, "max-coroutines") == 0 || strcmp(name, "allow-fs-read") == 0 ||
-         strcmp(name, "allow-fs-write") == 0 || strcmp(name, "allow-net-connect") == 0 ||
-         strcmp(name, "allow-net-listen") == 0 || strcmp(name, "allow-env-read") == 0 ||
-         strcmp(name, "allow-env-write") == 0 || strcmp(name, "deny-net") == 0 || strcmp(name, "deny-env") == 0 ||
-         strcmp(name, "deny-native") == 0 || strcmp(name, "tmp-root") == 0 || strcmp(name, "bytecode-cache-dir") == 0 ||
-         strcmp(name, "verify-control") == 0 || strcmp(name, "sandbox-os") == 0 || strcmp(name, "fault-inject") == 0 ||
-         strcmp(name, "watchdog-dump") == 0 || strcmp(name, "event-fd") == 0 || strcmp(name, "verify-seed") == 0 ||
-         strcmp(name, "verify-epoch-ms") == 0 || strcmp(name, "permission-broker") == 0 ||
-         strcmp(name, "watchdog-dump-path") == 0 || strcmp(name, "expect-policy-digest") == 0;
+         strcmp(name, "pack-lib") == 0 || strcmp(name, "pack-dir") == 0 || strcmp(name, "app-tag") == 0 ||
+         strcmp(name, "app-version") == 0 || strcmp(name, "allow-fs") == 0 || strcmp(name, "deny-fs") == 0 ||
+         strcmp(name, "allow-net") == 0 || strcmp(name, "allow-env") == 0 || strcmp(name, "allow-native") == 0 ||
+         strcmp(name, "timeout-ms") == 0 || strcmp(name, "max-heap") == 0 || strcmp(name, "max-output-bytes") == 0 ||
+         strcmp(name, "max-fs-bytes") == 0 || strcmp(name, "max-coroutines") == 0 ||
+         strcmp(name, "allow-fs-read") == 0 || strcmp(name, "allow-fs-write") == 0 ||
+         strcmp(name, "allow-net-connect") == 0 || strcmp(name, "allow-net-listen") == 0 ||
+         strcmp(name, "allow-env-read") == 0 || strcmp(name, "allow-env-write") == 0 || strcmp(name, "deny-net") == 0 ||
+         strcmp(name, "deny-env") == 0 || strcmp(name, "deny-native") == 0 || strcmp(name, "tmp-root") == 0 ||
+         strcmp(name, "bytecode-cache-dir") == 0 || strcmp(name, "verify-control") == 0 ||
+         strcmp(name, "sandbox-os") == 0 || strcmp(name, "fault-inject") == 0 || strcmp(name, "watchdog-dump") == 0 ||
+         strcmp(name, "event-fd") == 0 || strcmp(name, "verify-seed") == 0 || strcmp(name, "verify-epoch-ms") == 0 ||
+         strcmp(name, "permission-broker") == 0 || strcmp(name, "watchdog-dump-path") == 0 ||
+         strcmp(name, "expect-policy-digest") == 0;
 }
 
 // A value-taking option binds the next argv unconditionally (both this hand
@@ -722,6 +723,8 @@ static void PrintUsage() {
   std::cerr << "  --bundle-output DIR  Output bundle directory path" << std::endl;
   std::cerr << "  --pack            Create a self-extracting single-file executable" << std::endl;
   std::cerr << "  --pack-lib FILE   Extra file copied into the packed payload (repeatable)" << std::endl;
+  std::cerr << "  --pack-dir DIR    Copy every file below DIR into the packed payload, keeping the layout (repeatable)"
+            << std::endl;
   std::cerr << "  --app-tag TAG     Application tag for the packed trailer (default: output file name)" << std::endl;
   std::cerr << "  --app-version VER Release string advertised to the packed app via AL_APP_VERSION" << std::endl;
   std::cerr << "  --permission      Enable the capability gate (fs/net/env/spawn default-deny)" << std::endl;
@@ -842,6 +845,8 @@ static bool ParseOptionWin(struct arguments *arguments, const char *key, const c
     arguments->interpret = false;
   } else if (strcmp(key, "pack-lib") == 0) {
     arguments->packLibs.push_back(arg);
+  } else if (strcmp(key, "pack-dir") == 0) {
+    arguments->packDirs.push_back(arg);
   } else if (strcmp(key, "app-tag") == 0) {
     arguments->appTag = arg;
   } else if (strcmp(key, "app-version") == 0) {
@@ -1034,6 +1039,8 @@ static struct argp_option options[] = {
   {"bundle-output", 3, "<DIR>", 0, "Output bundle directory path (used with --bundle)"},
   {"pack", 5, 0, 0, "Create a self-extracting single-file executable"},
   {"pack-lib", 6, "<FILE>", 0, "Extra file copied into the packed payload (repeatable, used with --pack)"},
+  {"pack-dir", 12, "<DIR>", 0,
+   "Copy every file below DIR into the packed payload under its relative path (repeatable, used with --pack)"},
   {"app-tag", 9, "<TAG>", 0, "Application tag for the packed trailer (default: output file name)"},
   {"app-version", 10, "<VER>", 0, "Release string advertised to the packed app via AL_APP_VERSION"},
   {"permission", 11, 0, 0, "Enable the capability gate: fs/net/env/spawn default-deny"},
@@ -1208,6 +1215,10 @@ static error_t ParseOption(int key, char *arg, struct argp_state *state) {
 
     case 6:
       arguments->packLibs.push_back(arg);
+      break;
+
+    case 12:
+      arguments->packDirs.push_back(arg);
       break;
 
     case 9:
