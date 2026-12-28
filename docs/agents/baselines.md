@@ -2431,11 +2431,11 @@ skips, and six coroutine guards read the state once inside a disjunction.
 |---|---|
 | macOS arm64 | Focused run (io, pty, coroutine, builtin, repl, os, time, fs, signal) on the code of d14c45487: default 445/445, single-worker 445/445, forced-parallel 445/445, stress 206/206, rc=0 |
 | Linux x86_64 | Full suite at 6e62f5fe2 (before the fixes, with the upstream REPL features): 6824 PASS verdicts, 0 failures; the default, GC memory suite, single-worker, forced-parallel and stress scheduling rounds completed, the GC stress round was cut by the 5400 s budget. Focused run at 5de5a675c: default 445/445, single-worker 445/445, forced-parallel 445/445, stress 206/206, rc=0 |
-| Windows x64 | Full suite on the code of d14c45487, with the REPL guard already scoped for Windows: main round 1780 of 1781 including the SPEC, unit-test and GC memory sub-suites, fs_finalize PASS (the one failure is the multi-read state disjunction guard, corrected by 5de5a675c); single-worker 1748/1748, forced-parallel 1748/1748, stress 344/344, rc=0 |
+| Windows x64 | First full suite on the stdin fix code: main round 1780 of 1781 including the SPEC, unit-test and GC memory sub-suites, fs_finalize PASS (the one failure is the multi-read state disjunction guard, corrected by 5de5a675c); single-worker 1748/1748, forced-parallel 1748/1748, stress 344/344, rc=0. Second full suite at the final head with all test corrections in: every round fully green - main 1781/1781, single-worker 1748/1748, forced-parallel 1748/1748, stress 344/344, rc=0 |
 
 Forced-parallel note for record 575: on the fixed binary the narrow
 forced-parallel reproduction (`-Only fs,time,os -fresh`, which runs the
 default, single-worker, forced-parallel and stress rounds) passed 7 times,
 the forced-parallel round 95/95 each time, and the full forced-parallel round
 of the Windows run above passed 1748/1748 with the spawn-edges guard green.
-The spin did not reproduce in any of these eight forced-parallel rounds.
+The spin did not reproduce in any of these nine forced-parallel rounds.
