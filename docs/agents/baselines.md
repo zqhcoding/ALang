@@ -2524,3 +2524,28 @@ station and never rewrites the session station.
 | #563 reproduction and fix | The rc-mechanics loop on the Windows tree: release binary 2 crashes in 40 runs (both the slab verifier's deliberate abort on a foreign free), debug 0/40, ASan 0/20 (the slab is replaced there), RelWithDebInfo 1/40 with a fully symbolized stack (al.pdb collected next to the binary via the new -S build variant). The drain-side dead-set fix lands c491a8a16 and the post-fix loop runs 60/60 clean (zero SLABBAD/CRASH/SLABDEAD markers) |
 | async_preempt mirror-era check | The unit test ran unskipped through two full suite rounds on the Windows tree with the stderr forensics mirror live: every checkpoint verdict PASS, zero canary markers |
 | AUI (both hosts) | region stream 9/9 on macOS and Windows after the pinned-append single-scroll fix (20cb985c) and the ConPTY-aware lift guard (951fe591); ut_region_mapping 34/34 both hosts; the wheel flip did not reproduce |
+
+## Verification Requirements Closing Rounds (2026-12-29, de3c4ed28..95ee51768)
+
+The verification-requirements closing round: the POSIX guardian that reclaims managed
+children after an external interpreter termination, shell commands brought into the
+managed registry with the governed env filter, the Linux sandbox gaining
+namespace-backed loopback networking, display withholding and the pty device grant,
+the Windows sandbox gaining the loopback exemption enrollment, the handle-based
+display grant and the SystemRoot platform-variable fix, and the guards/canary precheck
+run on all three platforms. Upstream added the RelWithDebInfo build variant, the
+deferred-destroy drain fix, the wall-clock bound of both wait-point guards (95ee51768)
+and the atomic co-spawn helper counter (3a6c6e10e); the round added the Windows
+pipe/file stdout binary-mode fix (204f05646, `#if defined(_WIN32)`-guarded, POSIX
+product code unchanged) and per-tree temp artifacts in the Windows suite. Full-suite
+records on macOS/Linux were taken at 5af4d521b, the last commit that touches POSIX
+product behavior. The Windows full-suite record was taken on a tree equal to 95ee51768
+in product code; it differed only in the two wait-point guards and the co-spawn helper,
+where it still carried earlier fixes of the same two flakes that 95ee51768 and
+3a6c6e10e supersede.
+
+| Platform | Result |
+|---|---|
+| macOS arm64 (M4) | Focused (os, safety, pty, cli) 125x3 green; display UT PASS (withheld=0 granted=1, real AppKit window); canary precheck PASS (net:none); full suite green at 5af4d521b (default 1793/1793, SPEC 475/475, single-worker 1755/1755, forced-parallel 1754/1754, stress 345/345, GC-stress 94/94, exit 0); benchmark al-only+c-only completed, all rows match the C reference |
+| Linux x86_64 (Debian 12 cloud VM, kernel 6.1.0-59-cloud, Landlock ABI 2) | Focused (safety, os, pty, cli) 125x3 green with every Landlock runtime assertion executing (net none/loopback/all, display granted/withheld, pty in sandbox, unix control channel, guardian); SPEC 475/475; canary precheck PASS (net:none and net:loopback); full suite: default 1792/1792, SPEC 475/475, GC mem + cache suites PASS, single-worker 1754/1755 and forced-parallel 1753/1754 with the sole failure being the wait-point storm's fixed 12M-iteration churn crossing the 90s per-test budget on that host (both wait-point guards are wall-clock bounded by 95ee51768), stress 345/345, GC-stress/cycle/forensics 94/94 each; benchmark exit 0, all rows match the C reference (gc/gc_pause 618 ms, gc/gc_throughput 1815 ms) |
+| Windows x64 (BuildTools 2022, elevated task session) | Focused (os, safety, pty, cli) 125x3 green; display UT PASS in the interactive session via a temporary elevated scheduled task (withheld=0 granted=1); canary precheck PASS (AppContainer, net:none); the five formerly failing main-round tests (CRT text-mode CRLF on pipe stdout) green in two re-runs after 204f05646; full suite: Overall PASS, main round 1788/1788 including the SPEC suite and the C++ UTs (33 PASS, 5 platform skips, 0 fail — the prior run's 12 heavy-UT link failures were a concurrent-suite race on shared %TEMP% artifacts, fixed by the per-tree temp prefix), GC mem suite PASS, cache suites PASS, single-worker 1754/1754, forced-parallel 1754/1754, stress 344/344 |
