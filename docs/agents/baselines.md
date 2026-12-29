@@ -777,6 +777,19 @@ allocation was the 456-byte owning ModuleApiState. Both release sites
 ticketed reproduction (ASan build, stdlib compile) runs clean after the fix and
 the full ASan build completes.
 
+**Wait-point guard false timeouts (test-own harness budget).** The Linux rounds
+scored test_co_safepoint_wait_point_survives and then test_co_safepoint_wait_point_storm
+as cross-round inconsistent failures: both guards size their child churn with a
+fixed 12M-iteration loop whose runtime grows with machine load (the survival
+child measured 69s under CPU load on the Linux build host against the 90s
+coroutine per-test ceiling; the storm child crossed it in the forced-parallel
+round), and the runner's timeout kill produced the empty-failure face (rc=124 on
+both attempts, no assert output). Both children now churn until just past their
+stall window (9.5s against the 9s stall, 7s against the 3000x2ms bracket storm),
+so the guard runtime is the stall span on every machine and mode; the Linux
+coroutine selection runs 194/194 across all four rounds, macOS single-test runs
+10s and 7s.
+
 ---
 
 **Date:** 2026-12-23 | **Binary:** output/bin/al (macOS arm64 Release)

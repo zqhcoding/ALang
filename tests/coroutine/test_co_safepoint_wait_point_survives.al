@@ -16,13 +16,17 @@
 # The main coroutine churns allocations forcing barrier rounds DURING the 9s
 # registered stall; every round must complete (the wait-point worker is
 # counted as arrived-equivalent). A quorum stall here would watchdog-abort
-# and leave a dump file - both fail the assertions. The churn size (12M)
-# is a harness budget: ~2 minutes under the ASan forensic baseline, well
-# inside the suite timeout, and still spans the stall many times over.
+# and leave a dump file - both fail the assertions. The churn is wall-clock
+# bounded to run just past the stall window (9.5s): barrier rounds are
+# requested for the whole stall on every machine and mode, and the runtime
+# no longer grows with machine load - a fixed 12M-iteration budget measured
+# 69s under CPU load on the Linux build host and crossed the suite's 90s
+# per-test ceiling, which the runner scored as a false failure.
 
 import os
 import sys
 import fs
+import time
 
 runPrefix = void
 runPrefix = void
@@ -34,23 +38,20 @@ if sys.platform == "windows" {
     exit(0)
 }
 
-# Churn budget adapts to the round mode: stress scheduling collapses slices
-# ~100x, so the full budget would blow the stress round's per-test timeout;
-# a reduced count still spans the 9s stall many times over there.
-churnN = 12000000
-if os.getEnv("AL_CO_SCHED_STRESS") == "on" {
-    churnN = 300000
-}
-
 childLines = [
     "#!al",
     "# Wait-point survival child: allocation churn on the main coroutine",
     "# requests GC barrier rounds while one worker sits inside a registered",
     "# native wait. Expected: every round completes, the process survives.",
+    "# The churn is wall-clock bounded to the stall window so the runtime",
+    "# stays constant across machines, load and scheduling modes.",
+    "",
+    "import time",
     "",
     "buf = []",
     "i = 0",
-    "while i < " + str(churnN) + " {",
+    "t0 = time.monotonicMs()",
+    "while time.monotonicMs() - t0 < 9500 {",
     "    buf.append(%\"item-{i}\")",
     "    if buf.len > 5000 {",
     "        buf = []",

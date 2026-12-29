@@ -21,6 +21,13 @@
 #   AL_VM_STRAGGLER_SIM_COUNT=3000 - storm: thousands of brackets spread
 #                                 across the workers' loop tops
 # The child must finish cleanly: no watchdog dump, no barrier stall.
+#
+# The churn is wall-clock bounded to run past the storm's bracket window
+# (7s against 3000 x 2ms brackets): rounds fire for the whole storm on
+# every machine and mode, and the runtime no longer grows with machine
+# load - a fixed 12M-iteration budget crossed the suite's 90s per-test
+# ceiling inside a loaded round, which the runner scored as a false
+# failure.
 
 import os
 import sys
@@ -32,24 +39,20 @@ if sys.platform == "windows" {
     exit(0)
 }
 
-# Churn budget adapts to the round mode: stress scheduling collapses slices
-# ~100x, so the full budget would blow the stress round's per-test timeout;
-# the reduced count still spans the 6s of storm brackets many times over.
-churnN = 12000000
-if os.getEnv("AL_CO_SCHED_STRESS") == "on" {
-    churnN = 300000
-}
-
 childLines = [
     "#!al",
     "# Wait-point storm child: allocation churn on main requests back-to-back",
     "# GC rounds while the workers' loop tops fire thousands of short",
     "# registered native-wait brackets. Expected: every round completes, the",
-    "# process survives, the barrier counts stay balanced.",
+    "# process survives, the barrier counts stay balanced. The churn is",
+    "# wall-clock bounded to the bracket-storm window.",
+    "",
+    "import time",
     "",
     "buf = []",
     "i = 0",
-    "while i < " + str(churnN) + " {",
+    "t0 = time.monotonicMs()",
+    "while time.monotonicMs() - t0 < 7000 {",
     "    buf.append(%\"storm-{i}\")",
     "    if buf.len > 3000 {",
     "        buf = []",
