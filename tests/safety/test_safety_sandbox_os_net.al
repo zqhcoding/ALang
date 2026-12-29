@@ -64,13 +64,6 @@ if sys.platform != "darwin" && sys.platform != "linux" && sys.platform != "windo
         probe = os.popen("\"" + bin + "\" --sandbox-os=\"" + PolicyPath("probe.json", "none") +
                          "\" --code \"print(1)\" 2>&1")
         landlockEnabled = probe.find("Landlock is unavailable") < 0
-        # The loopback mode is unexpressible in the Landlock backend and must
-        # fail closed with its diagnostic on every Linux host: the rejection
-        # happens before the backend probe.
-        loopReject = os.popen("\"" + bin + "\" --sandbox-os=\"" + PolicyPath("loop.json", "loopback") +
-                              "\" --code \"print(1)\" 2>&1")
-        assert(loopReject.find("cannot scope TCP rules to the loopback") >= 0,
-               "loopback mode must fail closed on Linux: " + loopReject)
     }
 
     if !landlockEnabled {
@@ -109,6 +102,21 @@ if sys.platform != "darwin" && sys.platform != "linux" && sys.platform != "windo
         # service); it must go away before the loopback section binds the
         # same address inside a sandbox.
         socket.tcpClose(listener)
+
+        if sys.platform == "linux" {
+            # Loopback mode is a network namespace holding nothing but the
+            # loopback interface: a sandboxed server and client reach each
+            # other on the loopback address, and an address outside the
+            # loopback is unreachable. The host stays outside the namespace,
+            # so both ends run inside the sandbox.
+            loopPolicy = PolicyPath("loop.json", "loopback")
+            inner = os.popen("\"" + bin + "\" --sandbox-os=\"" + loopPolicy + "\" \"" + loopChild + "\" self " +
+                             str(port) + " 2>&1")
+            assert(inner.find("LOOP-SELF-OK") >= 0, "loopback mode must carry traffic on the loopback address: " + inner)
+            outer = os.popen("\"" + bin + "\" --sandbox-os=\"" + loopPolicy + "\" \"" + loopChild +
+                             "\" connect 203.0.113.1 9 2>&1")
+            assert(outer.find("CONNECT-DENIED") >= 0, "loopback mode must deny non-loopback connects: " + outer)
+        }
 
         if sys.platform == "darwin" {
             # Loopback mode: a sandboxed server binds 127.0.0.1 and answers,

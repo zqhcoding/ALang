@@ -23,6 +23,27 @@ if mode == "serve" {
         print("SERVE-FAIL " + type(e).name)
         sys.exit(1)
     }
+} else if mode == "self" {
+    # Both ends inside one sandbox: a listener on the loopback address
+    # answers a client in the same run, which proves the loopback interface
+    # of the sandbox's network namespace works.
+    port = int(sys.argv[2])
+    try {
+        listener = socket.tcpListen("127.0.0.1", port, manual=true)
+        conn = socket.tcpConnect("127.0.0.1", port, 10)
+        accepted = socket.tcpAccept(listener, 10)
+        socket.tcpSend(conn, "LOOP-SELF-PING")
+        reply = socket.tcpRecv(accepted, 10)
+        socket.tcpClose(conn)
+        socket.tcpClose(accepted)
+        if reply.find("LOOP-SELF-PING") >= 0 {
+            print("LOOP-SELF-OK")
+        } else {
+            print("LOOP-SELF-BAD " + reply)
+        }
+    } catch e {
+        print("LOOP-SELF-FAIL " + type(e).name)
+    }
 } else if mode == "connect" {
     host = sys.argv[2]
     port = int(sys.argv[3])

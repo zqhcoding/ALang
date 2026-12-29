@@ -20,7 +20,12 @@
 #include <linux/audit.h>
 #include <linux/filter.h>
 #include <linux/landlock.h>
+#include <linux/netlink.h>
+#include <linux/rtnetlink.h>
 #include <linux/seccomp.h>
+#include <net/if.h>
+#include <sched.h>
+#include <sys/mount.h>
 #include <sys/prctl.h>
 #include <sys/socket.h>
 #include <sys/syscall.h>
@@ -238,6 +243,158 @@ bool InstallNetDenySeccomp(std::string *error) {
 #endif
     if (error != nullptr) {
       *error = "the seccomp network restriction could not be installed";
+    }
+    return false;
+  }
+  return true;
+}
+
+// Writes one text line to a procfs file of this process.
+bool WriteProcSelf(const char *file, const std::string &text) {
+  const std::string path = std::string("/proc/self/") + file;
+  int fd = open(path.c_str(), O_WRONLY | O_CLOEXEC);
+  if (fd < 0) {
+    return false;
+  }
+  const ssize_t written = write(fd, text.data(), text.size());
+  close(fd);
+  return written == static_cast<ssize_t>(text.size());
+}
+
+// Brings the loopback interface of the current network namespace up. A
+// fresh namespace holds exactly one interface, lo, and it starts down; the
+// request travels over rtnetlink and needs CAP_NET_ADMIN in the namespace's
+// owning user namespace, which the process holds right after it created
+// both.
+bool BringLoopbackUp(std::string *error) {
+  const int fd = socket(AF_NETLINK, SOCK_RAW | SOCK_CLOEXEC, NETLINK_ROUTE);
+  if (fd < 0) {
+    if (error != nullptr) {
+      *error = "cannot open the netlink socket for the loopback interface";
+    }
+    return false;
+  }
+  struct {
+    nlmsghdr header;
+    ifinfomsg info;
+    char attrs[32];
+  } request{};
+  request.header.nlmsg_len = NLMSG_LENGTH(sizeof(ifinfomsg));
+  request.header.nlmsg_type = RTM_NEWLINK;
+  request.header.nlmsg_flags = NLM_F_REQUEST | NLM_F_ACK;
+  request.header.nlmsg_seq = 1;
+  request.info.ifi_family = AF_UNSPEC;
+  request.info.ifi_index = static_cast<int>(if_nametoindex("lo"));
+  request.info.ifi_flags = IFF_UP;
+  request.info.ifi_change = IFF_UP;
+  bool up = request.info.ifi_index != 0 &&
+            send(fd, &request, request.header.nlmsg_len, 0) == static_cast<ssize_t>(request.header.nlmsg_len);
+  if (up) {
+    // The kernel answers with NLMSG_ERROR, whose error field is 0 on success.
+    char buffer[4096];
+    for (;;) {
+      const ssize_t got = recv(fd, buffer, sizeof(buffer), 0);
+      if (got < 0) {
+        if (errno == EINTR) {
+          continue;
+        }
+        up = false;
+        break;
+      }
+      const auto *header = reinterpret_cast<const nlmsghdr *>(buffer);
+      if (header->nlmsg_type == NLMSG_ERROR) {
+        const auto *verdict = reinterpret_cast<const nlmsgerr *>(NLMSG_DATA(header));
+        up = verdict->error == 0;
+        break;
+      }
+      if ((header->nlmsg_flags & NLM_F_MULTI) == 0) {
+        break;
+      }
+    }
+  }
+  close(fd);
+  if (!up && error != nullptr) {
+    *error = "cannot bring the loopback interface of the network namespace up";
+  }
+  return up;
+}
+
+// Hides the display server sockets from the process: an empty tmpfs covers
+// the X11 socket directory and a non-socket file covers the Wayland socket,
+// both private to the mount namespace the process just entered, so the host
+// and every other process keep their view. Landlock does not mediate the
+// connect on a filesystem Unix socket, which makes the mount the only way to
+// keep a display-withheld program from the server.
+bool HideDisplaySockets(std::string *error) {
+  if (mount(nullptr, "/", nullptr, MS_REC | MS_PRIVATE, nullptr) != 0) {
+    if (error != nullptr) {
+      *error = "cannot make the mounts private for the display-withheld sandbox";
+    }
+    return false;
+  }
+  const char *displayEnv = getenv("DISPLAY");
+  if (displayEnv != nullptr && displayEnv[0] != '\0' && access("/tmp/.X11-unix", F_OK) == 0 &&
+      mount("tmpfs", "/tmp/.X11-unix", "tmpfs", MS_NOSUID | MS_NODEV, "mode=0755") != 0) {
+    if (error != nullptr) {
+      *error = std::string("cannot hide the X11 socket directory (") + strerror(errno) + ")";
+    }
+    return false;
+  }
+  const char *waylandEnv = getenv("WAYLAND_DISPLAY");
+  if (waylandEnv != nullptr && waylandEnv[0] != '\0') {
+    const char *xdgRuntime = getenv("XDG_RUNTIME_DIR");
+    const std::string runtimeDir = (xdgRuntime != nullptr && xdgRuntime[0] != '\0') ? xdgRuntime : "/run/user";
+    const std::string socketPath = runtimeDir + "/" + waylandEnv;
+    if (access(socketPath.c_str(), F_OK) == 0 &&
+        mount("/dev/null", socketPath.c_str(), nullptr, MS_BIND, nullptr) != 0) {
+      if (error != nullptr) {
+        *error = std::string("cannot hide the Wayland socket (") + strerror(errno) + ")";
+      }
+      return false;
+    }
+  }
+  return true;
+}
+
+// Moves the calling process into a user namespace plus the namespaces asked
+// for: a network namespace the user namespace owns, a mount namespace, or
+// both. The user namespace is what makes the others available without
+// privileges; the identity maps keep the process working on its own files
+// as before. Unix-domain sockets on the filesystem and the standard
+// descriptors are unaffected, so the verify control channel and the
+// permission broker keep working; loopback TCP and abstract Unix sockets do
+// not cross a network namespace boundary.
+bool EnterSandboxNamespaces(bool network, bool mounts, std::string *error) {
+  // The identity has to be read before the switch: inside the fresh
+  // namespace an unmapped process reports the overflow ids.
+  const uid_t uid = getuid();
+  const gid_t gid = getgid();
+  int flags = CLONE_NEWUSER;
+  if (network) {
+    flags |= CLONE_NEWNET;
+  }
+  if (mounts) {
+    flags |= CLONE_NEWNS;
+  }
+  if (unshare(flags) != 0) {
+    if (error != nullptr) {
+      *error = std::string("cannot create the sandbox namespaces (") + strerror(errno) +
+               "); unprivileged user namespaces must be allowed on this host";
+    }
+    return false;
+  }
+  // The group map needs the setgroups door closed first; a kernel without
+  // the file accepts the map directly.
+  if (!WriteProcSelf("setgroups", "deny") && access("/proc/self/setgroups", F_OK) == 0) {
+    if (error != nullptr) {
+      *error = "cannot close the setgroups door of the user namespace";
+    }
+    return false;
+  }
+  if (!WriteProcSelf("uid_map", "0 " + std::to_string(static_cast<long>(uid)) + " 1") ||
+      !WriteProcSelf("gid_map", "0 " + std::to_string(static_cast<long>(gid)) + " 1")) {
+    if (error != nullptr) {
+      *error = "cannot write the identity maps of the user namespace";
     }
     return false;
   }
@@ -496,19 +653,7 @@ bool ApplySandboxPolicy(const SandboxPolicy &policy, std::string *error) {
     }
     return false;
   }
-  if (policy.net == "loopback") {
-    // Landlock's network rules are TCP-port based and cannot scope a rule
-    // to the loopback addresses, so loopback-only networking is not
-    // expressible in this backend. Fail closed instead of silently widening
-    // the grant to every address.
-    if (error != nullptr) {
-      *error =
-        "Linux Landlock backend cannot scope TCP rules to the loopback "
-        "addresses; run the workload inside a network namespace instead";
-    }
-    return false;
-  }
-  if (policy.net != "none" && policy.net != "all") {
+  if (policy.net != "none" && policy.net != "all" && policy.net != "loopback") {
     if (error != nullptr) {
       *error = "sandbox policy: unsupported net mode '" + policy.net + "'";
     }
@@ -521,6 +666,39 @@ bool ApplySandboxPolicy(const SandboxPolicy &policy, std::string *error) {
     }
     return false;
   }
+  // Loopback-only networking is a network namespace that holds nothing but
+  // the loopback interface: every other address is unreachable by
+  // construction, where Landlock's TCP rules are port-based and cannot
+  // scope a rule to the loopback addresses.
+  // A withheld display hides the display server's sockets behind a mount
+  // namespace. The X server also listens on an abstract Unix socket, which
+  // kernels before ABI v6 cannot deny on their own; there a network
+  // namespace keeps it out of reach whenever the policy does not need the
+  // host network.
+  const char *displayEnv = getenv("DISPLAY");
+  const char *waylandEnv = getenv("WAYLAND_DISPLAY");
+  const bool hasX11 = displayEnv != nullptr && displayEnv[0] != '\0';
+  const bool hasWayland = waylandEnv != nullptr && waylandEnv[0] != '\0';
+  const bool hideDisplay = !policy.display && (hasX11 || hasWayland);
+  bool networkNamespace = policy.net == "loopback";
+  bool mountNamespace = false;
+  if (hideDisplay) {
+    mountNamespace = true;
+    if (abi < 6 && policy.net != "all") {
+      networkNamespace = true;
+    }
+  }
+  if (networkNamespace || mountNamespace) {
+    if (!EnterSandboxNamespaces(networkNamespace, mountNamespace, error)) {
+      return false;
+    }
+    if (networkNamespace && policy.net == "loopback" && !BringLoopbackUp(error)) {
+      return false;
+    }
+    if (mountNamespace && !HideDisplaySockets(error)) {
+      return false;
+    }
+  }
   // The libc headers can describe ruleset fields that the running kernel
   // does not know; the syscall rejects a size larger than the kernel's own
   // struct. Size the attribute down to what this kernel's ABI defines (the
@@ -532,6 +710,15 @@ bool ApplySandboxPolicy(const SandboxPolicy &policy, std::string *error) {
   if (abi >= 6) {
     attrSize += sizeof(uint64_t);
   }
+  // A withheld display also closes the abstract Unix socket scope on kernels
+  // that know it (ABI v6), which keeps the X server's abstract listener out
+  // of reach while the host network stays available.
+  struct landlock_ruleset_attr attr{};
+#ifdef LANDLOCK_SCOPE_ABSTRACT_UNIX_SOCKET
+  if (hideDisplay && abi >= 6) {
+    attr.scoped = LANDLOCK_SCOPE_ABSTRACT_UNIX_SOCKET;
+  }
+#endif
   // Access rights above ABI v1 (REFER: cross-directory rename/link) are only
   // known to kernels that advertise them; naming them otherwise fails the
   // ruleset creation, so the handled set is masked per ABI.
@@ -541,11 +728,12 @@ bool ApplySandboxPolicy(const SandboxPolicy &policy, std::string *error) {
   }
   // net=none: deny every non-Unix socket family through seccomp (covers UDP
   // and everything Landlock's TCP rules miss), and additionally handle the
-  // Landlock TCP rules on kernels that support them.
+  // Landlock TCP rules on kernels that support them. A network namespace
+  // from the display withholding already leaves no interface up, so the
+  // seccomp filter only adds the socket-family denial on top.
   if (policy.net == "none" && !InstallNetDenySeccomp(error)) {
     return false;
   }
-  struct landlock_ruleset_attr attr{};
   attr.handled_access_fs = LANDLOCK_ACCESS_FS_READ_FILE | LANDLOCK_ACCESS_FS_READ_DIR | LANDLOCK_ACCESS_FS_EXECUTE |
                            LANDLOCK_ACCESS_FS_WRITE_FILE | LANDLOCK_ACCESS_FS_MAKE_DIR | LANDLOCK_ACCESS_FS_MAKE_REG |
                            LANDLOCK_ACCESS_FS_REMOVE_FILE | LANDLOCK_ACCESS_FS_REMOVE_DIR | referAccess;
@@ -594,16 +782,31 @@ bool ApplySandboxPolicy(const SandboxPolicy &policy, std::string *error) {
       return false;
     }
   }
+  // Terminal infrastructure: a terminal program the host runs in a pty
+  // enters raw mode through tcsetattr on the inherited tty descriptor, and
+  // a sandboxed process may allocate its own pty (terminal panels). The pty
+  // master device and the slave directory need read-write access in every
+  // policy; without the write right the ptmx open fails and a pty cannot be
+  // allocated inside the sandbox.
+  // The device node is a file: Landlock rejects rights that only apply to
+  // directories or executables on it, so the node gets read and write only.
+  const uint64_t rwFile = LANDLOCK_ACCESS_FS_READ_FILE | LANDLOCK_ACCESS_FS_WRITE_FILE;
+  for (const char *ptyPath : {"/dev/pts", "/dev/ptmx"}) {
+    const bool isDirectory = strcmp(ptyPath, "/dev/pts") == 0;
+    if (access(ptyPath, F_OK) == 0 && !addRule(ptyPath, isDirectory ? rw : rwFile)) {
+      close(ruleset);
+      if (error != nullptr) {
+        *error = std::string("Landlock rule failed for the pty device path '") + ptyPath + "'";
+      }
+      return false;
+    }
+  }
   if (policy.display) {
     // The display grant adds the display server's socket directory to the
     // readable set (X11 or Wayland, whichever the environment configures).
     // Without a configured display server the grant has no target and the
     // policy fails closed instead of granting nothing silently.
-    const char *displayEnv = getenv("DISPLAY");
-    const char *waylandEnv = getenv("WAYLAND_DISPLAY");
     const char *xdgRuntime = getenv("XDG_RUNTIME_DIR");
-    const bool hasX11 = displayEnv != nullptr && displayEnv[0] != '\0';
-    const bool hasWayland = waylandEnv != nullptr && waylandEnv[0] != '\0';
     if (!hasX11 && !hasWayland) {
       close(ruleset);
       if (error != nullptr) {
