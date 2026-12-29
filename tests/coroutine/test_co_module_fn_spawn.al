@@ -7,7 +7,10 @@
 # design, so collectibility is not assertable via weakref here (the
 # instance-receiver form's collectibility is pinned by
 # test_co_quota_family.al). This guard pins results, concurrency and a
-# volume loop over the form.
+# volume loop over the form. The helper's counter is an atomic cell: the
+# concurrent-spawn section schedules several Bump bodies at once, and a
+# plain array-cell read-modify-write lost increments when the stress
+# round interleaved two bodies between the read and the write.
 import co_spawn_helper as H
 
 # ---- 1. Results are correct across the spawn loop -------------------------
@@ -21,7 +24,7 @@ while i < 40 {
     }
     i = i + 1
 }
-assert(H.spawnCount[0] == 40, %"every spawn must have run, got: {H.spawnCount[0]}")
+assert(H.spawnCount.get() == 40, %"every spawn must have run, got: {H.spawnCount.get()}")
 
 # ---- 2. Concurrent source-module spawns -----------------------------------
 handles = []
@@ -40,7 +43,7 @@ while i < 4 {
     }
     i = i + 1
 }
-assert(H.spawnCount[0] == 44, %"the concurrent spawns must also have run, got: {H.spawnCount[0]}")
+assert(H.spawnCount.get() == 44, %"the concurrent spawns must also have run, got: {H.spawnCount.get()}")
 
 # ---- 3. Volume loop: the form stays healthy under repeated spawns ---------
 i = 0
@@ -53,6 +56,6 @@ while i < 200 {
     }
     i = i + 1
 }
-assert(H.spawnCount[0] == 244, %"the volume loop must have run every spawn, got: {H.spawnCount[0]}")
+assert(H.spawnCount.get() == 244, %"the volume loop must have run every spawn, got: {H.spawnCount.get()}")
 
 <: "PASS: co on a source-module function spawns, runs concurrently and sustains volume"
