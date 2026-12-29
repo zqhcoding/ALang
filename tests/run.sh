@@ -1028,8 +1028,8 @@ run_test_round() {
                 continue
             fi
             # sandbox_display drives the macOS Seatbelt display grant with an
-            # AppKit/CoreGraphics probe; the framework flags cannot link
-            # anywhere else.
+            # AppKit probe loaded at run time; the Objective-C runtime link
+            # cannot resolve anywhere else.
             if [ "$OS_TYPE" != "macos" ] && [ "$ut_name" = "sandbox_display" ]; then
                 echo "    SKIP (macOS-only): $ut_name"
                 continue

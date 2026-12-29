@@ -1,3 +1,3 @@
-# macOS frameworks for the sandbox display probe (AppKit is not linked
-# directly; CoreGraphics reports the active display count).
--framework CoreGraphics
+# macOS runtime pieces for the sandbox display probe: AppKit loads at run
+# time through dlopen, the Objective-C runtime resolves the classes.
+-lobjc

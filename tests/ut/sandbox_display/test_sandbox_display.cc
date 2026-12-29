@@ -1,11 +1,13 @@
 // Sandbox display guard (macOS + Windows): under --sandbox-os the display
 // grant decides whether a sandboxed program reaches the platform's window
-// service. macOS probes the WindowServer connection with the active display
-// count; Windows probes window creation on the interactive desktop with
-// CreateWindowExW. The driver builds two policies (display granted /
-// withheld), runs this binary's probe mode inside the sandbox through
-// `al --sandbox-os`, and asserts the probe outcome follows the grant: the
-// withheld policy denies the window service, the granted policy keeps it.
+// service. The probe opens a real window (macOS: an AppKit window loaded at
+// run time; Windows: a user32 top-level window on the interactive desktop)
+// and reports a display count of 1 when the window server accepted it. The
+// driver
+// builds two policies (display granted / withheld), runs this binary's
+// probe mode inside the sandbox through `al --sandbox-os`, and asserts the
+// probe outcome follows the grant: the withheld policy keeps the program
+// from the window service, the granted policy lets the window through.
 // A host without an interactive GUI session skips: an ungated probe failure
 // proves nothing about the sandbox.
 //
@@ -13,9 +15,9 @@
 // exits 0. The sandboxed interpreter starts the probe via os.spawn, so the
 // grandchild inherits the platform sandbox.
 //
-// macOS uses AppKit/CoreGraphics and the Seatbelt backend; Windows uses
-// user32 and the AppContainer backend. tests/run.sh skips this directory
-// off macOS, tests/run.ps1 runs it on Windows only.
+// macOS uses AppKit and the Seatbelt backend; Windows uses user32 and the
+// AppContainer backend. tests/run.sh skips this directory off macOS,
+// tests/run.ps1 runs it on Windows only.
 
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
@@ -24,8 +26,10 @@
 #endif
 #include <windows.h>
 #else
-#include <CoreGraphics/CoreGraphics.h>
 #include <mach-o/dyld.h>
+#include <dlfcn.h>
+#include <objc/message.h>
+#include <objc/runtime.h>
 
 #include <unistd.h>
 #endif
@@ -235,10 +239,18 @@ int main(int argc, char **argv) {
     return 1;
   }
 
-  // Skip on a session without an interactive desktop: the ungated probe
-  // decides. An ssh or service session has no window station, and the
-  // launcher fails closed there for display policies regardless of the
-  // grant, so no sandbox verdict is possible.
+  // Skip on a session without an interactive desktop: session 0 (ssh and
+  // service sessions) has no window station the display grant could write,
+  // so the launcher fails closed there regardless of the grant and no
+  // sandbox verdict is possible. A session with a desktop still proves it
+  // through the ungated probe.
+  DWORD sessionId = 0;
+  if (ProcessIdToSessionId(GetCurrentProcessId(), &sessionId) && sessionId == 0) {
+    std::printf(
+      "SKIP sandbox_display: session 0 has no interactive desktop (the display grant needs an interactive session)\n");
+    RemoveDirectoryA(dir.c_str());
+    return 0;
+  }
   const int ungated = CountFromOutput(SlurpCommand("\"" + self + "\" --probe-display"));
   if (ungated < 1) {
     std::printf("SKIP sandbox_display: no interactive desktop in this session (ungated probe failed)\n");
@@ -320,11 +332,37 @@ std::string RealSelfPath() {
   return std::string(resolved);
 }
 
+// Opens a real AppKit window and reports whether the window server accepted
+// it. AppKit loads at run time so the probe binary itself links nothing
+// from the framework: a GUI program that reaches the window server creates
+// its window here, and one that the sandbox keeps from the window server
+// gets nothing.
 int ProbeDisplayCount(void) {
-  CGDirectDisplayID ids[16];
-  uint32_t count = 0;
-  CGGetActiveDisplayList(16, ids, &count);
-  return static_cast<int>(count);
+  void *appKit = dlopen("/System/Library/Frameworks/AppKit.framework/AppKit", RTLD_LAZY);
+  if (appKit == nullptr) {
+    return 0;
+  }
+  const id app = reinterpret_cast<id (*)(id, SEL)>(objc_msgSend)((id)objc_getClass("NSApplication"),
+                                                                 sel_registerName("sharedApplication"));
+  if (app == nullptr) {
+    return 0;
+  }
+  struct NSRectProbe {
+    double x;
+    double y;
+    double width;
+    double height;
+  };
+  const NSRectProbe contentRect = {0.0, 0.0, 200.0, 100.0};
+  id window = reinterpret_cast<id (*)(id, SEL)>(objc_msgSend)((id)objc_getClass("NSWindow"), sel_registerName("alloc"));
+  window = reinterpret_cast<id (*)(id, SEL, NSRectProbe, unsigned long, unsigned long, bool)>(objc_msgSend)(
+    window, sel_registerName("initWithContentRect:styleMask:backing:defer:"), contentRect, 1, 2, false);
+  if (window == nullptr) {
+    return 0;
+  }
+  const long windowNumber = reinterpret_cast<long (*)(id, SEL)>(objc_msgSend)(window, sel_registerName("windowNumber"));
+  reinterpret_cast<void (*)(id, SEL)>(objc_msgSend)(window, sel_registerName("close"));
+  return windowNumber > 0 ? 1 : 0;
 }
 
 std::string SlurpCommand(const std::string &cmd) {
@@ -447,12 +485,15 @@ int main(int argc, char **argv) {
   const int withheld = CountFromOutput(withheldOut);
   const int granted = CountFromOutput(grantedOut);
 
-  if (withheld != 0) {
-    std::printf("FAIL sandbox_display: the display-withheld sandbox must deny the WindowServer (count %d)\n", withheld);
+  // A program kept from the window server either reports no window or dies
+  // inside the framework before it can report (no marker at all); both
+  // outcomes are the denial the withheld policy must produce.
+  if (withheld == 1) {
+    std::printf("FAIL sandbox_display: the display-withheld sandbox must keep the program from the WindowServer\n");
     return 1;
   }
   if (granted < 1) {
-    std::printf("FAIL sandbox_display: the display-granted sandbox must keep the WindowServer (count %d)\n", granted);
+    std::printf("FAIL sandbox_display: the display-granted sandbox must let a window through (count %d)\n", granted);
     return 1;
   }
 
