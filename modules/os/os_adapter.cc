@@ -78,15 +78,19 @@ static LangSlot NewFn(LangModuleApi *api, LangNativeFunc func, void *data, int a
 static std::string OsProcJsonArray(const std::vector<std::string> &items);
 static std::string OsProcJsonEscape(const std::string &s);
 static void OsProcEmit(LangModuleApi *api, const char *type, const std::string &details);
-static void OsShellEmitSpawn(LangModuleApi *api, const std::string &cmd, const char *source) {
+#ifndef _WIN32
+static std::vector<std::string> OsProcBuildEnvStrings(const ProcessLaunchOptions &opts, LangModuleApi *api);
+#endif
+static void OsShellEmitSpawn(LangModuleApi *api, const std::string &cmd, const char *source, long pid) {
   const char *shell =
 #ifdef _WIN32
     "cmd.exe";
 #else
     "/bin/sh";
 #endif
-  std::string details = "{\"exe\":\"" + OsProcJsonEscape(shell) + "\",\"argv\":" + OsProcJsonArray({shell, "-c", cmd}) +
-                        ",\"source\":\"" + std::string(source) + "\"}";
+  std::string details = "{\"pid\":" + std::to_string(pid) + ",\"exe\":\"" + OsProcJsonEscape(shell) +
+                        "\",\"argv\":" + OsProcJsonArray({shell, "-c", cmd}) + ",\"source\":\"" + std::string(source) +
+                        "\"}";
   OsProcEmit(api, "process_spawn", details);
 }
 static void OsShellEmitExit(LangModuleApi *api, long code, const char *source) {
@@ -117,10 +121,18 @@ static long OsShellExitCode(int status) {
 static LangSlot MkStr(LangModuleApi *api, const char *s) { return api->MakeString(api, s, std::strlen(s)); }
 // Park release callback (LangParkOpts::cleanup). VM shutdown invokes this
 // for HeapFrames abandoned in CORO_WAITING state, freeing the OsAsyncContext
-// that would otherwise leak at process exit.
+// that would otherwise leak at process exit. The console guard of an
+// abandoned shell command goes with it; the command record stays with the
+// background thread that is still waiting on the command.
+static void OsConsoleGuardRelease(void *guard);
 void OsCoroContextCleanup(LangModuleApi *api, const LangParkInfo *info) {
   (void)api;
-  OsAsyncContextFree(static_cast<OsAsyncContext *>(info->ctx));
+  OsAsyncContext *ctx = static_cast<OsAsyncContext *>(info->ctx);
+  if (ctx != nullptr && ctx->consoleGuard != nullptr) {
+    OsConsoleGuardRelease(ctx->consoleGuard);
+    ctx->consoleGuard = nullptr;
+  }
+  OsAsyncContextFree(ctx);
 }
 using OsParkReleaseFn = void (*)(LangModuleApi *api, const LangParkInfo *info);
 // Park (cleanup-only release): yields the coroutine; the native
@@ -163,20 +175,31 @@ static std::mutex g_emptyEnvMutex;
 static std::set<std::string> g_emptyEnvNames;
 class ConsoleModeGuard {
  public:
-  ConsoleModeGuard() : lock_(g_spawnConsoleMutex) {
-    HANDLE h = GetStdHandle(STD_INPUT_HANDLE);
-    DWORD mode = 0;
-    if (h == INVALID_HANDLE_VALUE || !GetConsoleMode(h, &mode)) {
-      // Piped/redirected stdin: the real console (if any) is reachable via
-      // CONIN$. Detached processes / services have no console - skip.
-      h = CreateFileW(L"CONIN$", GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
-                      OPEN_EXISTING, 0, nullptr);
-      opened_ = h != INVALID_HANDLE_VALUE;
-    }
-    if (h != INVALID_HANDLE_VALUE && GetConsoleMode(h, &mode)) {
-      handle_ = h;
-      saved_ = mode;
-      armed_ = true;
+  ConsoleModeGuard() {
+    {
+      // The first live child saves the console's mode; the last one to end
+      // restores it. The lock is taken for the bookkeeping only, never held
+      // across the child's lifetime: the guard is created by the thread that
+      // starts the child and destroyed by the thread that collects it.
+      std::lock_guard<std::mutex> lock(g_spawnConsoleMutex);
+      if (activeGuards_++ == 0) {
+        HANDLE h = GetStdHandle(STD_INPUT_HANDLE);
+        DWORD mode = 0;
+        if (h == INVALID_HANDLE_VALUE || !GetConsoleMode(h, &mode)) {
+          // Piped/redirected stdin: the real console (if any) is reachable via
+          // CONIN$. Detached processes / services have no console - skip.
+          h = CreateFileW(L"CONIN$", GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
+                          OPEN_EXISTING, 0, nullptr);
+          openedHandle_ = h != INVALID_HANDLE_VALUE;
+        }
+        if (h != INVALID_HANDLE_VALUE) {
+          savedHandle_ = h;
+        }
+        if (h != INVALID_HANDLE_VALUE && GetConsoleMode(h, &mode)) {
+          savedMode_ = mode;
+          armed_ = true;
+        }
+      }
     }
     // Set console output code page to UTF-8 so popen captures UTF-8 output
     // from child processes (cmd.exe /c echo with non-ASCII chars).
@@ -184,11 +207,18 @@ class ConsoleModeGuard {
     SetConsoleOutputCP(CP_UTF8);
   }
   ~ConsoleModeGuard() {
-    if (armed_) {
-      SetConsoleMode(handle_, saved_);
-    }
-    if (opened_) {
-      CloseHandle(handle_);
+    {
+      std::lock_guard<std::mutex> lock(g_spawnConsoleMutex);
+      if (--activeGuards_ == 0) {
+        if (armed_) {
+          SetConsoleMode(savedHandle_, savedMode_);
+        }
+        if (openedHandle_) {
+          CloseHandle(savedHandle_);
+        }
+        armed_ = false;
+        openedHandle_ = false;
+      }
     }
     if (savedOutputCp_ != 0) {
       SetConsoleOutputCP(savedOutputCp_);
@@ -198,13 +228,26 @@ class ConsoleModeGuard {
   ConsoleModeGuard &operator=(const ConsoleModeGuard &) = delete;
 
  private:
-  std::lock_guard<std::mutex> lock_;  // declared first => destroyed last (unlock after restore)
-  HANDLE handle_ = INVALID_HANDLE_VALUE;
-  DWORD saved_ = 0;
-  bool armed_ = false;
-  bool opened_ = false;
+  static int activeGuards_;
+  static HANDLE savedHandle_;
+  static DWORD savedMode_;
+  static bool armed_;
+  static bool openedHandle_;
   UINT savedOutputCp_ = 0;
 };
+int ConsoleModeGuard::activeGuards_ = 0;
+HANDLE ConsoleModeGuard::savedHandle_ = INVALID_HANDLE_VALUE;
+DWORD ConsoleModeGuard::savedMode_ = 0;
+bool ConsoleModeGuard::armed_ = false;
+bool ConsoleModeGuard::openedHandle_ = false;
+// Heap form for a shell command that outlives the native call (the
+// coroutine form): created by the thread that starts the command, released
+// by the thread that collects it.
+static void *OsConsoleGuardAcquire() { return new ConsoleModeGuard(); }
+static void OsConsoleGuardRelease(void *guard) { delete static_cast<ConsoleModeGuard *>(guard); }
+#else
+static void *OsConsoleGuardAcquire() { return nullptr; }
+static void OsConsoleGuardRelease(void *guard) { (void)guard; }
 #endif
 // Validate popen mode: only "r"/"w". Pipes are byte channels and
 // POSIX popen(3) itself rejects any other mode string (CPython's os.popen
@@ -216,35 +259,427 @@ static bool IsValidPopenMode(const char *mode) {
   }
   return strcmp(mode, "r") == 0 || strcmp(mode, "w") == 0;
 }
+// ---------- managed shell commands ----------
+// A shell command (os.system / os.popen / os.popenBytes) is a managed child
+// like the children of the other process creators: it is registered with
+// the run so a hard termination reclaims it, and a governed run hands it
+// only the host variables the run may read. In a governed run the command
+// leads its own process group or job object and the whole command tree ends
+// with the command; an ungoverned run keeps the command in the caller's
+// process group, where an interactive command keeps the terminal's
+// foreground status.
+struct OsShellChild {
+  long pid{0};
+  bool governed{false};
+  char mode{'n'};
 #ifdef _WIN32
-// cmd.exe /c strips the first and last quote characters of its argument
-// unless the exact-two-quotes preservation rule applies, so a command that
-// starts with a quoted executable path loses its outer quotes and cmd
-// reports the mangled tail as unrecognized. Wrapping the whole command in
-// one extra pair of quotes makes cmd strip the ADDED pair and hand the
-// original string to CreateProcess verbatim. Idempotent for an already
-// double-quoted command; commands without a leading quote are unchanged.
-static std::wstring PopenCmdForCmd(std::wstring cmd) {
-  if (cmd.size() >= 2 && cmd[0] == L'"' && cmd[1] == L'"') {
-    return cmd;
+  HANDLE process{nullptr};
+  HANDLE job{nullptr};
+  FILE *stream{nullptr};
+#else
+  pid_t pidNative{0};
+  int streamFd{-1};
+#endif
+};
+// Frees a finished shell command record (the resume path of the coroutine
+// form); the platform wait has already closed every handle it owns.
+static void OsShellChildFree(void *child) { delete static_cast<OsShellChild *>(child); }
+#ifndef _WIN32
+// Starts `cmd` through /bin/sh -c. mode 'n' leaves the standard descriptors
+// alone (os.system), 'r' feeds the command's stdout into a pipe the parent
+// reads, 'w' feeds a pipe the parent writes into the command's stdin.
+// Returns false with errno in *err when the command could not start.
+static bool OsShellSpawn(const char *cmd, char mode, LangModuleApi *api, OsShellChild *child, int *err) {
+  const LangPolicyApi *vmApi = api->policy;
+  const bool governed = vmApi != nullptr && vmApi->IsGovernedRun != nullptr && vmApi->IsGovernedRun(api) != 0;
+  ProcessLaunchOptions opts;
+  std::vector<std::string> envStrings = OsProcBuildEnvStrings(opts, api);
+  std::vector<char *> envp;
+  envp.reserve(envStrings.size() + 1);
+  for (std::string &entry : envStrings) {
+    envp.push_back(const_cast<char *>(entry.c_str()));
   }
-  if (!cmd.empty() && cmd[0] == L'"') {
-    return L"\"" + cmd + L"\"";
+  envp.push_back(nullptr);
+  std::vector<char *> shellArgv = {const_cast<char *>("/bin/sh"), const_cast<char *>("-c"), const_cast<char *>(cmd),
+                                   nullptr};
+  int fds[2] = {-1, -1};
+  if (mode != 'n' && pipe(fds) != 0) {
+    *err = errno;
+    return false;
   }
-  return cmd;
+  if (fds[0] >= 0) {
+    // dup2 in the child clears the flag on the duplicated descriptor, so the
+    // wiring survives exec while no later child inherits the parent's ends.
+    fcntl(fds[0], F_SETFD, FD_CLOEXEC);
+    fcntl(fds[1], F_SETFD, FD_CLOEXEC);
+  }
+  const rlim_t childFsLimit = ChildFsSizeLimit(api);
+  const pid_t pid = fork();
+  if (pid < 0) {
+    *err = errno;
+    if (fds[0] >= 0) {
+      close(fds[0]);
+      close(fds[1]);
+    }
+    return false;
+  }
+  if (pid == 0) {
+    if (governed) {
+      setpgid(0, 0);
+    }
+    if (mode == 'r') {
+      dup2(fds[1], 1);
+    } else if (mode == 'w') {
+      dup2(fds[0], 0);
+    }
+    if (fds[0] >= 0) {
+      close(fds[0]);
+      close(fds[1]);
+    }
+    if (!ApplyChildFsSizeLimit(childFsLimit)) {
+      _exit(126);
+    }
+    execve("/bin/sh", shellArgv.data(), envp.data());
+    _exit(127);
+  }
+  if (governed) {
+    setpgid(pid, pid);
+  }
+  child->pidNative = pid;
+  child->pid = static_cast<long>(pid);
+  child->governed = governed;
+  child->mode = mode;
+  if (mode == 'r') {
+    close(fds[1]);
+    child->streamFd = fds[0];
+  } else if (mode == 'w') {
+    close(fds[0]);
+    child->streamFd = fds[1];
+  }
+  if (vmApi != nullptr && vmApi->RegisterManagedProcess != nullptr) {
+    vmApi->RegisterManagedProcess(api, child->pid, governed ? child->pid : 0);
+  }
+  return true;
 }
-// Narrow twin of PopenCmdForCmd for system(): the CRT runs the command via
-// `cmd /c`, whose leading/trailing quote stripping mangles a command that
-// starts with a quoted path the same way. Quote insertion is pure ASCII, so
-// the UTF-8 bytes stay untouched.
-static std::string SystemCmdForCmd(std::string cmd) {
-  if (cmd.size() >= 2 && cmd[0] == '"' && cmd[1] == '"') {
-    return cmd;
+
+// Drains `streamFd` (the 'r' mode pipe) to end-of-file into `output`.
+static void OsShellDrain(int streamFd, std::string *output) {
+  char buf[4096];
+  for (;;) {
+    const ssize_t n = read(streamFd, buf, sizeof(buf));
+    if (n < 0) {
+      if (errno == EINTR) {
+        continue;
+      }
+      break;
+    }
+    if (n == 0) {
+      break;
+    }
+    output->append(buf, static_cast<size_t>(n));
   }
-  if (!cmd.empty() && cmd[0] == '"') {
-    return "\"" + cmd + "\"";
+}
+
+// Collects the 'r' mode output of a started command before the wait.
+static void OsShellDrainOutput(OsShellChild *child, std::string *output) {
+  if (child->mode == 'r' && child->streamFd >= 0) {
+    OsShellDrain(child->streamFd, output);
   }
-  return cmd;
+}
+
+// Waits for the command, ends what is left of a governed command's tree and
+// releases the registration. Returns the wait status, or -1 when the status
+// cannot be collected.
+static int OsShellWait(OsShellChild *child, LangModuleApi *api) {
+  if (child->streamFd >= 0) {
+    close(child->streamFd);
+    child->streamFd = -1;
+  }
+  if (child->governed && child->pidNative > 0) {
+    // WNOWAIT reports the shell's exit without reaping it, so its pid stays
+    // allocated and the group kill cannot reach an unrelated process that
+    // received the same number.
+    siginfo_t info;
+    memset(&info, 0, sizeof(info));
+    for (;;) {
+      if (waitid(P_PID, child->pidNative, &info, WEXITED | WNOWAIT) == 0) {
+        break;
+      }
+      if (errno != EINTR) {
+        break;
+      }
+    }
+    kill(static_cast<pid_t>(-child->pidNative), SIGKILL);
+  }
+  int status = 0;
+  for (;;) {
+    const pid_t r = waitpid(child->pidNative, &status, 0);
+    if (r == static_cast<pid_t>(child->pidNative)) {
+      break;
+    }
+    if (r < 0 && errno == EINTR) {
+      continue;
+    }
+    status = -1;
+    break;
+  }
+  const LangPolicyApi *vmApi = api != nullptr ? api->policy : nullptr;
+  if (vmApi != nullptr && vmApi->UnregisterManagedProcess != nullptr) {
+    vmApi->UnregisterManagedProcess(api, child->pid);
+  }
+  return status;
+}
+#else
+static std::string OsWinProcWideToUtf8(const std::wstring &w);
+static HANDLE OsWinCreateKillOnCloseJob(HANDLE process);
+
+// Builds the child's environment block from the inherited variables (the
+// governed-run verdict decides each one), the explicit map and the
+// inherited policy channel. *rebuilt tells whether the block differs from
+// the parent environment; an unchanged child may inherit it directly.
+static std::vector<wchar_t> OsWinBuildChildEnv(const ProcessLaunchOptions &opts, LangModuleApi *api, bool *rebuilt) {
+  const std::function<bool(const std::string &)> inheritFilter = MakeEnvInheritFilter(api);
+  std::vector<std::wstring> envEntries;
+  bool filtered = false;
+  if (!opts.clearEnv) {
+    LPWCH block = GetEnvironmentStringsW();
+    if (block != nullptr) {
+      for (const wchar_t *p = block; *p != L'\0'; p += wcslen(p) + 1) {
+        std::wstring entry(p);
+        if (!entry.empty() && entry[0] == L'=') {
+          continue;
+        }
+        size_t eq = entry.find(L'=');
+        std::string name = OsWinProcWideToUtf8(eq == std::wstring::npos ? entry : entry.substr(0, eq));
+        bool overridden = false;
+        for (const auto &kv : opts.env) {
+          if (kv.first == name) {
+            overridden = true;
+            break;
+          }
+        }
+        if (!overridden && (!inheritFilter || inheritFilter(name))) {
+          envEntries.push_back(entry);
+        } else if (!overridden) {
+          filtered = true;
+        }
+      }
+      FreeEnvironmentStringsW(block);
+    }
+  }
+  for (const auto &kv : opts.env) {
+    envEntries.push_back(U8ToWide((kv.first + "=" + kv.second).c_str()));
+  }
+  // The inherited policy channel survives an explicit environment block.
+  {
+    const char *inherited = std::getenv(kInheritedPolicyEnvName);
+    if (inherited != nullptr && inherited[0] != '\0') {
+      const std::wstring prefix = U8ToWide((std::string(kInheritedPolicyEnvName) + "=").c_str());
+      const std::wstring entry = U8ToWide((std::string(kInheritedPolicyEnvName) + "=" + inherited).c_str());
+      bool present = false;
+      for (std::wstring &envEntry : envEntries) {
+        if (envEntry.compare(0, prefix.size(), prefix) == 0) {
+          envEntry = entry;
+          present = true;
+        }
+      }
+      if (!present) {
+        envEntries.push_back(entry);
+      }
+    }
+  }
+  *rebuilt = opts.clearEnv || !opts.env.empty() || filtered;
+  std::vector<wchar_t> envBlock;
+  std::sort(envEntries.begin(), envEntries.end());
+  for (const auto &entry : envEntries) {
+    envBlock.insert(envBlock.end(), entry.begin(), entry.end());
+    envBlock.push_back(L'\0');
+  }
+  if (envBlock.empty()) {
+    envBlock.push_back(L'\0');
+  }
+  envBlock.push_back(L'\0');
+  return envBlock;
+}
+
+// cmd /s /c "<command>": with /s the shell strips exactly the first and the
+// last quote of the text that follows /c, so the command arrives verbatim
+// whatever quotes it contains itself.
+static std::wstring OsWinShellCommandLine(const std::string &cmd) {
+  wchar_t comspec[MAX_PATH + 1];
+  const DWORD n = GetEnvironmentVariableW(L"ComSpec", comspec, MAX_PATH + 1);
+  const std::wstring shell = (n > 0 && n <= MAX_PATH) ? std::wstring(comspec, n) : L"cmd.exe";
+  return L"\"" + shell + L"\" /s /c \"" + U8ToWide(cmd.c_str()) + L"\"";
+}
+
+// Starts `cmd` through cmd.exe on the Windows spawn path of os.system /
+// os.popen / os.popenBytes. mode 'n' keeps the standard descriptors, 'r'
+// feeds the command's stdout into a pipe the parent reads, 'w' feeds a pipe
+// the parent writes into the command's stdin. The command tree runs in a
+// kill-on-close job object. Returns false with the Win32 error in *err.
+static bool OsShellSpawn(const std::string &cmd, char mode, LangModuleApi *api, OsShellChild *child, int *err) {
+  SECURITY_ATTRIBUTES inheritable{};
+  inheritable.nLength = sizeof(inheritable);
+  inheritable.bInheritHandle = TRUE;
+  HANDLE pipeRead = nullptr;
+  HANDLE pipeWrite = nullptr;
+  if (mode != 'n' && !CreatePipe(&pipeRead, &pipeWrite, &inheritable, 0)) {
+    *err = static_cast<int>(GetLastError());
+    return false;
+  }
+  // The parent's pipe end stays private; the command inherits the other end.
+  HANDLE parentEnd = mode == 'r' ? pipeRead : (mode == 'w' ? pipeWrite : nullptr);
+  HANDLE childEnd = mode == 'r' ? pipeWrite : (mode == 'w' ? pipeRead : nullptr);
+  if (parentEnd != nullptr) {
+    SetHandleInformation(parentEnd, HANDLE_FLAG_INHERIT, 0);
+  }
+  // The kept standard handles need inheritable copies for the command.
+  HANDLE keptStdIn = nullptr;
+  HANDLE keptStdOut = nullptr;
+  HANDLE keptStdErr = nullptr;
+  auto duplicateInheritable = [](HANDLE source, HANDLE *target) {
+    if (source == nullptr || source == INVALID_HANDLE_VALUE) {
+      return;
+    }
+    HANDLE copy = nullptr;
+    if (DuplicateHandle(GetCurrentProcess(), source, GetCurrentProcess(), &copy, 0, TRUE, DUPLICATE_SAME_ACCESS)) {
+      *target = copy;
+    }
+  };
+  duplicateInheritable(GetStdHandle(STD_INPUT_HANDLE), &keptStdIn);
+  duplicateInheritable(GetStdHandle(STD_OUTPUT_HANDLE), &keptStdOut);
+  duplicateInheritable(GetStdHandle(STD_ERROR_HANDLE), &keptStdErr);
+  auto closeSetup = [&]() {
+    if (childEnd != nullptr) {
+      CloseHandle(childEnd);
+    }
+    if (keptStdIn != nullptr) {
+      CloseHandle(keptStdIn);
+    }
+    if (keptStdOut != nullptr) {
+      CloseHandle(keptStdOut);
+    }
+    if (keptStdErr != nullptr) {
+      CloseHandle(keptStdErr);
+    }
+  };
+  ProcessLaunchOptions opts;
+  bool envRebuilt = false;
+  std::vector<wchar_t> envBlock = OsWinBuildChildEnv(opts, api, &envRebuilt);
+  std::wstring commandLine = OsWinShellCommandLine(cmd);
+  STARTUPINFOW si{};
+  si.cb = sizeof(si);
+  si.dwFlags = STARTF_USESTDHANDLES;
+  si.hStdInput = mode == 'w' ? childEnd : keptStdIn;
+  si.hStdOutput = mode == 'r' ? childEnd : keptStdOut;
+  si.hStdError = keptStdErr;
+  PROCESS_INFORMATION pi{};
+  if (!CreateProcessW(nullptr, commandLine.data(), nullptr, nullptr, TRUE,
+                      CREATE_SUSPENDED | CREATE_UNICODE_ENVIRONMENT, envRebuilt ? envBlock.data() : nullptr, nullptr,
+                      &si, &pi)) {
+    *err = static_cast<int>(GetLastError());
+    if (parentEnd != nullptr) {
+      CloseHandle(parentEnd);
+    }
+    closeSetup();
+    return false;
+  }
+  HANDLE job = OsWinCreateKillOnCloseJob(pi.hProcess);
+  ResumeThread(pi.hThread);
+  CloseHandle(pi.hThread);
+  child->pid = static_cast<long>(pi.dwProcessId);
+  child->process = pi.hProcess;
+  child->job = job;
+  child->mode = mode;
+  const LangPolicyApi *vmApi = api->policy;
+  child->governed = vmApi != nullptr && vmApi->IsGovernedRun != nullptr && vmApi->IsGovernedRun(api) != 0;
+  closeSetup();
+  if (parentEnd != nullptr) {
+    const int fd = _open_osfhandle(reinterpret_cast<intptr_t>(parentEnd), 0);
+    if (fd < 0) {
+      CloseHandle(parentEnd);
+    } else {
+      child->stream = _fdopen(fd, mode == 'r' ? "r" : "w");
+      if (child->stream == nullptr) {
+        _close(fd);
+      }
+    }
+  }
+  if (vmApi != nullptr && vmApi->RegisterManagedProcess != nullptr) {
+    vmApi->RegisterManagedProcess(api, child->pid, 0);
+  }
+  return true;
+}
+
+// Collects the 'r' mode output of a started command before the wait.
+static void OsShellDrainOutput(OsShellChild *child, std::string *output) {
+  if (child->mode != 'r' || child->stream == nullptr) {
+    return;
+  }
+  char buf[4096];
+  size_t nread;
+  while ((nread = std::fread(buf, 1, sizeof(buf), child->stream)) > 0) {
+    output->append(buf, nread);
+  }
+}
+
+// cmd.exe writes ANSI-encoded bytes when a command ignores the UTF-8
+// console code page; output that is not valid UTF-8 is read as the system
+// ANSI code page instead.
+static void OsWinOutputToUtf8(std::string *output) {
+  if (lang::common::IsValidUtf8(output->data(), output->size())) {
+    return;
+  }
+  const int wlen = MultiByteToWideChar(CP_ACP, 0, output->data(), static_cast<int>(output->size()), nullptr, 0);
+  if (wlen <= 0) {
+    return;
+  }
+  std::wstring wbuf(static_cast<size_t>(wlen), L'\0');
+  MultiByteToWideChar(CP_ACP, 0, output->data(), static_cast<int>(output->size()), wbuf.data(), wlen);
+  const int ulen = WideCharToMultiByte(CP_UTF8, 0, wbuf.data(), wlen, nullptr, 0, nullptr, nullptr);
+  if (ulen <= 0) {
+    return;
+  }
+  std::string utf8(static_cast<size_t>(ulen), '\0');
+  WideCharToMultiByte(CP_UTF8, 0, wbuf.data(), wlen, utf8.data(), ulen, nullptr, nullptr);
+  *output = utf8;
+}
+
+// Waits for the command, closes its pipe, releases the registration and
+// returns the command's exit code. A governed run ends the whole command
+// tree with the command; an ungoverned run lets processes the command
+// started in the background (cmd's start) live on under the job until the
+// interpreter exits, where the job's kill-on-close rule reclaims them with
+// the run.
+static int OsShellWait(OsShellChild *child, LangModuleApi *api) {
+  if (child->stream != nullptr) {
+    std::fclose(child->stream);
+    child->stream = nullptr;
+  }
+  WaitForSingleObject(child->process, INFINITE);
+  DWORD code = 0;
+  GetExitCodeProcess(child->process, &code);
+  CloseHandle(child->process);
+  child->process = nullptr;
+  const LangPolicyApi *vmApi = api != nullptr ? api->policy : nullptr;
+  if (vmApi != nullptr && vmApi->UnregisterManagedProcess != nullptr) {
+    vmApi->UnregisterManagedProcess(api, child->pid);
+  }
+  if (child->job != nullptr) {
+    JOBOBJECT_BASIC_ACCOUNTING_INFORMATION accounting{};
+    DWORD returned = 0;
+    const bool membersLeft = !child->governed &&
+                             QueryInformationJobObject(child->job, JobObjectBasicAccountingInformation, &accounting,
+                                                       sizeof(accounting), &returned) &&
+                             accounting.ActiveProcesses > 0;
+    if (membersLeft) {
+      OsWinParkShellJob(child->job);
+    } else {
+      CloseHandle(child->job);
+    }
+    child->job = nullptr;
+  }
+  return static_cast<int>(code);
 }
 #endif
 LangSlot OsGetenv(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
@@ -425,11 +860,91 @@ LangSlot OsUnsetenv(LangModuleApi *api, void *data, const LangSlot *args, int ar
   }
   return api->MakeVoid(api);
 }
+// Starts a shell command and records its spawn event, or raises the typed
+// error `typeName` with `message` when the command cannot start.
+static bool OsShellStart(LangModuleApi *api, const std::string &cmd, char mode, const char *source,
+                         const char *typeName, const std::string &message, OsShellChild *child) {
+  int err = 0;
+  if (!OsShellSpawn(cmd.c_str(), mode, api, child, &err)) {
+    RaiseOsErrnoError(api, typeName, message.c_str(), err);
+    return false;
+  }
+  OsShellEmitSpawn(api, cmd, source, child->pid);
+  return true;
+}
+
+// The exit code os.system reports for a finished command: the shell's exit
+// status, 128 + the signal number for a signal death, -1 when the status
+// itself could not be collected.
+static long OsShellSystemExitCode(int status) {
+#ifdef _WIN32
+  // cmd.exe reports arbitrary values (9009 for a command it cannot find);
+  // the low byte keeps the 0-255 range of the other platforms.
+  return static_cast<long>(status) & 0xFF;
+#else
+  if (status == -1) {
+    return -1;
+  }
+  if (WIFEXITED(status)) {
+    return WEXITSTATUS(status);
+  }
+  if (WIFSIGNALED(status)) {
+    return 128 + WTERMSIG(status);
+  }
+  return -1;
+#endif
+}
+
+// Runs a shell command to completion for the synchronous form: starts it
+// under the console guard, waits, and writes the exit code or the spawn
+// failure into `ctx`. Returns false when the command could not start (the
+// typed error is pending). The caller brackets the call with the native
+// wait point.
+static bool OsShellRunSync(LangModuleApi *api, const std::string &cmd, char mode, const char *source,
+                           const char *typeName, const std::string &message, OsShellChild *child, int *status) {
+#ifdef _WIN32
+  ConsoleModeGuard consoleModeGuard;
+#endif
+  if (!OsShellStart(api, cmd, mode, source, typeName, message, child)) {
+    return false;
+  }
+  *status = OsShellWait(child, api);
+  return true;
+}
+
+// Starts a shell command for the coroutine form. The command starts on the
+// calling thread so its registration and spawn event precede the yield; the
+// background thread only waits for it. Returns false when the command could
+// not start (the typed error is pending).
+static bool OsShellStartAsync(LangModuleApi *api, const std::string &cmd, char mode, const char *source,
+                              const char *typeName, const std::string &message, OsAsyncContext *ctx) {
+  ctx->shellChild = new OsShellChild();
+  ctx->consoleGuard = OsConsoleGuardAcquire();
+  if (!OsShellStart(api, cmd, mode, source, typeName, message, static_cast<OsShellChild *>(ctx->shellChild))) {
+    OsShellChildFree(ctx->shellChild);
+    ctx->shellChild = nullptr;
+    OsConsoleGuardRelease(ctx->consoleGuard);
+    ctx->consoleGuard = nullptr;
+    return false;
+  }
+  return true;
+}
+
+// Releases the command record and the console guard of a resumed coroutine
+// shell command.
+static void OsShellFinishAsync(OsAsyncContext *ctx) {
+  OsShellChildFree(ctx->shellChild);
+  ctx->shellChild = nullptr;
+  OsConsoleGuardRelease(ctx->consoleGuard);
+  ctx->consoleGuard = nullptr;
+}
+
 LangSlot OsSystem(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   // Resume: extract result and return
   if (api->coro->ResumeContext(api) != nullptr) {
     OsAsyncContext *ctx = (OsAsyncContext *)api->coro->ResumeContext(api);
     int resultInt = static_cast<int>(ctx->resultInt);
+    OsShellFinishAsync(ctx);
     if (ctx->errorMsg != nullptr) {
       // Copy the message out, free the context (and its malloc'd message),
       // then report; the boundary raises the typed error after this returns.
@@ -451,74 +966,57 @@ LangSlot OsSystem(LangModuleApi *api, void *data, const LangSlot *args, int argc
     OsRejectNul(api, "system: command");
     return api->MakeInt(api, -1);
   }
+  const std::string cmd(args[0].value.strVal);
   // Not in coroutine context - synchronous fallback (finalizer or embedder
   // thread): the child wait blocks the calling thread for the command's full
   // lifetime. Hold a native wait point; the primitives no-op inside a running
   // collect (the finalizer case) and off executors, so this is a pure
   // defensive bracket for executor contexts.
   if (api->coro->Frame(api) == nullptr) {
-    int result;
-    OsShellEmitSpawn(api, args[0].value.strVal, "system");
+    int status = 0;
+    OsShellChild child;
     api->vm->BeginNativeWait(api);
-#ifdef _WIN32
-    ConsoleModeGuard consoleModeGuard;
-    // system() routes through `cmd /c` - apply the same leading-quote
-    // normalization as popen (see SystemCmdForCmd).
-    std::string wrappedCmd = SystemCmdForCmd(args[0].value.strVal);
-    result = system(wrappedCmd.c_str());
-    // exit codes are 0-255. Windows cmd.exe can return arbitrary
-    // values (e.g., 9009 for "command not found"). Mask to 0-255 for
-    // cross-platform consistency.
-    result &= 0xFF;
-#else
-    result = system(args[0].value.strVal);
-    // Decode wait status: exit code 0-255; signal death -> 128+sig
-    if (WIFEXITED(result)) {
-      result = WEXITSTATUS(result);
-    } else if (WIFSIGNALED(result)) {
-      result = 128 + WTERMSIG(result);
-    } else {
-      // system() itself failed (e.g. fork failure, shell unavailable):
-      // Failures surface as OSError, never a -1 return.
+    if (!OsShellRunSync(api, cmd, 'n', "system", "OSError", "system: failed to run command", &child, &status)) {
       api->vm->EndNativeWait(api);
-      RaiseOsErrnoError(api, "OSError", "system: failed to run command", errno);
       return api->MakeInt(api, -1);
     }
-#endif
     api->vm->EndNativeWait(api);
-    OsShellEmitExit(api, static_cast<long>(result), "system");
-    return api->MakeInt(api, static_cast<long>(result));
+    const long result = OsShellSystemExitCode(status);
+    if (result < 0) {
+      // The wait could not collect the status (ECHILD): surface it as an
+      // OSError, never as a -1 return.
+      RaiseOsErrnoError(api, "OSError", "system: failed to run command", ECHILD);
+      return api->MakeInt(api, -1);
+    }
+    OsShellEmitExit(api, result, "system");
+    return api->MakeInt(api, result);
   }
-  // First call: create context, dispatch to background thread, yield
-  OsShellEmitSpawn(api, args[0].value.strVal, "system");
+  // First call: create context, start the command, dispatch the wait to a
+  // background thread, yield
   OsAsyncContext *ctx = OsAsyncContextNew();
   ctx->langCoro = api->coro->Frame(api);
   ctx->langApi = api;
-  ctx->cmd = strdup(args[0].value.strVal);
+  ctx->cmd = strdup(cmd.c_str());
   ctx->resultInt = -1;
+  if (!OsShellStartAsync(api, cmd, 'n', "system", "OSError", "system: failed to run command", ctx)) {
+    OsAsyncContextFree(ctx);
+    return api->MakeInt(api, -1);
+  }
   CoroCompletionHub::Instance().Initialize(api);
   BlockingWorkQueue::Instance().Submit({
     .func =
       [](void *c) {
         auto *oc = (OsAsyncContext *)c;
-#ifdef _WIN32
-        ConsoleModeGuard consoleModeGuard;
-        std::string wrappedCmd = SystemCmdForCmd(oc->cmd != nullptr ? oc->cmd : "");
-        oc->resultInt = static_cast<long>(system(wrappedCmd.c_str()) & 0xFF);
-#else
-        int raw = system(oc->cmd);
-        if (WIFEXITED(raw)) {
-          oc->resultInt = WEXITSTATUS(raw);
-        } else if (WIFSIGNALED(raw)) {
-          oc->resultInt = 128 + WTERMSIG(raw);
-        } else {
-          // system() itself failed: record a typed error so the resume path
-          // surfaces OSError instead of returning -1.
+        const int status =
+          OsShellWait(static_cast<OsShellChild *>(oc->shellChild), static_cast<LangModuleApi *>(oc->langApi));
+        oc->resultInt = static_cast<int>(OsShellSystemExitCode(status));
+        if (oc->resultInt < 0) {
+          // The status could not be collected: record a typed error so the
+          // resume path surfaces OSError instead of returning -1.
           oc->errorMsg = strdup("system: failed to run command");
-          oc->resultInt = errno;
+          oc->resultInt = ECHILD;
           oc->errorType = strdup("OSError");
         }
-#endif
       },
     .ctx = ctx,
     .onComplete =
@@ -544,6 +1042,7 @@ LangSlot OsPopen(LangModuleApi *api, void *data, const LangSlot *args, int argc)
     if (ctx->resultStr != nullptr) {
       OsShellEmitExit(api, ctx->resultInt, "popen");
     }
+    OsShellFinishAsync(ctx);
     if (ctx->errorMsg != nullptr) {
       // Typed resume error: ProcessError with .exitCode/.cmd, or
       // ValueError(.position) for invalid UTF-8 output.
@@ -607,56 +1106,26 @@ LangSlot OsPopen(LangModuleApi *api, void *data, const LangSlot *args, int argc)
              "popen: mode must be \"r\" or \"w\" (pipes are byte channels; use popenBytes for bytes)");
     return api->MakeString(api, "", 0);
   }
+  const std::string cmd(args[0].value.strVal);
+  const char mode = modeStr[0];
   // Not in coroutine context - synchronous fallback (finalizer or embedder
   // thread): popen+drain+pclose blocks the calling thread for the command's
   // full lifetime - native wait point across the syscall span, no module-API
   // calls inside (the error paths End first).
   if (api->coro->Frame(api) == nullptr) {
-    OsShellEmitSpawn(api, args[0].value.strVal, "popen");
+    int status = 0;
+    std::string output;
+    OsShellChild child;
     api->vm->BeginNativeWait(api);
-#ifdef _WIN32
-    ConsoleModeGuard consoleModeGuard;
-    // Convert UTF-8 command to system ANSI code page (CP_ACP). cmd.exe
-    // interprets command-line args in CP_ACP, so passing UTF-8 garbles
-    // non-ASCII chars (e.g., Chinese "你好" becomes "浣犲ソ"). Converting
-    // to CP_ACP lets cmd.exe read the command correctly. Pipe output is
-    // in CP_ACP, so we convert it back to UTF-8 after reading.
-    std::wstring wcmd = U8ToWide(args[0].value.strVal);
-    std::wstring wmode = U8ToWide(modeStr);
-    FILE *fp = _wpopen(PopenCmdForCmd(wcmd).c_str(), wmode.c_str());
-#else
-    FILE *fp = popen(args[0].value.strVal, modeStr);
-#endif
-    if (fp == nullptr) {
+    if (!OsShellRunSync(api, cmd, mode, "popen", "ProcessError", "popen: failed to spawn command", &child, &status)) {
       api->vm->EndNativeWait(api);
-      RaiseOsErrnoError(api, "ProcessError", "popen: failed to spawn command", errno);
       return api->MakeString(api, "", 0);
     }
-    std::string output;
-    char buf[4096];
-    size_t nread;
-    while ((nread = fread(buf, 1, sizeof(buf), fp)) > 0) {
-      output.append(buf, nread);
-    }
+    OsShellDrainOutput(&child, &output);
 #ifdef _WIN32
-    const long exitCode = OsShellExitCode(_pclose(fp));
-    // If output is not valid UTF-8, convert from system ANSI code page.
-    if (!lang::common::IsValidUtf8(output.data(), output.size())) {
-      int wlen = MultiByteToWideChar(CP_ACP, 0, output.data(), static_cast<int>(output.size()), nullptr, 0);
-      if (wlen > 0) {
-        std::wstring wbuf(static_cast<size_t>(wlen), L'\0');
-        MultiByteToWideChar(CP_ACP, 0, output.data(), static_cast<int>(output.size()), wbuf.data(), wlen);
-        int ulen = WideCharToMultiByte(CP_UTF8, 0, wbuf.data(), wlen, nullptr, 0, nullptr, nullptr);
-        if (ulen > 0) {
-          std::string utf8(static_cast<size_t>(ulen), '\0');
-          WideCharToMultiByte(CP_UTF8, 0, wbuf.data(), wlen, utf8.data(), ulen, nullptr, nullptr);
-          output = utf8;
-        }
-      }
-    }
-#else
-    const long exitCode = OsShellExitCode(pclose(fp));
+    OsWinOutputToUtf8(&output);
 #endif
+    const long exitCode = OsShellExitCode(status);
     api->vm->EndNativeWait(api);
     OsShellEmitExit(api, exitCode, "popen");
     if (output.find('\0') != std::string::npos) {
@@ -669,48 +1138,29 @@ LangSlot OsPopen(LangModuleApi *api, void *data, const LangSlot *args, int argc)
     }
     return api->MakeString(api, output.data(), output.size());
   }
-  // First call: create context, dispatch to background thread, yield
-  OsShellEmitSpawn(api, args[0].value.strVal, "popen");
+  // First call: create context, start the command, dispatch the drain and
+  // wait to a background thread, yield
   OsAsyncContext *ctx = OsAsyncContextNew();
   ctx->langCoro = api->coro->Frame(api);
   ctx->langApi = api;
-  ctx->cmd = strdup(args[0].value.strVal);
+  ctx->cmd = strdup(cmd.c_str());
   ctx->mode = strdup(modeStr);
   ctx->resultStr = nullptr;
   ctx->resultStrLen = 0;
+  if (!OsShellStartAsync(api, cmd, mode, "popen", "ProcessError", "popen: failed to spawn command", ctx)) {
+    OsAsyncContextFree(ctx);
+    return api->MakeString(api, "", 0);
+  }
   CoroCompletionHub::Instance().Initialize(api);
   BlockingWorkQueue::Instance().Submit({
     .func =
       [](void *c) {
         auto *oc = (OsAsyncContext *)c;
-#ifdef _WIN32
-        ConsoleModeGuard consoleModeGuard;
-        // _popen would reinterpret the UTF-8 command bytes with the ANSI
-        // codepage; convert to UTF-16 so cmd.exe receives non-ASCII chars
-        // verbatim, matching the synchronous path.
-        std::wstring wcmd = U8ToWide(oc->cmd);
-        std::wstring wmode = U8ToWide(oc->mode);
-        FILE *fp = _wpopen(PopenCmdForCmd(wcmd).c_str(), wmode.c_str());
-#else
-        FILE *fp = popen(oc->cmd, oc->mode);
-#endif
-        if (fp == nullptr) {
-          oc->errorMsg = strdup("popen: failed to spawn command");
-          oc->errorType = strdup("ProcessError");
-          oc->errnoVal = errno;
-          return;
-        }
         std::string output;
-        char buf[4096];
-        size_t nread;
-        while ((nread = fread(buf, 1, sizeof(buf), fp)) > 0) {
-          output.append(buf, nread);
-        }
-#ifdef _WIN32
-        oc->resultInt = OsShellExitCode(_pclose(fp));
-#else
-        oc->resultInt = OsShellExitCode(pclose(fp));
-#endif
+        OsShellDrainOutput(static_cast<OsShellChild *>(oc->shellChild), &output);
+        const int status =
+          OsShellWait(static_cast<OsShellChild *>(oc->shellChild), static_cast<LangModuleApi *>(oc->langApi));
+        oc->resultInt = OsShellExitCode(status);
         oc->resultStrLen = static_cast<int>(output.size());
         oc->resultStr = (char *)malloc(output.size() + 1);
         memcpy(oc->resultStr, output.c_str(), output.size());
@@ -749,6 +1199,7 @@ LangSlot OsPopenBytes(LangModuleApi *api, void *data, const LangSlot *args, int 
     if (ctx->resultStr != nullptr) {
       OsShellEmitExit(api, ctx->resultInt, "popenBytes");
     }
+    OsShellFinishAsync(ctx);
     if (ctx->errorMsg != nullptr) {
       // Typed resume error: ProcessError with .exitCode/.cmd. Mirrors
       // OsPopen's resume path.
@@ -794,86 +1245,50 @@ LangSlot OsPopenBytes(LangModuleApi *api, void *data, const LangSlot *args, int 
     RaiseErr(api, "ValueError", "popenBytes: mode must be \"r\" or \"w\" (already a byte channel, no \"b\" modifier)");
     return api->MakeBytes(api, "", 0);
   }
+  const std::string cmd(args[0].value.strVal);
+  const char mode = modeStr[0];
   // Not in coroutine context - synchronous fallback (native wait point
   // across the popen+drain+pclose span, no module-API calls inside; the
   // error path Ends first).
   if (api->coro->Frame(api) == nullptr) {
-    OsShellEmitSpawn(api, args[0].value.strVal, "popenBytes");
+    int status = 0;
+    std::string output;
+    OsShellChild child;
     api->vm->BeginNativeWait(api);
-#ifdef _WIN32
-    ConsoleModeGuard consoleModeGuard;
-    // Convert UTF-8 command to UTF-16 so cmd.exe receives the non-ASCII
-    // chars verbatim; _popen would reinterpret the UTF-8 bytes with the
-    // ANSI codepage (CP_ACP) and garble them.
-    std::wstring wcmd = U8ToWide(args[0].value.strVal);
-    std::wstring wmode = U8ToWide(modeStr);
-    FILE *fp = _wpopen(PopenCmdForCmd(wcmd).c_str(), wmode.c_str());
-#else
-    FILE *fp = popen(args[0].value.strVal, modeStr);
-#endif
-    if (fp == nullptr) {
+    if (!OsShellRunSync(api, cmd, mode, "popenBytes", "ProcessError", "popenBytes: failed to spawn command", &child,
+                        &status)) {
       api->vm->EndNativeWait(api);
-      // popen failure is a ProcessError, never a silent
-      // empty-bytes return.
-      RaiseOsErrnoError(api, "ProcessError", "popenBytes: failed to spawn command", errno);
       return api->MakeBytes(api, "", 0);
     }
-    std::string output;
-    char buf[4096];
-    size_t nread;
-    while ((nread = fread(buf, 1, sizeof(buf), fp)) > 0) {
-      output.append(buf, nread);
-    }
-#ifdef _WIN32
-    const long exitCode = OsShellExitCode(_pclose(fp));
-#else
-    const long exitCode = OsShellExitCode(pclose(fp));
-#endif
+    OsShellDrainOutput(&child, &output);
+    const long exitCode = OsShellExitCode(status);
     api->vm->EndNativeWait(api);
     OsShellEmitExit(api, exitCode, "popenBytes");
     return api->MakeBytes(api, output.data(), output.size());
   }
-  // First call: create context, dispatch to background thread, yield
-  OsShellEmitSpawn(api, args[0].value.strVal, "popenBytes");
+  // First call: create context, start the command, dispatch the drain and
+  // wait to a background thread, yield
   OsAsyncContext *ctx = OsAsyncContextNew();
   ctx->langCoro = api->coro->Frame(api);
   ctx->langApi = api;
-  ctx->cmd = strdup(args[0].value.strVal);
+  ctx->cmd = strdup(cmd.c_str());
   ctx->mode = strdup(modeStr);
   ctx->resultStr = nullptr;
   ctx->resultStrLen = 0;
+  if (!OsShellStartAsync(api, cmd, mode, "popenBytes", "ProcessError", "popenBytes: failed to spawn command", ctx)) {
+    OsAsyncContextFree(ctx);
+    return api->MakeString(api, "", 0);
+  }
   CoroCompletionHub::Instance().Initialize(api);
   BlockingWorkQueue::Instance().Submit({
     .func =
       [](void *c) {
         auto *oc = (OsAsyncContext *)c;
-#ifdef _WIN32
-        ConsoleModeGuard consoleModeGuard;
-        // Convert UTF-8 command to UTF-16 so cmd.exe receives non-ASCII
-        // chars verbatim; _popen would garble them via the ANSI codepage.
-        std::wstring wcmd = U8ToWide(oc->cmd);
-        std::wstring wmode = U8ToWide(oc->mode);
-        FILE *fp = _wpopen(PopenCmdForCmd(wcmd).c_str(), wmode.c_str());
-#else
-        FILE *fp = popen(oc->cmd, oc->mode);
-#endif
-        if (fp == nullptr) {
-          oc->errorMsg = strdup("popenBytes: failed to spawn command");
-          oc->errorType = strdup("ProcessError");
-          oc->errnoVal = errno;
-          return;
-        }
         std::string output;
-        char buf[4096];
-        size_t nread;
-        while ((nread = fread(buf, 1, sizeof(buf), fp)) > 0) {
-          output.append(buf, nread);
-        }
-#ifdef _WIN32
-        oc->resultInt = OsShellExitCode(_pclose(fp));
-#else
-        oc->resultInt = OsShellExitCode(pclose(fp));
-#endif
+        OsShellDrainOutput(static_cast<OsShellChild *>(oc->shellChild), &output);
+        const int status =
+          OsShellWait(static_cast<OsShellChild *>(oc->shellChild), static_cast<LangModuleApi *>(oc->langApi));
+        oc->resultInt = OsShellExitCode(status);
         oc->resultStrLen = static_cast<int>(output.size());
         oc->resultStr = (char *)malloc(output.size() + 1);
         memcpy(oc->resultStr, output.c_str(), output.size());
@@ -892,7 +1307,7 @@ LangSlot OsPopenBytes(LangModuleApi *api, void *data, const LangSlot *args, int 
       },
   });
   OsParkAndYield(api, ctx, OsCoroContextCleanup);
-  return api->MakeString(api, "", 0);
+  return api->MakeBytes(api, "", 0);
 }
 LangSlot OsGetcwd(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   char buf[4096];
@@ -2584,6 +2999,33 @@ static std::string OsWinProcWideToUtf8(const std::wstring &w) {
   WideCharToMultiByte(CP_UTF8, 0, w.data(), static_cast<int>(w.size()), out.data(), len, nullptr, nullptr);
   return out;
 }
+// Puts `process` into a new job whose last handle closing kills every
+// member, and returns the job handle (nullptr when the job could not be
+// created: the caller then still holds the process handle).
+static HANDLE OsWinCreateKillOnCloseJob(HANDLE process) {
+  HANDLE job = CreateJobObjectW(nullptr, nullptr);
+  if (job == nullptr) {
+    return nullptr;
+  }
+  JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits{};
+  limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+  SetInformationJobObject(job, JobObjectExtendedLimitInformation, &limits, sizeof(limits));
+  if (!AssignProcessToJobObject(job, process)) {
+    CloseHandle(job);
+    return nullptr;
+  }
+  return job;
+}
+// Keeps the job of an ungoverned shell command whose background processes
+// outlive the command: the handle stays open for the rest of the run, so
+// the processes live on under the job and the interpreter's exit reclaims
+// them through the kill-on-close rule.
+static void OsWinParkShellJob(HANDLE job) {
+  static std::mutex parkMutex;
+  static std::vector<HANDLE> parkedJobs;
+  std::lock_guard<std::mutex> lock(parkMutex);
+  parkedJobs.push_back(job);
+}
 static void OsWinProcEmitExit(LangModuleApi *api, long pid, long code, const char *source) {
   std::string details = "{\"pid\":" + std::to_string(pid) + ",\"exitCode\":" + std::to_string(code) + ",\"source\":\"" +
                         std::string(source) + "\"}";
@@ -2753,67 +3195,8 @@ LangSlot OsSpawnProcess(LangModuleApi *api, void *data, const LangSlot *args, in
   std::string cmdline = OsWinProcBuildCommandLine(childArgv);
   std::wstring wcmd = U8ToWide(cmdline.c_str());
   std::wstring wcwd = opts.cwd.empty() ? std::wstring() : U8ToWide(opts.cwd.c_str());
-  // A governed run hands a child only the host variables it may read.
-  const std::function<bool(const std::string &)> inheritFilter = MakeEnvInheritFilter(api);
-  bool envFiltered = false;
-  std::vector<std::wstring> envEntries;
-  if (!opts.clearEnv) {
-    LPWCH block = GetEnvironmentStringsW();
-    if (block != nullptr) {
-      for (const wchar_t *p = block; *p != L'\0'; p += wcslen(p) + 1) {
-        std::wstring entry(p);
-        if (!entry.empty() && entry[0] == L'=') {
-          continue;
-        }
-        size_t eq = entry.find(L'=');
-        std::string name = OsWinProcWideToUtf8(eq == std::wstring::npos ? entry : entry.substr(0, eq));
-        bool overridden = false;
-        for (const auto &kv : opts.env) {
-          if (kv.first == name) {
-            overridden = true;
-            break;
-          }
-        }
-        if (!overridden && (!inheritFilter || inheritFilter(name))) {
-          envEntries.push_back(entry);
-        } else if (!overridden) {
-          envFiltered = true;
-        }
-      }
-      FreeEnvironmentStringsW(block);
-    }
-  }
-  for (const auto &kv : opts.env) {
-    envEntries.push_back(U8ToWide((kv.first + "=" + kv.second).c_str()));
-  }
-  // The inherited policy channel survives an explicit environment block.
-  {
-    const char *inherited = std::getenv(kInheritedPolicyEnvName);
-    if (inherited != nullptr && inherited[0] != '\0') {
-      const std::wstring prefix = U8ToWide((std::string(kInheritedPolicyEnvName) + "=").c_str());
-      const std::wstring entry = U8ToWide((std::string(kInheritedPolicyEnvName) + "=" + inherited).c_str());
-      bool present = false;
-      for (std::wstring &envEntry : envEntries) {
-        if (envEntry.compare(0, prefix.size(), prefix) == 0) {
-          envEntry = entry;
-          present = true;
-        }
-      }
-      if (!present) {
-        envEntries.push_back(entry);
-      }
-    }
-  }
-  std::sort(envEntries.begin(), envEntries.end());
-  std::vector<wchar_t> envBlock;
-  for (const auto &entry : envEntries) {
-    envBlock.insert(envBlock.end(), entry.begin(), entry.end());
-    envBlock.push_back(L'\0');
-  }
-  if (envBlock.empty()) {
-    envBlock.push_back(L'\0');
-  }
-  envBlock.push_back(L'\0');
+  bool envRebuilt = false;
+  std::vector<wchar_t> envBlock = OsWinBuildChildEnv(opts, api, &envRebuilt);
   STARTUPINFOW si{};
   si.cb = sizeof(si);
   PROCESS_INFORMATION pi{};
@@ -2823,19 +3206,12 @@ LangSlot OsSpawnProcess(LangModuleApi *api, void *data, const LangSlot *args, in
   // a Windows host before, so the missing flag stayed invisible).
   DWORD flags = CREATE_SUSPENDED | CREATE_UNICODE_ENVIRONMENT | (opts.newProcessGroup ? CREATE_NEW_PROCESS_GROUP : 0);
   BOOL ok = CreateProcessW(nullptr, const_cast<wchar_t *>(wcmd.c_str()), nullptr, nullptr, FALSE, flags,
-                           opts.clearEnv || !opts.env.empty() || envFiltered ? envBlock.data() : nullptr,
-                           opts.cwd.empty() ? nullptr : wcwd.c_str(), &si, &pi);
+                           envRebuilt ? envBlock.data() : nullptr, opts.cwd.empty() ? nullptr : wcwd.c_str(), &si, &pi);
   if (!ok) {
     RaiseErr(api, "OSError", "spawnProcess: CreateProcess failed");
     return api->MakeVoid(api);
   }
-  HANDLE job = CreateJobObjectW(nullptr, nullptr);
-  if (job != nullptr) {
-    JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits{};
-    limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-    SetInformationJobObject(job, JobObjectExtendedLimitInformation, &limits, sizeof(limits));
-    AssignProcessToJobObject(job, pi.hProcess);
-  }
+  HANDLE job = OsWinCreateKillOnCloseJob(pi.hProcess);
   ResumeThread(pi.hThread);
   CloseHandle(pi.hThread);
   long pid = static_cast<long>(pi.dwProcessId);
@@ -2879,11 +3255,24 @@ LangSlot OsSpawnProcess(LangModuleApi *api, void *data, const LangSlot *args, in
     if (DuplicateHandle(GetCurrentProcess(), pi.hProcess, GetCurrentProcess(), &dupProc, 0, FALSE,
                         DUPLICATE_SAME_ACCESS)) {
       int timeoutMs = opts.timeoutMs;
-      std::thread([dupProc, timeoutMs]() {
+      // The timeout ends the whole process tree: the job goes first so a
+      // descendant the child started dies with it, then the child itself.
+      HANDLE dupJob = nullptr;
+      if (job != nullptr &&
+          !DuplicateHandle(GetCurrentProcess(), job, GetCurrentProcess(), &dupJob, 0, FALSE, DUPLICATE_SAME_ACCESS)) {
+        dupJob = nullptr;
+      }
+      std::thread([dupProc, dupJob, timeoutMs]() {
         if (WaitForSingleObject(dupProc, static_cast<DWORD>(timeoutMs)) == WAIT_TIMEOUT) {
+          if (dupJob != nullptr) {
+            TerminateJobObject(dupJob, 1);
+          }
           TerminateProcess(dupProc, 1);
         }
         CloseHandle(dupProc);
+        if (dupJob != nullptr) {
+          CloseHandle(dupJob);
+        }
       }).detach();
     }
   }
