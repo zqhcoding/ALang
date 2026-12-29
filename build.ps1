@@ -3,6 +3,7 @@ param(
     [switch]$i,
     [switch]$r,
     [switch]$y,
+    [switch]$S,
     [string]$L = "ON",
     [switch]$A,
     [switch]$N,
@@ -144,6 +145,7 @@ function usage {
     Write-Host ""
     Write-Host "Options:"
     Write-Host "    -D Debug version (O0 + debug symbols), default Release version (O3)"
+    Write-Host "    -S RelWithDebInfo version (O2 + debug symbols, release allocator)"
     Write-Host "    -i Enable increment building, default off. Reuses the cached CMake"
     Write-Host "       configuration (build type / ASan / generator) from the last full build;"
     Write-Host "       -D/-A/-G options are ignored except for consistency warnings."
@@ -316,6 +318,13 @@ if ($D) {
     $debugFlag = "-DDEBUG=on"
 }
 
+if ($S) {
+    # RelWithDebInfo: O2 codegen with debug symbols. The release allocator
+    # and the slab instruments stay active, and a crash symbolizes through
+    # the PDB collected next to the binary.
+    $buildType = "RelWithDebInfo"
+}
+
 if ($r) {
     $runTensor = "-DENABLE_RUN_TENSOR=on"
 }
@@ -371,8 +380,8 @@ if ($incBuild) {
     $cachedGenerator = Get-CMakeCacheValue $cacheFile "CMAKE_GENERATOR"
 
     if ($cachedBuildType) {
-        if (($D -or $A) -and ($cachedBuildType -ne $buildType)) {
-            Write-Host "WARNING: -D/-A given but incremental build keeps cached build type '$cachedBuildType' (run a full build to switch)."
+        if (($D -or $A -or $S) -and ($cachedBuildType -ne $buildType)) {
+            Write-Host "WARNING: -D/-A/-S given but incremental build keeps cached build type '$cachedBuildType' (run a full build to switch)."
         }
         $buildType = $cachedBuildType
     }
@@ -668,6 +677,14 @@ foreach ($targetDir in $targetDirs) {
         throw "al.exe not found after build; artifact collection aborted"
     }
     Copy-ArtifactOrRotate $alExe "$targetDir\bin\al.exe"
+
+    # Copy the PDB next to the collected binary when the build produced one
+    # (RelWithDebInfo and Debug do): the embedded crash forensics resolve
+    # symbols through the PDB sitting next to the executable.
+    $alPdb = Join-Path $buildDir "lang\$buildType\al.pdb"
+    if (Test-Path $alPdb) {
+        Copy-ArtifactOrRotate $alPdb "$targetDir\bin\al.pdb"
+    }
 
     # Copy als language server (built from the same object set; the lsp
     # tests spawn it relative to output/bin)
