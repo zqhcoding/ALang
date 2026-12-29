@@ -498,6 +498,12 @@ VM::~VM() {
   MarkModuleShutdownLatch();
   // Modules release their process-wide resources before any GC object is freed.
   RunShutdownCallbacks();
+  // Closing the guardian channel ends the guardian: it kills whatever is
+  // still registered, which is the last line of defense for a child a
+  // finalizer failed to stop.
+#if !defined(_WIN32)
+  ShutdownProcessGuardian();
+#endif
   for (auto &code : codes_) {
     if (code.cachedPlainMethodClosure != nullptr) {
       static_cast<CallableExt *>(code.cachedPlainMethodClosure)->release();

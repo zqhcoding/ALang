@@ -1449,6 +1449,11 @@ class VM {
   std::vector<FaultRule> faultRules_;
   mutable std::mutex managedProcessMutex_;
   std::map<long, long> managedProcesses_;
+#if !defined(_WIN32)
+  // Write end of the channel to the process guardian, guarded by
+  // managedProcessMutex_; -1 while no guardian is running.
+  int processGuardianFd_{-1};
+#endif
   int brokerFd_{-1};
 #if defined(_WIN32)
   void *brokerHandle_{nullptr};
@@ -1940,6 +1945,15 @@ class VM {
   bool IsManagedProcess(long pid) const;
   long ManagedProcessGroup(long pid) const;
   void ReapManagedProcesses();
+#if !defined(_WIN32)
+  // Starts the process guardian on demand and hands it one registration or
+  // release. The guardian is a separate process that kills every registered
+  // process group once the interpreter exits, which is the only reaping path
+  // that survives an external SIGKILL of the interpreter itself.
+  void EnsureProcessGuardian();
+  void NotifyProcessGuardian(char op, long pid, long pgid);
+  void ShutdownProcessGuardian();
+#endif
   bool ConnectPermissionBroker(const std::string &endpoint, const std::string &policyDigest, std::string *error);
   int BrokerDecide(const std::string &capability, const std::string &resource);
   std::string EffectivePolicyJson() const;

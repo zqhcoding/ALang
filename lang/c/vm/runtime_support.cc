@@ -20,8 +20,10 @@
 #include <fcntl.h>
 #include <signal.h>
 #include <sys/socket.h>
+#include <sys/syscall.h>
 #include <sys/un.h>
 #include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
 #endif
 
@@ -509,11 +511,22 @@ void VM::RegisterManagedProcess(long pid, long pgid) {
   }
   std::lock_guard<std::mutex> lock(managedProcessMutex_);
   managedProcesses_[pid] = pgid;
+#if !defined(_WIN32)
+  EnsureProcessGuardian();
+  if (processGuardianFd_ >= 0) {
+    NotifyProcessGuardian('+', pid, pgid);
+  }
+#endif
 }
 
 void VM::UnregisterManagedProcess(long pid) {
   std::lock_guard<std::mutex> lock(managedProcessMutex_);
   managedProcesses_.erase(pid);
+#if !defined(_WIN32)
+  if (processGuardianFd_ >= 0) {
+    NotifyProcessGuardian('-', pid, 0);
+  }
+#endif
 }
 
 bool VM::IsManagedProcess(long pid) const {
@@ -575,8 +588,264 @@ void VM::ReapManagedProcesses() {
       std::this_thread::sleep_for(std::chrono::milliseconds(10));
     }
   }
+  {
+    // Every entry left the registry above; the guardian drops them too so
+    // its table never holds a pid the kernel may hand out again.
+    std::lock_guard<std::mutex> lock(managedProcessMutex_);
+    if (processGuardianFd_ >= 0) {
+      for (const auto &entry : processes) {
+        NotifyProcessGuardian('-', entry.first, 0);
+      }
+    }
+  }
 #endif
 }
+
+#if !defined(_WIN32)
+namespace {
+
+// A run rarely keeps this many managed processes alive at once. A run that
+// exceeds the table keeps the first entries supervised by the guardian and
+// leaves the rest to the in-process reaper.
+constexpr size_t kGuardianMaxEntries = 1024;
+
+struct GuardianEntry {
+  long pid;
+  long pgid;
+};
+
+// Parses a non-negative decimal integer; any other input is rejected.
+bool GuardianParseLong(const char *text, size_t len, long *out) {
+  if (len == 0 || len > 18) {
+    return false;
+  }
+  long value = 0;
+  for (size_t i = 0; i < len; ++i) {
+    const char c = text[i];
+    if (c < '0' || c > '9') {
+      return false;
+    }
+    value = value * 10 + (c - '0');
+  }
+  *out = value;
+  return true;
+}
+
+void GuardianKill(const GuardianEntry &entry) {
+  if (entry.pgid > 0) {
+    kill(static_cast<pid_t>(-entry.pgid), SIGKILL);
+  }
+  if (entry.pid > 0) {
+    kill(static_cast<pid_t>(entry.pid), SIGKILL);
+  }
+}
+
+// Applies one protocol line: "+<pid> <pgid>" registers or updates an entry,
+// "-<pid>" releases it.
+void GuardianApply(const char *line, size_t len, GuardianEntry *entries, size_t *count) {
+  if (len < 3) {
+    return;
+  }
+  const char op = line[0];
+  size_t space = 1;
+  while (space < len && line[space] != ' ') {
+    ++space;
+  }
+  long pid = 0;
+  long pgid = 0;
+  if (!GuardianParseLong(line + 1, space - 1, &pid)) {
+    return;
+  }
+  if (op == '+') {
+    if (space >= len || !GuardianParseLong(line + space + 1, len - space - 1, &pgid)) {
+      return;
+    }
+    for (size_t i = 0; i < *count; ++i) {
+      if (entries[i].pid == pid) {
+        entries[i].pgid = pgid;
+        return;
+      }
+    }
+    if (*count < kGuardianMaxEntries) {
+      entries[*count].pid = pid;
+      entries[*count].pgid = pgid;
+      ++*count;
+    }
+    return;
+  }
+  if (op == '-') {
+    for (size_t i = 0; i < *count; ++i) {
+      if (entries[i].pid == pid) {
+        entries[i] = entries[*count - 1];
+        --*count;
+        return;
+      }
+    }
+  }
+}
+
+// Runs in the forked guardian process. The process is a copy of a
+// multi-threaded interpreter whose other threads vanished at the fork, so
+// only async-signal-safe calls appear here: close, setsid, signal, read,
+// kill, nanosleep and _exit. No allocator, no C++ object of dynamic storage.
+//
+// The guardian reads registrations until the channel reaches end-of-file,
+// which happens when the interpreter exits for any reason (normal return,
+// _exit, crash, SIGKILL). Every process group still registered is then
+// killed, which is the reaping the interpreter itself can no longer perform.
+void ProcessGuardianMain(int channelFd) {
+  // A signal aimed at the interpreter's session or process group must not
+  // take the guardian down with it.
+  setsid();
+  // Drop every inherited descriptor except the channel: an inherited write
+  // end would keep a child's pipe open past its exit, and an inherited copy
+  // of the channel's write end would hide the interpreter's own exit.
+#ifdef SYS_close_range
+  const bool swept = syscall(SYS_close_range, static_cast<unsigned>(channelFd + 1), ~0U, 0) == 0 &&
+                     (channelFd == 0 || syscall(SYS_close_range, 0u, static_cast<unsigned>(channelFd - 1), 0) == 0);
+#else
+  const bool swept = false;
+#endif
+  if (!swept) {
+    constexpr int kMaxSweepFd = 65536;
+    long maxFd = sysconf(_SC_OPEN_MAX);
+    if (maxFd <= channelFd || maxFd > kMaxSweepFd) {
+      maxFd = kMaxSweepFd;
+    }
+    for (int fd = 0; fd < maxFd; ++fd) {
+      if (fd != channelFd) {
+        close(fd);
+      }
+    }
+  }
+  signal(SIGTERM, SIG_IGN);
+  signal(SIGHUP, SIG_IGN);
+  signal(SIGINT, SIG_IGN);
+  signal(SIGQUIT, SIG_IGN);
+  signal(SIGPIPE, SIG_IGN);
+
+  GuardianEntry entries[kGuardianMaxEntries];
+  size_t count = 0;
+  char buf[512];
+  size_t len = 0;
+  for (;;) {
+    const ssize_t n = read(channelFd, buf + len, sizeof(buf) - len);
+    if (n < 0) {
+      if (errno == EINTR) {
+        continue;
+      }
+      break;
+    }
+    if (n == 0) {
+      break;
+    }
+    len += static_cast<size_t>(n);
+    size_t start = 0;
+    for (size_t i = 0; i < len; ++i) {
+      if (buf[i] == '\n') {
+        GuardianApply(buf + start, i - start, entries, &count);
+        start = i + 1;
+      }
+    }
+    if (start > 0) {
+      memmove(buf, buf + start, len - start);
+      len -= start;
+    }
+    if (len == sizeof(buf)) {
+      len = 0;
+    }
+  }
+  for (size_t i = 0; i < count; ++i) {
+    GuardianKill(entries[i]);
+  }
+  // A process in uninterruptible sleep takes the signal once it leaves that
+  // state; the repeat after a grace period covers a signal the kernel
+  // discarded with the first attempt.
+  struct timespec pauseTime;
+  pauseTime.tv_sec = 0;
+  pauseTime.tv_nsec = 200L * 1000L * 1000L;
+  nanosleep(&pauseTime, nullptr);
+  for (size_t i = 0; i < count; ++i) {
+    GuardianKill(entries[i]);
+  }
+  _exit(0);
+}
+
+}  // namespace
+
+void VM::EnsureProcessGuardian() {
+  // The caller holds managedProcessMutex_.
+  if (processGuardianFd_ >= 0) {
+    return;
+  }
+  int channel[2] = {-1, -1};
+  if (socketpair(AF_UNIX, SOCK_STREAM, 0, channel) != 0) {
+    return;
+  }
+  // The close-on-exec flag keeps both ends out of every child the
+  // interpreter starts later; an inherited write end would keep the channel
+  // open and the guardian would never see the interpreter's exit.
+  fcntl(channel[0], F_SETFD, FD_CLOEXEC);
+  fcntl(channel[1], F_SETFD, FD_CLOEXEC);
+#ifdef SO_NOSIGPIPE
+  int noSigpipe = 1;
+  setsockopt(channel[1], SOL_SOCKET, SO_NOSIGPIPE, &noSigpipe, sizeof(noSigpipe));
+#endif
+  // The intermediate process forks the guardian and leaves at once, so the
+  // guardian belongs to the init process and the interpreter never holds a
+  // zombie. Only async-signal-safe calls from here to _exit.
+  const pid_t intermediate = fork();
+  if (intermediate == 0) {
+    close(channel[1]);
+    const pid_t guardian = fork();
+    if (guardian == 0) {
+      ProcessGuardianMain(channel[0]);
+    }
+    _exit(0);
+  }
+  close(channel[0]);
+  if (intermediate < 0) {
+    close(channel[1]);
+    return;
+  }
+  int status = 0;
+  while (waitpid(intermediate, &status, 0) < 0 && errno == EINTR) {
+  }
+  processGuardianFd_ = channel[1];
+}
+
+void VM::NotifyProcessGuardian(char op, long pid, long pgid) {
+  // The caller holds managedProcessMutex_.
+  char line[64];
+  int len = 0;
+  if (op == '+') {
+    len = snprintf(line, sizeof(line), "+%ld %ld\n", pid, pgid);
+  } else {
+    len = snprintf(line, sizeof(line), "-%ld\n", pid);
+  }
+  if (len <= 0 || static_cast<size_t>(len) >= sizeof(line)) {
+    return;
+  }
+#ifdef MSG_NOSIGNAL
+  const ssize_t sent = send(processGuardianFd_, line, static_cast<size_t>(len), MSG_NOSIGNAL);
+#else
+  const ssize_t sent = send(processGuardianFd_, line, static_cast<size_t>(len), 0);
+#endif
+  if (sent < 0 && (errno == EPIPE || errno == ENOTCONN || errno == EBADF)) {
+    // The guardian is gone; the next registration starts a new one.
+    close(processGuardianFd_);
+    processGuardianFd_ = -1;
+  }
+}
+
+void VM::ShutdownProcessGuardian() {
+  std::lock_guard<std::mutex> lock(managedProcessMutex_);
+  if (processGuardianFd_ >= 0) {
+    close(processGuardianFd_);
+    processGuardianFd_ = -1;
+  }
+}
+#endif
 
 bool VM::ConnectPermissionBroker(const std::string &endpoint, const std::string &policyDigest, std::string *error) {
 #if defined(_WIN32)
