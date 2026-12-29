@@ -171,8 +171,8 @@ inline void KeepPlatformRequiredEnv(std::vector<std::wstring> &envEntries) {
       return;
     }
   }
-  std::string narrow(systemRoot);
-  envEntries.push_back(std::wstring(narrow.begin(), narrow.end()));
+  const std::string narrow(systemRoot);
+  envEntries.push_back(L"SystemRoot=" + std::wstring(narrow.begin(), narrow.end()));
 }
 #endif
 
