@@ -117,3 +117,50 @@ Windows 验证环境（验证树，c7ac714d，release）按工单复现命令循
 
 1688 字节 = 桶 9 的固定尺寸类，候选为 VM 核心状态结构（Vm/解释器帧族）。带符号
 debug 构建复现同一负载即可取得符号栈，定位外来释放点。
+
+## 2026-12-29 根因窗口（符号化栈 + 仪器语义更正）
+
+### 仪器语义更正
+
+`[SLABBAD] foreign free` 之后的空指针写是 memdbg 的**故意中止**（检测命中即
+`*(volatile int*)0=0`，见 memdbg.cc free 所有权走查尾部）——release 的两例"崩溃"
+实为外来释放仪器按设计处决了一次真实命中，而非撞出的 AV。该走查运行于
+MemDebugOn（AL_DEAD_REF=1 开启），RWDI/debug/ASan 环境差异由此解释：
+ASan 构建替换 slab 分配器 → 缺陷结构性不可复现（0/20）；debug 0/40；RWDI（O2
++符号，slab 与仪器活跃）1/40 命中**真 AV**。
+
+### 符号化栈（RWDI 构建，al.pdb 随二进制收集，build.ps1 -S 新特性）
+
+```
+#0  lang::vm::(anonymous)::ReleaseChildSlot +0x3f          ← AV（堆地址解引用）
+#2  lang::vm::GcCollector::UnrefChildSlots +0x2f8
+#3  lang::vm::GcCollector::DrainDeferredDestroys +0x381
+#4  lang::vm::GcCollector::DrainPipelinesToFixpoint +0x20
+#5  lang::vm::GcCollector::DrainOnlyRound +0x1ba
+#6  VM::MnEnterSafepointIfRequested lambda_2
+#8  VM::MnWorkerLoop +0x308（M:N worker 线程）
+```
+
+### 机制窗口
+
+deferred-destroy drain 的内联腿对条目 h 走 UnrefChildSlots：h 的守卫链
+（drainSeen 去重、sweptSet 跳过、代际带、rc!=0）全部验证的是 **h 自身**，
+而其子槽指向的子对象可能已被**同一 drain 的前序级联消费**——前序条目 P1 的
+解引用把共享子 C 的 rc 打到 0 并入队（内存尚在），后序条目 P2 的
+ReleaseChildSlot 对 C 再次解引用（t_endSweepDeadSet 只含本轮 sweepBuffer_ 的
+成员，drain 自己的级联不入集）→ 欠额解引用/重入已释放内存。release 面的
+foreign free 亦同窗：错配后的指针以合法桶尺寸走 slab 释放路径，所有权走查
+找不到属主页。
+
+### 修复方向（下一步会话的具体事项）
+
+drain 自身的级联消费必须并入 ReleaseChildSlot 查询的 dead-set：条目
+FreeObject 后将 h 加入 sweptSet，且级联中 rc 打零并入队的子对象同样记账
+（或 UnrefChildSlots 的 drain 形态带 per-drain 已消费子集合）。多 pass
+收敛（DrainPipelinesToFixpoint）的跨 pass 复用同一 set 亦需覆盖。
+
+### 状态
+
+复现命令、复现率、符号化栈、机制窗口齐备；修复实现与验证为下一会话首项。
+取证文本随工单存档：issue_563_rwdi563_35.log（前序 issue_563_hunt563_31/38.log
+为 release 面）。minidump 与 rwdi 崩溃转储留在验证树根，未归档。
