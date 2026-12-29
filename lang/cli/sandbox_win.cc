@@ -197,42 +197,74 @@ const char *kGrantDeniedHint =
   "run elevated - scheduled tasks: /RL HIGHEST - or move the checkout under a user-owned path)";
 
 // Grants (or revokes) the sandbox identity's ACE on a window object (a
-// window station or desktop) by name. The named form runs the same
-// GetNamedSecurityInfoW flow as the file grants, because the handle-based
-// user-object security query returns no required buffer size on the first
-// call and the launcher would fail closed before any entry is written.
+// window station or desktop). The object is opened by name and changed
+// through the user-object security calls: the named security-info form
+// fails with access denied on the interactive window station even for an
+// elevated token of the logged-on user, while the handle form carries the
+// caller's own station access.
 // *errCode carries the win32 error of the failing call so the caller reports
 // the real cause.
-// The trustee write modes for SetNamedObjectTrustee: a grant adds an allow
-// entry, a deny adds an access-denied entry (authz places deny entries
-// ahead of the existing allows, which is what overrides the stock
-// ALL APPLICATION PACKAGES rights), and a revoke removes the trustee's
-// entries from the object.
+// The trustee write modes: a grant adds an allow entry, a deny adds an
+// access-denied entry (authz places deny entries ahead of the existing
+// allows), and a revoke removes the trustee's entries from the object.
 enum class TrusteeMode { Grant, Deny, Revoke };
 
 bool SetNamedObjectTrustee(const wchar_t *name, PSID sid, DWORD accessMask, TrusteeMode mode, int *errCode) {
-  PACL oldDacl = nullptr;
-  PSECURITY_DESCRIPTOR sd = nullptr;
-  const DWORD getRc =
-    GetNamedSecurityInfoW(name, SE_WINDOW_OBJECT, DACL_SECURITY_INFORMATION, nullptr, nullptr, &oldDacl, nullptr, &sd);
-  if (getRc != ERROR_SUCCESS) {
+  const std::wstring fullName(name);
+  const size_t slash = fullName.find(L'\\');
+  const bool isDesktop = slash != std::wstring::npos;
+  HANDLE object = nullptr;
+  if (isDesktop) {
+    object = OpenDesktopW(fullName.c_str() + slash + 1, 0, FALSE, READ_CONTROL | WRITE_DAC | DESKTOP_READOBJECTS);
+  } else {
+    object = OpenWindowStationW(fullName.c_str(), FALSE, READ_CONTROL | WRITE_DAC);
+  }
+  if (object == nullptr) {
     if (errCode != nullptr) {
-      *errCode = static_cast<int>(getRc);
+      *errCode = static_cast<int>(GetLastError());
     }
     return false;
+  }
+  auto closeObject = [&]() {
+    if (isDesktop) {
+      CloseDesktop(static_cast<HDESK>(object));
+    } else {
+      CloseWindowStation(static_cast<HWINSTA>(object));
+    }
+  };
+  // The first query with no buffer returns the size of the descriptor.
+  SECURITY_INFORMATION queryInfo = DACL_SECURITY_INFORMATION;
+  DWORD needed = 0;
+  GetUserObjectSecurity(object, &queryInfo, nullptr, 0, &needed);
+  std::vector<unsigned char> buffer(needed > sizeof(SECURITY_DESCRIPTOR) ? needed : sizeof(SECURITY_DESCRIPTOR));
+  PACL oldDacl = nullptr;
+  BOOL daclProtected = FALSE;
+  if (needed > 0) {
+    if (!GetUserObjectSecurity(object, &queryInfo, buffer.data(), static_cast<DWORD>(buffer.size()), &needed)) {
+      if (errCode != nullptr) {
+        *errCode = static_cast<int>(GetLastError());
+      }
+      closeObject();
+      return false;
+    }
+    BOOL present = FALSE;
+    BOOL defaulted = FALSE;
+    GetSecurityDescriptorDacl(buffer.data(), &present, &oldDacl, &defaulted);
+    if (!present) {
+      oldDacl = nullptr;
+    }
+    SECURITY_DESCRIPTOR_CONTROL control = 0;
+    DWORD revision = 0;
+    if (GetSecurityDescriptorControl(buffer.data(), &control, &revision)) {
+      daclProtected = (control & SE_DACL_PROTECTED) != 0;
+    }
   }
   // Preserve the DACL protection control bit on every write: writing the
   // list back without PROTECTED_DACL_SECURITY_INFORMATION re-enables ACE
   // inheritance, and the session object directory's entries then displace
-  // the explicit ones - after a few grant/deny cycles the launcher itself
+  // the explicit ones - after a few grant/revoke cycles the launcher itself
   // loses access to the station and every later write fails with
   // ACCESS_DENIED.
-  BOOL daclProtected = FALSE;
-  SECURITY_DESCRIPTOR_CONTROL ctrl = 0;
-  DWORD sdRev = 0;
-  if (sd != nullptr && GetSecurityDescriptorControl(sd, &ctrl, &sdRev)) {
-    daclProtected = (ctrl & SE_DACL_PROTECTED) != 0;
-  }
   EXPLICIT_ACCESSW ea{};
   ea.grfAccessPermissions = accessMask;
   ea.grfAccessMode =
@@ -242,20 +274,28 @@ bool SetNamedObjectTrustee(const wchar_t *name, PSID sid, DWORD accessMask, Trus
   ea.Trustee.ptstrName = reinterpret_cast<LPWCH>(sid);
   PACL newDacl = nullptr;
   const DWORD setEntriesRc = SetEntriesInAclW(1, &ea, oldDacl, &newDacl);
-  LocalFree(sd);
   if (setEntriesRc != ERROR_SUCCESS) {
     if (errCode != nullptr) {
       *errCode = static_cast<int>(setEntriesRc);
     }
+    closeObject();
     return false;
   }
-  const DWORD writeInfo = DACL_SECURITY_INFORMATION | (daclProtected ? PROTECTED_DACL_SECURITY_INFORMATION : 0);
-  const DWORD setRc =
-    SetNamedSecurityInfoW(const_cast<LPWSTR>(name), SE_WINDOW_OBJECT, writeInfo, nullptr, nullptr, newDacl, nullptr);
+  SECURITY_DESCRIPTOR newDescriptor;
+  InitializeSecurityDescriptor(&newDescriptor, SECURITY_DESCRIPTOR_REVISION);
+  SetSecurityDescriptorDacl(&newDescriptor, TRUE, newDacl, FALSE);
+  if (daclProtected) {
+    SetSecurityDescriptorControl(&newDescriptor, SE_DACL_PROTECTED, SE_DACL_PROTECTED);
+  }
+  SECURITY_INFORMATION writeInfo =
+    DACL_SECURITY_INFORMATION | (daclProtected ? PROTECTED_DACL_SECURITY_INFORMATION : 0);
+  const BOOL written = SetUserObjectSecurity(object, &writeInfo, &newDescriptor);
+  const DWORD writeErr = written ? ERROR_SUCCESS : GetLastError();
   LocalFree(newDacl);
-  if (setRc != ERROR_SUCCESS) {
+  closeObject();
+  if (!written) {
     if (errCode != nullptr) {
-      *errCode = static_cast<int>(setRc);
+      *errCode = static_cast<int>(writeErr);
     }
     return false;
   }
