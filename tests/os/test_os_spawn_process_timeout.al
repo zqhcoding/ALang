@@ -2,7 +2,7 @@
 # Guard: a timed-out managed child process is reclaimed together with its
 # process tree, leaving no descendant behind. The descendant is a shell
 # job on POSIX and a background process inside the command's job object on
-# Windows, where a heartbeat file proves it stopped.
+# Windows, found through a marker in its command line.
 import fs
 import os
 import path
@@ -19,35 +19,38 @@ real = fs.realpath(scratch)
 child = scratch + "/timeout_child.al"
 childSource = "import os\nimport sys\nimport time\n"
 if sys.platform == "windows" {
-    # The descendant appends to the heartbeat file twice a second; the
-    # managed command itself waits a minute.
+    # The descendant is a PowerShell sleep carrying a marker in its command
+    # line; the managed command itself waits a minute. The command carries
+    # no quotes: cmd.exe does not read the backslash-escaped quotes a
+    # command line built for a C runtime would hold.
     childSource = childSource +
-                  "hb = sys.argv[1]\n" +
-                  "q = chr(34)\n" +
-                  "cmd = \"start /b \" + q + q + \" cmd /c \" + q + \"for /l %i in () do @(echo x>>\" + q + hb + q +" +
-                  "\"&ping -n 2 127.0.0.1>nul)\" + q + \" & ping -n 60 127.0.0.1>nul\"\n" +
+                  "cmd = \"start /b T powershell -NoProfile -Command Start-Sleep 60 #alang-hb-marker & " +
+                  "ping -n 60 127.0.0.1>nul\"\n" +
                   "h = os.spawnProcess(\"cmd.exe\", [\"/d\", \"/c\", cmd], {\"timeoutMs\": 300})\n" +
                   "code = h.wait()\n" +
                   "assert(code != 0, \"timed-out child must not exit cleanly\")\n"
     fs.writeFile(child, childSource)
-    hbFile = real + "/hb.txt"
-    fs.writeFile(hbFile, "")
-    rc = os.system("\"" + bin + "\" \"" + child + "\" \"" + hbFile + "\"")
+    # True while a process whose command line carries the marker exists. The
+    # pattern is joined inside the query so the query process does not match
+    # itself.
+    function DescendantAlive() {
+        count = os.popen("powershell -NoProfile -Command \"(Get-CimInstance Win32_Process | Where-Object " +
+                         "CommandLine -like ('*alang-hb-' + 'marker*')).Count\"")
+        return count.trim() != "0"
+    }
+    assert(!DescendantAlive(), "a stale marker process exists before the run")
+    rc = os.system("\"" + bin + "\" \"" + child + "\"")
     assert(rc == 0, "timeout child failed: " + str(rc))
-    assert(fs.readFile(hbFile).len > 0, "the descendant never wrote its heartbeat")
-    # The descendant writes twice a second; an unchanged size across three
-    # seconds means it is gone.
-    settled = false
-    for i : range(10) {
-        sizeA = fs.readFile(hbFile).len
-        time.sleep(3)
-        sizeB = fs.readFile(hbFile).len
-        if sizeA == sizeB {
-            settled = true
+    # The timeout ends the whole job: the marked descendant is gone.
+    gone = false
+    for i : range(20) {
+        if !DescendantAlive() {
+            gone = true
             break
         }
+        time.sleep(0.5)
     }
-    assert(settled, "a descendant process survived the managed-tree timeout: heartbeat still growing")
+    assert(gone, "a descendant process survived the managed-tree timeout")
     fs.removeTree(scratch)
     print("PASS os spawnProcess timeout")
     sys.exit(0)
