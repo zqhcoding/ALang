@@ -78,6 +78,12 @@ static LangSlot NewFn(LangModuleApi *api, LangNativeFunc func, void *data, int a
 static std::string OsProcJsonArray(const std::vector<std::string> &items);
 static std::string OsProcJsonEscape(const std::string &s);
 static void OsProcEmit(LangModuleApi *api, const char *type, const std::string &details);
+#if defined(_WIN32)
+// The ungoverned shell-job park helper is defined late (next to the other
+// Windows shell-job helpers); the early shell-child teardown path parks a
+// job whose background members outlive the command.
+static void OsWinParkShellJob(HANDLE job);
+#endif
 #ifndef _WIN32
 static std::vector<std::string> OsProcBuildEnvStrings(const ProcessLaunchOptions &opts, LangModuleApi *api);
 #endif
