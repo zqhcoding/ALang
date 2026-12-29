@@ -61,6 +61,11 @@ void GcCollector::DeferFree(GcHeader *h) {
 thread_local const std::unordered_set<GcHeader *> *GcCollector::t_endSweepDeadSet = nullptr;
 
 void GcCollector::DrainPipelinesToFixpoint() {
+  // The consumed set accumulates across the passes: an entry whose shared
+  // child was consumed by an earlier pass's cascade must still see it in
+  // the dead-set during its own walk.
+  drainConsumed_.clear();
+  drainPipelineActive_ = true;
   for (int pass = 0; pass < kExplicitCollectDrainPasses; ++pass) {
     DrainPendingDataReleases();
     DrainDeferredDestroys();
@@ -72,6 +77,9 @@ void GcCollector::DrainPipelinesToFixpoint() {
       break;
     }
   }
+  drainPipelineActive_ = false;
+  GcCollector::t_endSweepDeadSet = nullptr;
+  drainConsumed_.clear();
 }
 
 // Drain the deferred-destroy queue: entries whose refcount reached zero
@@ -99,8 +107,23 @@ void GcCollector::DrainDeferredDestroys() {
   // sweepBuffer_ per deferred entry burned quadratic time under threshold-1
   // churn (thousands of both) and stalled the barrier round past the
   // sysmon's safepoint budget.
-  std::unordered_set<GcHeader *> sweptSet(sweepBuffer_.begin(), sweepBuffer_.end());
-  GcCollector::t_endSweepDeadSet = &sweptSet;
+  // The consumed set: absorb whatever freed-member set the caller installed
+  // (EndSweep's sweep buffer, the explicit collect's toFree buffer, or the
+  // fixpoint loop's accumulation from earlier passes), then keep consuming
+  // into it. t_endSweepDeadSet points here for the whole drain, so
+  // ReleaseChildSlot degrades to a slot clear for every member this drain
+  // (or the sweep) already consumed - a later entry sharing such a child
+  // would otherwise re-release consumed memory, the parallel-churn
+  // double-release window.
+  if (GcCollector::t_endSweepDeadSet != nullptr) {
+    drainConsumed_.insert(GcCollector::t_endSweepDeadSet->begin(), GcCollector::t_endSweepDeadSet->end());
+  }
+  // The sweep's own freed members ride along: a caller that did not install
+  // a set (or an explicit collect whose freed buffer lives elsewhere) still
+  // protects its shared children through this seed.
+  drainConsumed_.insert(sweepBuffer_.begin(), sweepBuffer_.end());
+  GcCollector::t_endSweepDeadSet = &drainConsumed_;
+  std::unordered_set<GcHeader *> &sweptSet = drainConsumed_;
   // Duplicate-defer suppression: the same header must never appear twice in
   // one drain (a resurrect-then-redefer sequence lands two entries; the first
   // frees the slot, the second would read poisoned memory). The deferred-
@@ -184,11 +207,26 @@ void GcCollector::DrainDeferredDestroys() {
     // point, where user code may execute.
     if (DeferSweepFinalize(h, sweptSet)) {
       // Inline leg (native handle or no finalizer): the caller owns the
-      // cascade, exactly like the pre-pipeline shape.
+      // cascade, exactly like the pre-pipeline shape. The cascade may push
+      // shared children whose rc hit zero onto the deferred queue; those
+      // consumed children join the dead-set immediately, so a later entry
+      // of this drain sharing the child degrades to clearing its slot.
+      size_t deferredBefore = 0;
+      {
+        std::lock_guard<std::mutex> lock(deferMutex_);
+        deferredBefore = deferredFrees_.size();
+      }
       UnrefChildSlots(h);
+      {
+        std::lock_guard<std::mutex> lock(deferMutex_);
+        for (size_t i = deferredBefore; i < deferredFrees_.size(); ++i) {
+          sweptSet.insert(deferredFrees_[i].header);
+        }
+      }
       // No manual unlink: FreeObject unlinks under the register mutex (the
       // old unlink here double-unlinked with FreeObject's own).
       FreeObject(h);
+      sweptSet.insert(h);
       ++dbgFreed;
     }
   }
@@ -204,7 +242,13 @@ void GcCollector::DrainDeferredDestroys() {
     std::lock_guard<std::mutex> lock(deferMutex_);
     deferredFrees_.insert(deferredFrees_.end(), requeued.begin(), requeued.end());
   }
-  GcCollector::t_endSweepDeadSet = nullptr;
+  // Under the fixpoint pipeline the consumed-set pointer stays installed
+  // across passes; a direct drain call restores the old contract and
+  // releases the set.
+  if (!drainPipelineActive_) {
+    GcCollector::t_endSweepDeadSet = nullptr;
+    drainConsumed_.clear();
+  }
 }
 void GcCollector::EndSweep() {
   {

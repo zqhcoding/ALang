@@ -1293,6 +1293,18 @@ class GcCollector {
   std::atomic<bool> sweeping_{false};
   std::mutex deferMutex_;
   std::vector<DeferredFreeEntry> deferredFrees_;
+  // The consumed set for the deferred-destroy drain: the sweep's freed
+  // members plus everything the drain cascade itself released. The drain
+  // points t_endSweepDeadSet here, so a later entry sharing a child that an
+  // earlier entry's cascade already consumed degrades its release to a
+  // plain slot clear instead of re-releasing consumed memory (the
+  // parallel-churn double-release window).
+  std::unordered_set<GcHeader *> drainConsumed_;
+  // True while DrainPipelinesToFixpoint runs its passes: the consumed-set
+  // pointer stays installed across passes and the pipeline clears both on
+  // exit. A direct drain call restores the old contract (the pointer is
+  // cleared on return).
+  bool drainPipelineActive_ = false;
   // All-objects publications parked while a barrier round runs (see
   // RegisterObject); EndSweep splices them back once the walks are done.
   std::mutex pendingRegMutex_;
