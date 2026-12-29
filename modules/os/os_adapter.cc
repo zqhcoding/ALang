@@ -459,7 +459,7 @@ static std::vector<wchar_t> OsWinBuildChildEnv(const ProcessLaunchOptions &opts,
             break;
           }
         }
-        if (!overridden && (!inheritFilter || inheritFilter(name))) {
+        if (!overridden && (IsPlatformRequiredEnv(name) || !inheritFilter || inheritFilter(name))) {
           envEntries.push_back(entry);
         } else if (!overridden) {
           filtered = true;
@@ -470,6 +470,9 @@ static std::vector<wchar_t> OsWinBuildChildEnv(const ProcessLaunchOptions &opts,
   }
   for (const auto &kv : opts.env) {
     envEntries.push_back(U8ToWide((kv.first + "=" + kv.second).c_str()));
+  }
+  if (opts.clearEnv) {
+    KeepPlatformRequiredEnv(envEntries);
   }
   // The inherited policy channel survives an explicit environment block.
   {

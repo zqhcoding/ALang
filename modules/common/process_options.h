@@ -10,7 +10,9 @@
 #include <utility>
 #include <vector>
 
-#ifndef _WIN32
+#ifdef _WIN32
+#include <cwchar>
+#else
 #include <sys/resource.h>
 #endif
 
@@ -140,6 +142,39 @@ inline bool FilterInheritedEnv(std::vector<std::string> &envStrings,
   }
   return filtered;
 }
+
+// Variables the platform itself needs in every child environment, whatever
+// the run's env.read rules say about them. Windows resolves its system
+// directories and loads Winsock through SystemRoot; an interpreter started
+// without it cannot bring up its event loop, and every blocking native
+// call then stalls.
+inline bool IsPlatformRequiredEnv(const std::string &name) {
+#ifdef _WIN32
+  return _stricmp(name.c_str(), "SystemRoot") == 0;
+#else
+  (void)name;
+  return false;
+#endif
+}
+
+#ifdef _WIN32
+// Adds the platform-required variables to a rebuilt environment when the
+// inherited set did not carry them (a clean environment, or a governed run
+// whose rules withhold them).
+inline void KeepPlatformRequiredEnv(std::vector<std::wstring> &envEntries) {
+  const char *systemRoot = std::getenv("SystemRoot");
+  if (systemRoot == nullptr || systemRoot[0] == '\0') {
+    return;
+  }
+  for (const std::wstring &entry : envEntries) {
+    if (entry.size() >= 11 && _wcsnicmp(entry.c_str(), L"SystemRoot=", 10) == 0) {
+      return;
+    }
+  }
+  std::string narrow(systemRoot);
+  envEntries.push_back(std::wstring(narrow.begin(), narrow.end()));
+}
+#endif
 
 #ifndef _WIN32
 // The file-size limit a managed child inherits from the fs-write quota of

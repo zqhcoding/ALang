@@ -422,7 +422,7 @@ LangSlot PtySpawn(LangModuleApi *api, void *data, const LangSlot *args, int argc
             break;
           }
         }
-        if (!overridden && (!inheritFilter || inheritFilter(name))) {
+        if (!overridden && (IsPlatformRequiredEnv(name) || !inheritFilter || inheritFilter(name))) {
           envEntries.push_back(entry);
         } else if (!overridden) {
           envFiltered = true;
@@ -433,6 +433,9 @@ LangSlot PtySpawn(LangModuleApi *api, void *data, const LangSlot *args, int argc
   }
   for (const auto &kv : opts.env) {
     envEntries.push_back(U8ToWide((kv.first + "=" + kv.second).c_str()));
+  }
+  if (opts.clearEnv) {
+    KeepPlatformRequiredEnv(envEntries);
   }
   // The inherited policy channel survives an explicit environment block.
   {

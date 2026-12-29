@@ -3,7 +3,11 @@
 import os
 import sys
 
-env = os.popen("env 2>&1")
+listing = "env 2>&1"
+if sys.platform == "windows" {
+    listing = "set 2>&1"
+}
+env = os.popen(listing)
 if env.find(sys.argv[1]) >= 0 {
     print("SECRET-PRESENT")
 } else {
