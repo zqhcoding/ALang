@@ -59,17 +59,30 @@ print("PASS structured events carry the effective policy")
 # A hard timeout must reclaim the child processes of the run as well.
 pidFile = workDir + "/canary_child_pid.txt"
 timed = " --timeout-ms=3000 --timeout-hard"
-out = os.popen("\"" + bin + "\" " + flags + sandbox + timed + " \"" + sleeper + "\" \"" + pidFile + "\" >/dev/null 2>&1; echo EXIT=$?")
+nullDevice = "/dev/null"
+if sys.platform == "windows" {
+    nullDevice = "nul"
+}
+out = os.popen("\"" + bin + "\" " + flags + sandbox + timed + " \"" + sleeper + "\" \"" + pidFile + "\" >" + nullDevice +
+               " 2>&1; echo EXIT=$?")
 assert(out.find("EXIT=0") < 0, "the hard timeout did not terminate the run: " + out)
 # The fixture must have recorded a complete pid before the timeout fired.
 childPid = int(fs.readFile(pidFile))
 assert(childPid > 1, "the fixture did not record its child pid: " + pidFile)
 fs.removeFile(pidFile)
+# True while the process exists: a signal-0 probe on POSIX, the process
+# list on Windows.
 alive = true
-try {
-    os.kill(childPid, 0)
-} catch e {
-    alive = false
+if sys.platform == "windows" {
+    listing = os.popen("tasklist /FI \"PID eq " + str(childPid) + "\" /NH 2>nul")
+    alive = listing.find(str(childPid)) >= 0
+} else {
+    try {
+        os.kill(childPid, 0)
+        alive = true
+    } catch e {
+        alive = false
+    }
 }
 assert(!alive, "a child process survived the hard timeout: pid " + str(childPid))
 print("PASS hard timeout reclaimed the child process tree")
