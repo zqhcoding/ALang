@@ -33,11 +33,11 @@ function ReadUntilMark(p, mark, chunks) {
     return out
 }
 
-# close() terminates the child, and the kernel delivers the child's final
-# stderr writes asynchronously: reading the file immediately after close
-# intermittently sees an empty or partial file (observed as an empty stderr
-# marker read under round load). Wait a bounded number of rounds for the
-# expected marker count before reading - the assertion then judges the
+# close() terminates the child. The fixtures write their stdout marker
+# before their stderr marker, so a close taken right after the stdout
+# marker races the child's stderr write and under load cut it off (observed
+# as a missing stderr marker). Every section therefore waits for the stderr
+# marker it expects before closing the pty: the assertion then judges the
 # redirection contract, not a scheduling race.
 function WaitErrMarkers(path, mark, want) {
     content = ""
@@ -54,18 +54,18 @@ function WaitErrMarkers(path, mark, want) {
 # 1) stderr goes to the file, stdout stays on the pty.
 p = pty.spawn(childCmd, 24, 80, {"stderrFile": errPath})
 out = ReadUntilMark(p, "PTYOUT-MARK", 80)
+content = WaitErrMarkers(errPath, "PTYERR-MARK", 1)
 p.close()
 assert(out.find("PTYOUT-MARK") >= 0, "pty stream must carry the stdout marker: " + out)
 assert(out.find("PTYERR-MARK") < 0, "pty stream must not carry stderr bytes: " + out)
-content = WaitErrMarkers(errPath, "PTYERR-MARK", 1)
 assert(content.find("PTYERR-MARK") >= 0, "stderr file must carry the stderr marker: " + content)
 assert(content.find("PTYOUT-MARK") < 0, "stderr file must not carry stdout bytes: " + content)
 
 # 2) Append semantics: a second spawn adds to the same file.
 p2 = pty.spawn(childCmd, 24, 80, {"stderrFile": errPath})
 ReadUntilMark(p2, "PTYOUT-MARK", 80)
-p2.close()
 content2 = WaitErrMarkers(errPath, "PTYERR-MARK", 2)
+p2.close()
 parts = content2.split("PTYERR-MARK")
 assert(parts.len == 3, "stderr file must append across spawns, got " + str(parts.len - 1) + " markers")
 
@@ -77,10 +77,10 @@ eventErr = scratch + "/events.log"
 flags = "--allow-fs=" + scratch
 p3 = pty.spawn([bin, "--event-fd=2", "--permission", flags, evChild], 24, 80, {"stderrFile": eventErr})
 out3 = ReadUntilMark(p3, "PTYOUT-MARK", 80)
+events = WaitErrMarkers(eventErr, "policy_effective", 1)
 p3.close()
 assert(out3.find("PTYOUT-MARK") >= 0, "event-fd child must still run on the pty: " + out3)
 assert(out3.find("policy_effective") < 0, "pty stream must not carry event bytes: " + out3)
-events = WaitErrMarkers(eventErr, "policy_effective", 1)
 assert(events.find("policy_effective") >= 0, "events must land in the stderr file: " + events)
 
 # 4) An unusable path fails the spawn with a typed error, no child runs.
@@ -115,10 +115,10 @@ opts = composedBase
 opts["stderrFile"] = composedErr
 p4 = pty.spawn(composedCmd, 24, 80, opts)
 out4 = ReadUntilMark(p4, "COMPOSED-OUT", 80)
+composed = WaitErrMarkers(composedErr, "COMPOSED-ERR", 1)
 p4.close()
 assert(out4.find("COMPOSED-OUT") >= 0, "composed spawn must run on the pty: " + out4)
 assert(out4.find("COMPOSED-ERR") < 0, "composed spawn must keep stderr off the pty: " + out4)
-composed = fs.readFile(composedErr)
 assert(composed.find("COMPOSED-ERR") >= 0, "composed stderr must reach the file: " + composed)
 
 fs.removeTree(scratch)
