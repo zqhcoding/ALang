@@ -51,3 +51,9 @@ output\bin\al.exe tests\gc\test_gc_slab_trap_churn.al
 干净通过（rc=0，无 SLABCANARY/TRAP/CRASH 输出）。工单记录的 TRAP=1 churn 金丝雀捕获
 槽位覆写形态在当前树未复现（2026-10-10 立单以来的 GC/slab 批次覆盖）。本单维持 open：
 金丝雀按设计工作这一点仍然成立，复现需当时的负载形态或新的触发。
+
+## 2026-12-29 复核
+
+验证树 c7ac714d（release）`AL_SLAB_TRAP=1 AL_GC_THRESHOLD=1 AL_SLAB_TRAP_ROUNDS=3`
+下 test_gc_slab_trap_churn.al 连续 10 轮全部 PASS（seen=300），槽位覆写形态继续
+未复现；金丝雀按设计工作。维持 open。

@@ -70,3 +70,12 @@ LocalDumps 配置，归符号化专项会话）。
 4. **skip 保留（注释更正）**：AV 面修复后，UT 的 Windows 死解引用 bust 仍间歇触发
    （同一 HEAD 两轮一 PASS 一 FAIL-marker，进程退出 0），门禁输出携带 `[CRASH]` 标记
    会被判负；skip 注释更正为当前签名，待死解引用修复后摘除。
+
+## 2026-12-29 复核（取证镜像上线后的首轮排查，负证据）
+
+Windows stderr 取证镜像上线（crash_dump 的受控发射器镜像到 stderr）后，将 skip 临时
+摘除，在验证树跑了两遍完整套件轮（default/single/forced-parallel 各轮均含 UT 阶段）：
+async_preempt 全部 VERDICT PASS（fresh 与 resumed checkpoints 共 2 次以上采样），
+`[SLABDEAD]`/`[CRASH]` 零命中；同一会话中 rc-mechanics 负载 40 次循环、trap churn
+10 次循环亦无 canary 命中。间歇形态本会话未再现；skip 维持（待死解引用归因修复），
+负证据已记。

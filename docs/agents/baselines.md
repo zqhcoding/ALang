@@ -2454,3 +2454,22 @@ the three hosts:
 | #172 | TRAP=1 churn guard five direct runs clean at the current head; negative sample recorded |
 | #563 | No new sample; two full suites (v7/v8) with every gc round green since the fix batches; negative evidence recorded |
 | #512 | Moved to awaiting acceptance per the same-shape inference (the deterministic hang is fixed by the pipe-EOF wake fix, two full green suites since) |
+
+## Upstream Batch + AF_UNIX and Sandbox Fix Rounds (2026-12-28, b9d5e5186..138b30b38)
+
+The upstream batch (unix control channel on Windows, sandbox env block and
+display ACEs, packed event descriptor, sandbox_display guard, build stamp,
+the AF_UNIX existence fix) plus two follow-up fixes verified across the three
+hosts. The crash-forensics stderr mirror needed two MSVC build repairs (io.h
+and dbghelp includes, _fileno(stderr) instead of the POSIX-name-gated macro)
+and the sandbox display deny needed a rework: explicit deny ACEs on the
+session station degraded the DACL across repeated cycles in one session, so
+the withheld branch now launches the child on a private per-run window
+station and never rewrites the session station.
+
+| Platform | Result |
+|---|---|
+| macOS arm64 | Focused (cli, safety, fs, socket) 147+147+39 all rounds green; coroutine 194/194 across all four rounds, rc=0. AUI e2e: region stream 9/9 after the renderer fix |
+| Linux x86_64 | Focused (cli, safety, fs, socket) green through all rounds; coroutine 194/194 across all four rounds, rc=0 |
+| Windows x64 | Build clean at the final head (build_info stamp written); safety category 27/27 across two consecutive rounds including sandbox_display, sandbox_os, sandbox_os_net, sandbox_unix, rc=0. Full suite: default 1785/1786 (the one failure is the pty stderr-file append guard timing out its 3 s wait under round load; the wait is widened by c7ac714df), single-worker 474/474, forced-parallel 1752/1752, stress 344/344 |
+| AUI (both hosts) | region stream 9/9 on macOS and Windows after the pinned-append single-scroll fix (20cb985c) and the ConPTY-aware lift guard (951fe591); ut_region_mapping 34/34 both hosts; the wheel flip did not reproduce |
