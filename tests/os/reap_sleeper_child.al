@@ -6,6 +6,11 @@ import os
 import sys
 import time
 
-h = os.spawnProcess("sleep", ["60"])
+h = void
+if sys.platform == "windows" {
+    h = os.spawnProcess("cmd.exe", ["/d", "/c", "ping -n 120 127.0.0.1 > nul"])
+} else {
+    h = os.spawnProcess("sleep", ["60"])
+}
 fs.writeFile(sys.argv[1], str(h.pid()))
 time.sleep(30)

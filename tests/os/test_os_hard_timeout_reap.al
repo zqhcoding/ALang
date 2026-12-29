@@ -3,42 +3,52 @@
 # processes it started; none of them outlives the interpreter.
 import fs
 import os
-import sys
 import path
+import sys
 import time
 
 function SysExec() { return sys.executable }
 function EntryDir() { return path.dirName(sys.argv[0]) }
 
-if sys.platform == "windows" {
-    print("SKIP os hard timeout reap on Windows")
-} else {
-    bin = SysExec()
-    dir = EntryDir()
-    scratch = os.mkTmpDir()
-    real = fs.realpath(scratch)
-    pidFile = real + "/child_pid.txt"
-    child = dir + "/reap_sleeper_child.al"
-    rc = os.system("\"" + bin + "\" --allow-fs=\"" + real + "\" --allow-run --timeout-ms=1500 --timeout-hard \"" + child +
-                   "\" \"" + pidFile + "\" >/dev/null 2>&1")
-    assert(rc != 0, "the hard timeout must terminate the run: " + str(rc))
-    childPid = int(fs.readFile(pidFile))
-    # A reaped child may linger as a zombie for one scheduler tick.
-    alive = true
-    for i : range(10) {
-        alive = false
-        try {
-            os.kill(childPid, 0)
-            alive = true
-        } catch e {
-            alive = false
-        }
-        if !alive {
-            break
-        }
-        time.sleep(0.1)
+# True while the process still exists: a signal-0 probe on POSIX, the
+# process list on Windows.
+function Alive(pid) {
+    if sys.platform == "windows" {
+        listing = os.popen("tasklist /FI \"PID eq " + str(pid) + "\" /NH 2>nul")
+        return listing.find(str(pid)) >= 0
     }
-    assert(!alive, "a child process outlived the hard timeout: pid " + str(childPid))
-    fs.removeTree(scratch)
-    print("PASS os hard timeout reaps children")
+    try {
+        os.kill(pid, 0)
+        return true
+    } catch e {
+        return false
+    }
 }
+
+bin = SysExec()
+dir = EntryDir()
+scratch = os.mkTmpDir()
+real = fs.realpath(scratch)
+pidFile = real + "/child_pid.txt"
+child = dir + "/reap_sleeper_child.al"
+nullDevice = "/dev/null"
+if sys.platform == "windows" {
+    nullDevice = "nul"
+}
+rc = os.system("\"" + bin + "\" --allow-fs=\"" + real + "\" --allow-run --timeout-ms=1500 --timeout-hard \"" + child +
+               "\" \"" + pidFile + "\" >" + nullDevice + " 2>&1")
+assert(rc != 0, "the hard timeout must terminate the run: " + str(rc))
+childPid = int(fs.readFile(pidFile).trim())
+assert(childPid > 0, "the fixture did not record its child pid")
+# A reaped child may linger as a zombie for one scheduler tick.
+alive = true
+for i : range(30) {
+    if !Alive(childPid) {
+        alive = false
+        break
+    }
+    time.sleep(0.1)
+}
+assert(!alive, "a child process outlived the hard timeout: pid " + str(childPid))
+fs.removeTree(scratch)
+print("PASS os hard timeout reaps children")
