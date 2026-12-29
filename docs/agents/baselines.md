@@ -743,6 +743,42 @@ type_annot/parametric_type     | 3          | 974        | 324.66x
 
 ## Test Baseline
 
+**Date:** 2026-12-29 | **Binary:** output/bin/al (macOS arm64 Release; Windows x64 release and ASan)
+**Commits:** the upstream batch the operator landed on 2026-12-29 (managed
+shell commands for os.system/os.popen, the Windows private window station,
+the loopback and display enforcement rework) through the stdout binary-mode
+fix (204f05646).
+
+**Windows verification of the upstream batch.** The first full suite at the
+rebased head flagged seven r3/r4 failures (test_co_os_popen, test_co_stdout_lock,
+test_co_stdout_starvation, test_co_nested_native_scope, test_codec_raw_invalid_family,
+test_class_super_call_same_name_parent, test_os_spawn_process). All seven share one
+root cause the operator's stdout fix resolves: the CRT translated every LF in piped
+output to CRLF, so exact-output comparisons saw CR bytes, and the echo-producing
+coroutine tests now normalize the CRLF that cmd echo itself emits. Re-verification
+at the fixed head: focused four-category round (coroutine, codec, class, os) ran
+321/321 in the default, single-worker and forced-parallel rounds; the stress round
+went 193/194 with one new face below. Focused coroutine rounds at the corrected
+tree: 194/194 in all four rounds.
+
+**test_co_module_fn_spawn stress face (test-own race, corrected).** The stress
+round lost one concurrent-spawn count (43 of 44) while every spawn wait returned
+its correct value: the helper counted with a plain array-cell read-modify-write,
+and the stress scheduler interleaved two Bump bodies between the read and the
+write. The helper now counts with an atomic fetch-add (the primitive whose
+contention exactness is pinned by test_co_mutex_atomic_contract). Standalone
+10/10 and all four focused coroutine rounds 194/194 on the Windows host.
+
+**ASan finding and fix (new-delete-type-mismatch).** The Windows ASan build
+aborted the stdlib compile step: VM::~VM deleted NativeModuleEntry::api through
+the Public() view type (the 304-byte first-member LangModuleApi) while the
+allocation was the 456-byte owning ModuleApiState. Both release sites
+(EmergencyReleaseAll and ~VM) now delete through ModuleApiState::From. The
+ticketed reproduction (ASan build, stdlib compile) runs clean after the fix and
+the full ASan build completes.
+
+---
+
 **Date:** 2026-12-23 | **Binary:** output/bin/al (macOS arm64 Release)
 **Commits:** a1a4c79dc through 67cc4ccf8 (the verification runtime: VM core
 and module API, native modules, CLI options and commands, the capability

@@ -457,7 +457,10 @@ void VM::EmergencyReleaseAll() {
   // make the worker return into unmapped code when the I/O does complete.
   // The handles are reclaimed by the OS at process exit.
   for (auto &[name, entry] : nativeModuleCache_) {
-    delete entry.api;
+    // entry.api is the Public() view: it aliases the first member of the
+    // owning ModuleApiState allocation, so it must be deleted through that
+    // owner type to pair with the new that created it.
+    delete ModuleApiState::From(entry.api);
   }
   nativeModuleCache_.clear();
 }
@@ -707,7 +710,9 @@ VM::~VM() {
   // module's code, and unloading the DSO would make it return into unmapped
   // code. The handles are reclaimed by the OS at process exit.
   for (auto &[name, entry] : nativeModuleCache_) {
-    delete entry.api;
+    // Same owner-type delete as above: entry.api aliases the first member of
+    // its owning ModuleApiState allocation.
+    delete ModuleApiState::From(entry.api);
   }
   nativeModuleCache_.clear();
   E().jitTraceCache_.ForEach([](const uint64_t &key, jit::Trace *&trace) { delete trace; });
