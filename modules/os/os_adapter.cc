@@ -432,6 +432,7 @@ static int OsShellWait(OsShellChild *child, LangModuleApi *api) {
 #else
 static std::string OsWinProcWideToUtf8(const std::wstring &w);
 static HANDLE OsWinCreateKillOnCloseJob(HANDLE process);
+static void OsWinParkShellJob(HANDLE job);
 
 // Builds the child's environment block from the inherited variables (the
 // governed-run verdict decides each one), the explicit map and the
