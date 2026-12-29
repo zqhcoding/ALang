@@ -616,10 +616,10 @@ bool ApplySandboxPolicy(const SandboxPolicy &policy, std::string *error) {
     profile += "(allow network-bind (local unix-socket))\n";
     if (policy.net == "loopback") {
       // Loopback-only networking: outbound connects and (bind+listen)
-      // servers on the loopback addresses. The SBPL ip filter only accepts
-      // "*"/"localhost"/IPv4 literals as the host, so IPv6 ::1 is not
-      // expressible here (documented platform limitation). Binding the
-      // wildcard address still succeeds under these rules - the kernel
+      // servers on the loopback addresses. The SBPL ip filter accepts
+      // "*"/"localhost"/IPv4 literals as the host; "localhost" covers both
+      // 127.0.0.1 and ::1, so the IPv6 loopback is allowed as well. Binding
+      // the wildcard address still succeeds under these rules - the kernel
       // checks network-bind against the requested address - but inbound
       // and outbound filters keep every reachable peer on the loopback.
       profile += "(allow network-outbound (remote ip \"localhost:*\"))\n";

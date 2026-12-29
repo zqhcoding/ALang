@@ -81,12 +81,19 @@ if sys.platform != "darwin" && sys.platform != "linux" && sys.platform != "windo
         allowed = os.popen("\"" + bin + "\" --sandbox-os=\"" + PolicyPath("all.json", "all") + "\" \"" + child +
                            "\" " + str(port) + " blocked 2>&1")
         assert(allowed.find("NET-BLOCKED-OK") >= 0, "net all must still block loopback in the container: " + allowed)
-        # Loopback-only networking is not expressible in the container model
-        # and must fail closed with its diagnostic.
-        loopReject = os.popen("\"" + bin + "\" --sandbox-os=\"" + PolicyPath("loop.json", "loopback") +
-                              "\" --code \"print(1)\" 2>&1")
-        assert(loopReject.find("cannot grant loopback access") >= 0,
-               "loopback mode must fail closed on Windows: " + loopReject)
+        # Loopback-only networking: the launcher enrolls the container's
+        # loopback exemption, a machine-wide registration its token can only
+        # write when elevated. A launcher without that token fails closed
+        # with the elevation diagnostic; an elevated one must pass the
+        # loopback connect inside the container.
+        loopOut = os.popen("\"" + bin + "\" --sandbox-os=\"" + PolicyPath("loop.json", "loopback") + "\" \"" + child +
+                           "\" " + str(port) + " allowed 2>&1")
+        if loopOut.find("needs an elevated launcher") >= 0 {
+            print("NOTE safety sandbox network: loopback enrollment needs an elevated launcher here")
+        } else {
+            assert(loopOut.find("NET-ALLOWED-OK") >= 0,
+                   "an enrolled loopback mode must let the container reach the loopback listener: " + loopOut)
+        }
         socket.tcpClose(listener)
         fs.removeTree(scratch)
         print("PASS safety sandbox network")
@@ -149,6 +156,20 @@ if sys.platform != "darwin" && sys.platform != "linux" && sys.platform != "windo
             outer = os.popen("\"" + bin + "\" --sandbox-os=\"" + loopPolicy + "\" \"" + loopChild +
                              "\" connect 203.0.113.1 9 2>&1")
             assert(outer.find("CONNECT-DENIED") >= 0, "loopback mode must deny non-loopback connects: " + outer)
+
+            # The IPv6 loopback address belongs to the loopback mode as well:
+            # a host listener on ::1 answers a sandboxed connect. This policy
+            # carries no executable allowlist because the probe runs netcat.
+            port6 = port + 1
+            loop6Policy = scratch + "/loop6.json"
+            fs.writeFile(loop6Policy, "{\"version\":1,\"fs\":{\"read\":[\"/\"],\"write\":[\"" + real +
+                                     "\"]},\"net\":\"loopback\"}")
+            nc6 = os.spawn(["nc", "-6", "-l", "::1", str(port6)])
+            time.sleep(0.3)
+            inner6 = os.popen("\"" + bin + "\" --sandbox-os=\"" + loop6Policy + "\" \"" + loopChild + "\" connect6 " +
+                              str(port6) + " 2>&1")
+            assert(inner6.find("CONNECT6-ALLOWED") >= 0, "loopback mode must allow the ::1 loopback address: " + inner6)
+            nc6.wait()
         }
 
         fs.removeTree(scratch)

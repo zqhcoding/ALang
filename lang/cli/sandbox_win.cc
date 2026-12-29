@@ -75,6 +75,36 @@ std::string LastErrorText(const char *what, DWORD err) {
   return buf;
 }
 
+// Runs CheckNetIsolation with one LoopbackExempt operation on the container
+// identity and returns the tool's exit code (0 = done), or -1 when the tool
+// itself could not run. The loopback exemption list is the one place
+// Windows lets an AppContainer reach 127.0.0.1 and ::1; writing it is a
+// machine-wide change only an elevated token may make.
+int RunLoopbackExempt(bool add, const std::wstring &sidText) {
+  wchar_t tool[MAX_PATH + 32];
+  const UINT len = GetSystemDirectoryW(tool, MAX_PATH);
+  if (len == 0 || len > MAX_PATH) {
+    return -1;
+  }
+  std::wstring exe = std::wstring(tool, len) + L"\\CheckNetIsolation.exe";
+  std::wstring args = L"\"" + exe + L"\" LoopbackExempt " + (add ? L"-a" : L"-d") + L" -p=" + sidText;
+  STARTUPINFOW si{};
+  si.cb = sizeof(si);
+  PROCESS_INFORMATION pi{};
+  std::vector<wchar_t> cmdline(args.begin(), args.end());
+  cmdline.push_back(L'\0');
+  if (!CreateProcessW(exe.c_str(), cmdline.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &si,
+                      &pi)) {
+    return -1;
+  }
+  CloseHandle(pi.hThread);
+  WaitForSingleObject(pi.hProcess, 15000);
+  DWORD code = static_cast<DWORD>(-1);
+  GetExitCodeProcess(pi.hProcess, &code);
+  CloseHandle(pi.hProcess);
+  return static_cast<int>(code);
+}
+
 // The container name is policy-derived (digest text), so the same policy
 // maps to the same sandbox identity and the granted entries stay reusable.
 std::wstring ContainerNameForPolicy(const std::string &policyPath) {
@@ -398,6 +428,7 @@ int RunSandboxLauncher(const std::string &policyPath, const std::string &scriptP
   // Translate the policy into access entries. Unexpressible constraints fail
   // closed; every requested path must exist and accept the entry.
   SandboxPolicy policy;
+  std::wstring loopbackSidText;
   {
     std::string policyErr;
     if (!LoadSandboxPolicy(policyPath, &policy, &policyErr)) {
@@ -417,16 +448,33 @@ int RunSandboxLauncher(const std::string &policyPath, const std::string &scriptP
       return -1;
     }
     if (policy.net == "loopback") {
-      // AppContainer blocks loopback for its containers and a loopback
-      // exemption needs a machine-wide elevated enrollment, so
-      // loopback-only networking is not expressible here. Fail closed
-      // instead of silently widening the grant to outbound-only.
-      FreeSid(containerSid);
-      DeleteAppContainerProfile(containerName.c_str());
-      if (error != nullptr) {
-        *error = "the Windows AppContainer backend cannot grant loopback access";
+      // AppContainer blocks loopback for its containers by default and the
+      // exemption list is the one lever over it: the launcher enrolls this
+      // run's container identity for the run and removes the enrollment
+      // when the run ends. The list is machine-wide and only an elevated
+      // token may write it; a launcher without that token fails closed
+      // instead of silently widening the grant.
+      LPWSTR sidRaw = nullptr;
+      if (!ConvertSidToStringSidW(containerSid, &sidRaw) || sidRaw == nullptr) {
+        FreeSid(containerSid);
+        DeleteAppContainerProfile(containerName.c_str());
+        if (error != nullptr) {
+          *error = LastErrorText("cannot name the container identity for the loopback exemption", GetLastError());
+        }
+        return -1;
       }
-      return -1;
+      loopbackSidText = sidRaw;
+      LocalFree(sidRaw);
+      const int exemptCode = RunLoopbackExempt(true, loopbackSidText);
+      if (exemptCode != 0) {
+        FreeSid(containerSid);
+        DeleteAppContainerProfile(containerName.c_str());
+        if (error != nullptr) {
+          *error = "cannot enroll the loopback exemption for the container (CheckNetIsolation exit " +
+                   std::to_string(exemptCode) + "); the enrollment needs an elevated launcher";
+        }
+        return -1;
+      }
     }
   }
   // Fail-closed cleanup: revoke every granted path, drop the container
@@ -438,6 +486,10 @@ int RunSandboxLauncher(const std::string &policyPath, const std::string &scriptP
   auto failClosed = [&](const std::string &msg) -> int {
     for (const std::wstring &path : grantedPaths) {
       RevokePathAccess(path, containerSid);
+    }
+    if (!loopbackSidText.empty()) {
+      RunLoopbackExempt(false, loopbackSidText);
+      loopbackSidText.clear();
     }
     FreeSid(containerSid);
     DeleteAppContainerProfile(containerName.c_str());
@@ -795,6 +847,11 @@ int RunSandboxLauncher(const std::string &policyPath, const std::string &scriptP
   }
   for (const std::wstring &path : grantedPaths) {
     RevokePathAccess(path, containerSid);
+  }
+  if (!loopbackSidText.empty()) {
+    // Best-effort removal of the run's loopback enrollment; the next run
+    // with the same policy enrolls its identity again.
+    RunLoopbackExempt(false, loopbackSidText);
   }
   FreeSid(containerSid);
   DeleteAppContainerProfile(containerName.c_str());
