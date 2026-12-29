@@ -21,6 +21,13 @@ param(
 $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $projectRoot = Split-Path -Parent $scriptDir
 
+# Per-tree temp tag: two checkouts on one host share %TEMP%, and the suite's
+# startup cleanup, the shared language-runtime archive and the per-UT build
+# files are not safe to share - one suite wiping or rebuilding them deletes
+# another suite's in-flight objects mid-compile (missing .obj, unresolved
+# archive symbols).
+$script:utTempTag = "alang_" + ((($projectRoot -replace '^[A-Za-z]:', '') -replace '[\\/]+', '_').Trim('_'))
+
 function Show-Usage {
     Write-Host @"
 ALang Test Suite Runner (Windows)
@@ -63,8 +70,8 @@ if ($help -or $h) {
     exit 0
 }
 
-# Clean stale temp files from previous runs
-Get-ChildItem $env:TEMP -Filter "alang_*" -ErrorAction SilentlyContinue |
+# Clean stale temp files from previous runs of THIS tree
+Get-ChildItem $env:TEMP -Filter "$($script:utTempTag)*" -ErrorAction SilentlyContinue |
     Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
 
 # Categories to test. Order is presentation order for -List and the
@@ -463,8 +470,8 @@ if (Test-Path $cmakeCache) {
 # Shared language-runtime archive for the heavy UTs (mirrors tests/run.sh's
 # ut_lang_archive): the runtime compiles once and every heavy UT links the
 # archive, instead of re-running cl over 40+ sources per harness.
-$script:UtLangObjDir = Join-Path $env:TEMP "alang_ut_langobj"
-$script:UtLangLib = Join-Path $env:TEMP "alang_ut_langobj.lib"
+$script:UtLangObjDir = Join-Path $env:TEMP "$($script:utTempTag)_langobj"
+$script:UtLangLib = Join-Path $env:TEMP "$($script:utTempTag)_langobj.lib"
 
 function Test-UtLangArchiveFresh {
     if (-not (Test-Path $script:UtLangLib)) {
@@ -1036,13 +1043,13 @@ function RunTestRound {
             # Heavy UTs compile their own TU into a temp dir (cl requires the
             # trailing backslash) so the repo working directory is not littered.
             if ($needsLangObj) {
-                $objDir = Join-Path $env:TEMP ("alang_ut_objs_$utName")
+                $objDir = Join-Path $env:TEMP ("$($script:utTempTag)_objs_$utName")
                 New-Item -ItemType Directory -Path $objDir -Force | Out-Null
             }
 
             $utBuilt = $false
             foreach ($srcFile in $testSrcs) {
-                $outBin = Join-Path $env:TEMP "alang_ut_$utName.exe"
+                $outBin = Join-Path $env:TEMP "$($script:utTempTag)_$utName.exe"
 
                 if ($clFound) {
                     $srcArgs = "`"$($srcFile.FullName)`""
@@ -1176,7 +1183,7 @@ function RunTestRound {
                     # Print only the error-shaped lines; the full log survives
                     # in TEMP for triage.
                     if ($buildOut) {
-                        $errLog = Join-Path $env:TEMP "alang_ut_$utName.builderr.log"
+                        $errLog = Join-Path $env:TEMP "$($script:utTempTag)_$utName.builderr.log"
                         $buildOut | Set-Content -Path $errLog
                         Write-Host "      full compiler output: $errLog"
                         $errLines = $buildOut | Where-Object { $_ -match 'error|fatal|LNK[0-9]' } | Select-Object -First 30
@@ -1233,9 +1240,9 @@ function RunTestRound {
                 # makes (silent non-zero exits for the whole UT section), and
                 # the files double as the failure diagnostics the transcript
                 # otherwise never shows.
-                $utOutFile = Join-Path $env:TEMP "alang_ut_${utName}_out.txt"
-                $utErrFile = Join-Path $env:TEMP "alang_ut_${utName}_err.txt"
-                $utEcFile = Join-Path $env:TEMP "alang_ut_${utName}_ec.txt"
+                $utOutFile = Join-Path $env:TEMP "$($script:utTempTag)_${utName}_out.txt"
+                $utErrFile = Join-Path $env:TEMP "$($script:utTempTag)_${utName}_err.txt"
+                $utEcFile = Join-Path $env:TEMP "$($script:utTempTag)_${utName}_ec.txt"
                 # cmd-script wrapper: the child's exit code lands in a file
                 # because the Start-Process ExitCode property is unreliable
                 # across hosts (a null read as non-zero failed every clean
@@ -1243,7 +1250,7 @@ function RunTestRound {
                 # the child's own console (a dead driver console cannot
                 # break its writes) and expands %ERRORLEVEL% per line, which
                 # the one-liner /c form cannot do without escape gymnastics.
-                $utWrapFile = Join-Path $env:TEMP "alang_ut_${utName}_wrap.cmd"
+                $utWrapFile = Join-Path $env:TEMP "$($script:utTempTag)_${utName}_wrap.cmd"
                 Set-Content -Path $utWrapFile -Value "@`"$outBin`" > `"$utOutFile`" 2> `"$utErrFile`"`r`n@call echo %ERRORLEVEL% > `"$utEcFile`""
                 try {
                     $p = Start-Process -FilePath $utWrapFile -NoNewWindow -PassThru
