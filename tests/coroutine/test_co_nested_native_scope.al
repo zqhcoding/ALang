@@ -49,7 +49,7 @@ function PopenWorker() {
 }
 
 c3 = co PopenWorker()
-result3 = c3.result
+result3 = c3.result.replace("\r\n", "\n")
 assert(result3 == "nested_native\n")
 
 # Test 4: stress test — repeated native calls with string args

@@ -20,6 +20,8 @@
 #include <windows.h>
 #include <tlhelp32.h>
 #include <dbghelp.h>
+#include <fcntl.h>
+#include <io.h>
 #pragma comment(lib, "dbghelp.lib")
 #else
 #include <csignal>
@@ -1049,6 +1051,16 @@ static void InstallAbortForensics() {
 
 /* Command-Line Interface */
 int main(int argc, char **argv) {
+#if defined(_WIN32)
+  // The pipe and file forms of stdout carry exactly the bytes the runtime
+  // writes (LF line endings, POSIX-consistent with the other platforms):
+  // the CRT's default text mode would translate every print's newline to
+  // CRLF and make child-interpreter output platform-dependent. The console
+  // keeps the text mode, where CRLF is what renders correctly.
+  if (GetFileType(GetStdHandle(STD_OUTPUT_HANDLE)) != FILE_TYPE_CHAR) {
+    _setmode(_fileno(stdout), _O_BINARY);
+  }
+#endif
   // The raw last token decides the no-script shape below: argp permutes argv
   // during parsing, so the original tail is captured before any rewriting.
   const std::string lastRawArg = argc > 1 ? argv[argc - 1] : "";
