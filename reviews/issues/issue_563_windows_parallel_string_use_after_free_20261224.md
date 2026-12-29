@@ -3,7 +3,7 @@
 - **分类**: GC（字符串槽的引用计数路径）/ 调度（Windows 强并行模式）
 - **风险**: 高（进程崩溃。非确定性：Windows 全量轮的三个模式轮中只在 Forced-Parallel 轮出现一次）
 - **日期**: 2026-12-24
-- **状态**: open（取证立案；未修复）
+- **状态**: tofix（2026-12-29 开发方修复完成（drain 级联并入 dead-set），待审计方验收）（取证立案；未修复）
 
 ## 现象（实测，Windows 主机，树 `8b577d2a6` 全量验证轮，Forced-Parallel 轮）
 
@@ -164,3 +164,16 @@ FreeObject 后将 h 加入 sweptSet，且级联中 rc 打零并入队的子对�
 复现命令、复现率、符号化栈、机制窗口齐备；修复实现与验证为下一会话首项。
 取证文本随工单存档：issue_563_rwdi563_35.log（前序 issue_563_hunt563_31/38.log
 为 release 面）。minidump 与 rwdi 崩溃转储留在验证树根，未归档。
+
+## 2026-12-29 修复落地
+
+DrainDeferredDestroys 的释放 dead-set 改为收集器持有的 drainConsumed_：
+吸收调用方已安装的 freed 集（EndSweep 的 sweepBuffer_ / 显式 collect 的
+toFree），随 drain 级联增长（每个条目 FreeObject 后并入、级联新入队的
+子对象即时并入），跨 fixpoint 多 pass 累积；直调返回时按旧契约清空指针。
+共享子对象被前序级联消费后，后序条目的 ReleaseChildSlot 经
+t_endSweepDeadSet 命中即退化为清槽，欠额解引用/重入释放内存的窗口关闭。
+
+验证：macOS gc 全量轮（475/475 ×2、mem suite 133/95/94 全绿）；Windows
+RWDI 复现负载修复前 1/40 崩溃、修复后 60/60 全净（[SLABBAD]/[CRASH]/
+[SLABDEAD] 零命中）。
