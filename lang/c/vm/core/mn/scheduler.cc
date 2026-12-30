@@ -2246,7 +2246,7 @@ void VM::MnWaitForResult(HeapFrame *hf, const std::chrono::steady_clock::time_po
   if (self == nullptr || self == hf) {
     return;
   }
-  if (deadline != nullptr && std::chrono::steady_clock::now() >= *deadline) {
+  if (deadline != nullptr && TimeoutNow() >= *deadline) {
     AbandonResultWait(self, hf);
     throw TimeoutError("wait timed out", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
                        GetCurrentColLen());
@@ -2349,7 +2349,7 @@ Slot VM::PoolThreadWaitDone(HeapFrame *hf, const std::chrono::steady_clock::time
       }
       return hf->result;
     }
-    if (deadline != nullptr && std::chrono::steady_clock::now() >= *deadline) {
+    if (deadline != nullptr && TimeoutNow() >= *deadline) {
       throw TimeoutError("wait timed out", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
                          GetCurrentColLen());
     }

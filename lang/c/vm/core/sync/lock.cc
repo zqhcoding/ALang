@@ -404,7 +404,7 @@ Slot VM::HandleScopeMethod(Object *sc, const std::string &method, const SlotArgs
         throw ValueError("timeout must be >= 0", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
                          GetCurrentColLen());
       }
-      deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(ms);
+      deadline = TimeoutNow() + std::chrono::milliseconds(ms);
       hasDeadline = true;
     }
     // The join drives children with NO scope lock held: a child calling
@@ -583,7 +583,7 @@ Slot VM::HandleWaitGroupMethod(Object *wgObj, const std::string &method, const S
         throw ValueError("timeout must be >= 0", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
                          GetCurrentColLen());
       }
-      deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(ms);
+      deadline = TimeoutNow() + std::chrono::milliseconds(ms);
       hasDeadline = true;
     } else if (args.size() > 1) {
       throw TypeError("wait([timeoutMs]) takes at most 1 argument", GetCurrentFileName(), GetCurrentLineno(),
@@ -606,8 +606,7 @@ Slot VM::HandleWaitGroupMethod(Object *wgObj, const std::string &method, const S
       // never fire again - a silent permanent hang).
       int64_t remainingMs = -1;
       if (hasDeadline) {
-        remainingMs =
-          std::chrono::duration_cast<std::chrono::milliseconds>(deadline - std::chrono::steady_clock::now()).count();
+        remainingMs = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - TimeoutNow()).count();
         if (remainingMs <= 0) {
           for (size_t i = 0; i < data->waiters.size();) {
             if (data->waiters[i] == self) {

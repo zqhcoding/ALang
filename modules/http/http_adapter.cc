@@ -207,6 +207,21 @@ static void HttpOverallTimeoutTimerCb(LangModuleApi *api, void *ctxPtr) {
   if (ctx == nullptr || ctx->resolved) {
     return;
   }
+  if (ctx->streamShared != nullptr) {
+    // A streaming wait: abort the stream, then let the resumed native call
+    // run its own abort path (it releases the context and the callback).
+    auto *ssp = static_cast<std::shared_ptr<HttpStreamState> *>(ctx->streamShared);
+    {
+      std::lock_guard<std::mutex> lock(ssp->get()->mtx);
+      ssp->get()->abort = true;
+      ssp->get()->active = false;
+      ssp->get()->errClass = kHttpErrTimeout;
+      ssp->get()->errcode = ETIMEDOUT;
+      ssp->get()->errorMsg = "http.post stream timed out";
+    }
+    HttpResumeCoro(api, ctx->langCoro, ctx);
+    return;
+  }
   ctx->resolved = 1;
   if (ctx->cancelled) {
     // The wait was abandoned (a nested-native refusal threw past the park):
@@ -223,6 +238,32 @@ static void HttpOverallTimeoutTimerCb(LangModuleApi *api, void *ctxPtr) {
   hlogw("[HttpAdapter] <<< overall deadline fired, resuming with TimeoutError");
   HttpResumeCoro(api, ctx->langCoro, ctx);
 }
+// True when the VM runs under a host-driven virtual clock: a client timeout
+// then passes on virtual time, and the adapter's event-loop timer is the only
+// timeout authority (the transport's real-time budgets are disabled).
+static bool HttpVirtualClock(LangModuleApi *api) {
+  const LangPolicyApi *policy = api->policy;
+  return policy != nullptr && policy->IsVirtualClock != nullptr && policy->IsVirtualClock(api) != 0;
+}
+
+// Arms the overall-deadline timer of a client wait under a virtual clock.
+// The GET path always arms it; the other verbs arm it only there, so an
+// ordinary run keeps relying on the transport's own budgets.
+static void HttpArmVirtualTimeout(LangModuleApi *api, HttpContext *ctx, double timeoutSec) {
+  if (!HttpVirtualClock(api)) {
+    return;
+  }
+  double overallMs = timeoutSec * 1000.0;
+  if (overallMs > 0.0 && overallMs <= 4294967295.0) {
+    LangLoopTimerOpts to;
+    to.structSize = sizeof(LangLoopTimerOpts);
+    to.delayMs = (uint32_t)overallMs;
+    to.cb = HttpOverallTimeoutTimerCb;
+    to.ctx = ctx;
+    ctx->timerHandle = api->loop->OpenTimer(api, &to);
+  }
+}
+
 static void HttpOnResponse(void *ctxPtr, HttpHvResult *result) {
   HttpContext *ctx = (HttpContext *)ctxPtr;
   if (ctx == nullptr) {
@@ -954,6 +995,7 @@ LangSlot HttpPost(LangModuleApi *api, void *data, const LangSlot *args, int argc
     ctx->streamShared = ssp;
     HttpHvPostStreamAsync(url, postBody, postLen, headers.data(), (int)headers.size(), timeoutSec, connectTimeoutSec,
                           verifyPeer, caBundle.c_str(), *ssp);
+    HttpArmVirtualTimeout(api, ctx, timeoutSec);
     for (const auto &h : headers) {
       free((void *)h.name);
       free((void *)h.value);
@@ -985,6 +1027,7 @@ LangSlot HttpPost(LangModuleApi *api, void *data, const LangSlot *args, int argc
   hlogd("[HttpAdapter] POST %s bodyLen=%d timeout=%.1fs headers=%d", url, postLen, timeoutSec, (int)headers.size());
   HttpHvPostAsync(url, postBody, postLen, headers.data(), (int)headers.size(), timeoutSec, connectTimeoutSec,
                   verifyPeer, caBundle.c_str(), api, HttpOnResponse, ctx);
+  HttpArmVirtualTimeout(api, ctx, timeoutSec);
   for (const auto &h : headers) {
     free((void *)h.name);
     free((void *)h.value);
@@ -2050,6 +2093,7 @@ static LangSlot HttpDoMethod(LangModuleApi *api, const LangSlot *args, int argc,
   HttpHvDoAsync(method, call.url, call.body, call.bodyLen, call.headers.data(), (int)call.headers.size(),
                 call.timeoutSec, call.connectTimeoutSec, call.verifyPeer, call.caBundle.c_str(), api, HttpOnResponse,
                 ctx);
+  HttpArmVirtualTimeout(api, ctx, call.timeoutSec);
   for (const auto &h : call.headers) {
     free((void *)h.name);
     free((void *)h.value);

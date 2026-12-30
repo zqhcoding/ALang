@@ -755,6 +755,23 @@ LangSlot SigWaitSignal(LangModuleApi *api, void *data, const LangSlot *args, int
         r.nonCoroCv.wait(lk);
       }
     }
+    // Under a host-driven virtual clock the timeout passes on virtual time:
+    // the wait polls in short slices and returns once the host has advanced
+    // the clock to the deadline, never because real time elapsed.
+    const LangPolicyApi *vmApi = api->policy;
+    if (vmApi != nullptr && vmApi->IsVirtualClock != nullptr && vmApi->IsVirtualClock(api) != 0 &&
+        vmApi->MonotonicNowNs != nullptr) {
+      const int64_t deadlineNs = vmApi->MonotonicNowNs(api) + static_cast<int64_t>(timeoutMs) * 1000000LL;
+      for (;;) {
+        if (r.pending[signum].exchange(false)) {
+          return api->MakeBool(api, 1);
+        }
+        if (vmApi->MonotonicNowNs(api) >= deadlineNs) {
+          return api->MakeBool(api, r.pending[signum].exchange(false) ? 1 : 0);
+        }
+        r.nonCoroCv.wait_for(lk, std::chrono::milliseconds(1));
+      }
+    }
     auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeoutMs);
     for (;;) {
       if (r.pending[signum].exchange(false)) {

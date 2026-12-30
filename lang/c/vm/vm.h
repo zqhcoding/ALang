@@ -1903,6 +1903,16 @@ class VM {
   void Pump() { PumpVirtual(); }
   void RunUntilIdle() { PumpVirtual(); }
   void WaitVirtualTime(int64_t targetMonoNs);
+  // Clock of the language-level timeouts (wait, select and result deadlines):
+  // under a host-driven virtual clock it reads the virtual monotonic time, so
+  // a timeout passes only when the host advances time to it; otherwise it is
+  // the steady clock. Time points of this clock compare with each other only.
+  std::chrono::steady_clock::time_point TimeoutNow() const {
+    if (virtualClock_) {
+      return std::chrono::steady_clock::time_point(std::chrono::steady_clock::duration(MonotonicNowNs()));
+    }
+    return std::chrono::steady_clock::now();
+  }
   void SetRandomSeed(uint64_t seed);
   uint64_t NextRandomU64();
   void SetTempRoot(const std::string &root);

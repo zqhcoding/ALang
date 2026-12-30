@@ -124,6 +124,23 @@ static void PtyPacedSleepMs(long ms) {
     // retry with the remaining time
   }
 }
+// Deadline of a read timeout on the VM clock: non-zero only when the VM
+// runs under a host-driven virtual clock, where a read times out on virtual
+// time and real time elapsed does not count.
+static int64_t PtyVirtualDeadlineNs(LangModuleApi *api, int timeoutMs) {
+  const LangPolicyApi *policy = api->policy;
+  if (timeoutMs < 0 || policy == nullptr || policy->IsVirtualClock == nullptr || policy->IsVirtualClock(api) == 0 ||
+      policy->MonotonicNowNs == nullptr) {
+    return 0;
+  }
+  return policy->MonotonicNowNs(api) + static_cast<int64_t>(timeoutMs) * 1000000LL;
+}
+
+static bool PtyVirtualDeadlinePassed(LangModuleApi *api, int64_t deadlineNs) {
+  const LangPolicyApi *policy = api->policy;
+  return deadlineNs != 0 && policy->MonotonicNowNs(api) >= deadlineNs;
+}
+
 // poll() with EINTR-safe remaining-time pacing; timeoutMs < 0 waits
 // indefinitely (retrying across interrupts). Returns poll's verdict.
 static int PtyPollFd(struct pollfd *pfd, int timeoutMs) {
@@ -235,6 +252,28 @@ static void PtyCancelInFlightRead(LangModuleApi *api, void *obj) {
   }
   static_cast<PtyAsyncContext *>(ptr)->cancelFlag.store(1, std::memory_order_relaxed);
 }
+// poll() paced by the VM clock: under a host-driven virtual clock the wait
+// polls in short slices until data arrives or the virtual deadline passes;
+// otherwise it is the real-time poll. Returns poll's verdict.
+static int PtyPollTimed(LangModuleApi *api, struct pollfd *pfd, int timeoutMs, std::atomic<int> *cancelFlag) {
+  const int64_t deadlineNs = PtyVirtualDeadlineNs(api, timeoutMs);
+  if (deadlineNs == 0) {
+    return PtyPollFd(pfd, timeoutMs);
+  }
+  for (;;) {
+    if (cancelFlag != nullptr && cancelFlag->load(std::memory_order_relaxed) != 0) {
+      return 0;
+    }
+    const int ret = poll(pfd, 1, 0);
+    if (ret != 0) {
+      return ret;
+    }
+    if (PtyVirtualDeadlinePassed(api, deadlineNs)) {
+      return 0;
+    }
+    PtyPacedSleepMs(1);
+  }
+}
 // poll() with a cancellation escape: long and indefinite waits are sliced
 // into ~50ms poll slices with a cancelFlag check between slices, so a
 // close on another thread stops the pool job promptly and releases the fd
@@ -264,6 +303,17 @@ static int PtyPollCancellable(struct pollfd *pfd, int timeoutMs, PtyAsyncContext
     // Slice elapsed or interrupted: re-check cancel and deadline.
   }
 }
+// Read-side poll of a parked pty read: paced by the VM clock under a
+// host-driven virtual clock (the read times out on virtual time), the
+// real-time cancellable poll otherwise.
+static int PtyPollRead(struct pollfd *pfd, PtyAsyncContext *ctx) {
+  auto *api = static_cast<LangModuleApi *>(ctx->langApi);
+  if (PtyVirtualDeadlineNs(api, ctx->timeoutMs) != 0) {
+    return PtyPollTimed(api, pfd, ctx->timeoutMs, &ctx->cancelFlag);
+  }
+  return PtyPollCancellable(pfd, ctx->timeoutMs, ctx);
+}
+
 // Park release callback (LangParkOpts::cleanup). VM shutdown invokes this
 // for HeapFrames abandoned in CORO_WAITING state, freeing the
 // PtyAsyncContext that would otherwise leak at process exit.
@@ -1063,7 +1113,7 @@ LangSlot PtyRead(LangModuleApi *api, void *data, const LangSlot *args, int argc)
     pfd.fd = masterFd;
     pfd.events = POLLIN;
     api->vm->BeginNativeWait(api);
-    int ret = PtyPollFd(&pfd, timeoutMs);
+    int ret = PtyPollTimed(api, &pfd, timeoutMs, nullptr);
     api->vm->EndNativeWait(api);
     if (ret < 0) {
       RaisePtyErrnoError(api, "pty.read: poll failed", errno);
@@ -1113,7 +1163,7 @@ LangSlot PtyRead(LangModuleApi *api, void *data, const LangSlot *args, int argc)
         struct pollfd pfd;
         pfd.fd = pc->masterFd;
         pfd.events = POLLIN;
-        int ret = PtyPollCancellable(&pfd, pc->timeoutMs, pc);
+        int ret = PtyPollRead(&pfd, pc);
         if (ret > 0) {
           ssize_t n = read(pc->masterFd, buf, sizeof(buf) - 1);
           if (n > 0) {
@@ -1698,7 +1748,7 @@ LangSlot PtyReadBytes(LangModuleApi *api, void *data, const LangSlot *args, int 
           struct pollfd pfd;
           pfd.fd = pc->masterFd;
           pfd.events = POLLIN;
-          int ret = PtyPollCancellable(&pfd, pc->timeoutMs, pc);
+          int ret = PtyPollRead(&pfd, pc);
           if (ret < 0) {
             pc->readErrno = errno;
             pc->errorMsg = strdup("pty.readBytes: poll failed");
@@ -1760,7 +1810,7 @@ LangSlot PtyReadBytes(LangModuleApi *api, void *data, const LangSlot *args, int 
   struct pollfd pfd;
   pfd.fd = masterFd;
   pfd.events = POLLIN;
-  int ret = PtyPollFd(&pfd, timeoutMs);
+  int ret = PtyPollTimed(api, &pfd, timeoutMs, nullptr);
   if (ret < 0) {
     RaisePtyErrnoError(api, "pty.readBytes: poll failed", errno);
     return api->MakeBytes(api, "", 0);

@@ -223,7 +223,7 @@ bool VM::ParseWaitTimeout(const SlotArgsView &args, std::chrono::steady_clock::t
     throw ValueError("timeout must be >= 0", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
                      GetCurrentColLen());
   }
-  *outDeadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(ms);
+  *outDeadline = TimeoutNow() + std::chrono::milliseconds(ms);
   return true;
 }
 
@@ -430,7 +430,7 @@ Slot VM::MultiTargetWorkerWait(MultiWaitMode mode, const std::vector<HeapFrame *
         return result;
       }
     }
-    if (hasDeadline && std::chrono::steady_clock::now() >= deadlineLocal) {
+    if (hasDeadline && TimeoutNow() >= deadlineLocal) {
       deregisterAll();
       disposeState();
       throw TimeoutError(isAny ? "waitAny timed out" : "waitAll timed out", GetCurrentFileName(), GetCurrentLineno(),
@@ -511,7 +511,7 @@ Slot VM::MultiTargetWorkerWait(MultiWaitMode mode, const std::vector<HeapFrame *
     // before the deadline, and the re-dispatched wait re-checks the
     // deadline exactly, so an overshoot converges on the timeout throw.
     if (hasDeadline && eventLoop_ != nullptr) {
-      const auto remaining = deadlineLocal - std::chrono::steady_clock::now();
+      const auto remaining = deadlineLocal - TimeoutNow();
       if (remaining <= std::chrono::steady_clock::duration::zero()) {
         deregisterAll();
         disposeState();
@@ -662,7 +662,7 @@ Slot VM::IntrinsicWaitAny(const SlotArgsView &args) {
         pumped = true;
       }
     }
-    if (hasDeadline && std::chrono::steady_clock::now() >= deadline) {
+    if (hasDeadline && TimeoutNow() >= deadline) {
       throw TimeoutError("waitAny timed out", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
                          GetCurrentColLen());
     }
@@ -700,9 +700,7 @@ Slot VM::IntrinsicWaitAny(const SlotArgsView &args) {
               eventLoop_, 25,
               [](void *ctx, int, uint32_t) { lang::StopEventLoop(static_cast<lang::EventLoop *>(ctx)); }, eventLoop_);
             if (hasDeadline) {
-              auto remainingMs =
-                std::chrono::duration_cast<std::chrono::milliseconds>(deadline - std::chrono::steady_clock::now())
-                  .count();
+              auto remainingMs = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - TimeoutNow()).count();
               if (remainingMs > 0) {
                 deadlineTimer = LangEventLoopAddTimer(
                   eventLoop_, static_cast<uint32_t>(std::max<int64_t>(remainingMs, 1)),
@@ -782,7 +780,7 @@ Slot VM::HandleCoroMethod(HeapFrame *hf, const std::string &method, const SlotAr
       throw ValueError("timeout must be >= 0", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
                        GetCurrentColLen());
     }
-    deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(ms);
+    deadline = TimeoutNow() + std::chrono::milliseconds(ms);
     hasDeadline = true;
   }
   Slot result;
@@ -987,7 +985,7 @@ depthCapResolved:
       }
     } assistDrive(this, hf);
     while (hf->state != CORO_DONE) {
-      if (deadline != nullptr && std::chrono::steady_clock::now() >= *deadline) {
+      if (deadline != nullptr && TimeoutNow() >= *deadline) {
         AbandonResultWait(E().currentCoro_, hf);
         throw TimeoutError("wait timed out", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
                            GetCurrentColLen());
@@ -1051,7 +1049,7 @@ depthCapResolved:
   int stallCount = 0;
   try {
     while (hf->state != CORO_DONE) {
-      if (deadline != nullptr && std::chrono::steady_clock::now() >= *deadline) {
+      if (deadline != nullptr && TimeoutNow() >= *deadline) {
         AbandonResultWait(E().currentCoro_, hf);
         throw TimeoutError("wait timed out", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
                            GetCurrentColLen());
@@ -1326,8 +1324,7 @@ depthCapResolved:
           void *parallelKickTimer = nullptr;
           if (deadline != nullptr) {
             const auto remainingMs =
-              std::chrono::duration_cast<std::chrono::milliseconds>(*deadline - std::chrono::steady_clock::now())
-                .count();
+              std::chrono::duration_cast<std::chrono::milliseconds>(*deadline - TimeoutNow()).count();
             if (remainingMs > 0) {
               // Wake the blocking pump when the deadline passes: the timer
               // stops the loop so the top-of-loop deadline check can throw

@@ -702,6 +702,39 @@ static int PtyReadPipe(HANDLE pipe, char *buf, int bufSize, DWORD waitMs) {
     return 0;
   }
 }
+// Deadline of a read timeout on the VM clock: non-zero only when the VM
+// runs under a host-driven virtual clock, where a read times out on virtual
+// time and real time elapsed does not count.
+static int64_t PtyVirtualDeadlineNs(LangModuleApi *api, int timeoutMs) {
+  const LangPolicyApi *policy = api->policy;
+  if (timeoutMs < 0 || policy == nullptr || policy->IsVirtualClock == nullptr || policy->IsVirtualClock(api) == 0 ||
+      policy->MonotonicNowNs == nullptr) {
+    return 0;
+  }
+  return policy->MonotonicNowNs(api) + static_cast<int64_t>(timeoutMs) * 1000000LL;
+}
+
+static bool PtyVirtualDeadlinePassed(LangModuleApi *api, int64_t deadlineNs) {
+  const LangPolicyApi *policy = api->policy;
+  return deadlineNs != 0 && policy->MonotonicNowNs(api) >= deadlineNs;
+}
+
+// Pipe read paced by the VM clock: under a host-driven virtual clock the
+// read polls in short slices until data arrives or the virtual deadline
+// passes; otherwise it is the real-time read.
+static int PtyReadPipeTimed(LangModuleApi *api, HANDLE pipe, char *buf, int bufSize, int timeoutMs) {
+  const int64_t deadlineNs = PtyVirtualDeadlineNs(api, timeoutMs);
+  if (deadlineNs == 0) {
+    return PtyReadPipe(pipe, buf, bufSize, (timeoutMs < 0) ? INFINITE : static_cast<DWORD>(timeoutMs));
+  }
+  for (;;) {
+    const int n = PtyReadPipe(pipe, buf, bufSize, 10);
+    if (n != 0 || PtyVirtualDeadlinePassed(api, deadlineNs)) {
+      return n;
+    }
+  }
+}
+
 LangSlot PtyRead(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   if (api->coro->ResumeContext(api) != nullptr) {
     PtyAsyncContext *ctx = static_cast<PtyAsyncContext *>(api->coro->ResumeContext(api));
@@ -754,8 +787,7 @@ LangSlot PtyRead(LangModuleApi *api, void *data, const LangSlot *args, int argc)
   }
   if (api->coro->Frame(api) == nullptr) {
     char buf[kPtyBufSize];
-    DWORD waitMs = (timeoutMs < 0) ? INFINITE : static_cast<DWORD>(timeoutMs);
-    int n = PtyReadPipe(outRead, buf, sizeof(buf) - 1, waitMs);
+    int n = PtyReadPipeTimed(api, outRead, buf, sizeof(buf) - 1, timeoutMs);
     if (n > 0) {
       // Deterministic DA1 handshake: if this chunk carries the query,
       // answer it now (also stops the startup fallback burst).
@@ -780,8 +812,8 @@ LangSlot PtyRead(LangModuleApi *api, void *data, const LangSlot *args, int argc)
       [](void *c) {
         auto *pc = static_cast<PtyAsyncContext *>(c);
         char buf[kPtyBufSize];
-        DWORD waitMs = (pc->timeoutMs < 0) ? INFINITE : static_cast<DWORD>(pc->timeoutMs);
-        int n = PtyReadPipe(pc->readHandle, buf, sizeof(buf) - 1, waitMs);
+        int n = PtyReadPipeTimed(static_cast<LangModuleApi *>(pc->langApi), pc->readHandle, buf, sizeof(buf) - 1,
+                                 pc->timeoutMs);
         if (n > 0) {
           // Deterministic DA1 handshake: if this chunk carries the query,
           // answer it now (also stops the startup fallback burst).
@@ -873,8 +905,7 @@ LangSlot PtyReadBytes(LangModuleApi *api, void *data, const LangSlot *args, int 
   if (api->coro->Frame(api) == nullptr) {
     // Direct (non-coroutine) context: blocking poll+read on the caller thread.
     char buf[kPtyBufSize];
-    DWORD waitMs = (timeoutMs < 0) ? INFINITE : static_cast<DWORD>(timeoutMs);
-    int n = PtyReadPipe(outRead, buf, sizeof(buf), waitMs);
+    int n = PtyReadPipeTimed(api, outRead, buf, sizeof(buf), timeoutMs);
     if (n > 0) {
       // Deterministic DA1 handshake: if this chunk carries the query, answer
       // it now (parity with pty.read).
@@ -901,8 +932,8 @@ LangSlot PtyReadBytes(LangModuleApi *api, void *data, const LangSlot *args, int 
       [](void *c) {
         auto *pc = static_cast<PtyAsyncContext *>(c);
         char buf[kPtyBufSize];
-        DWORD waitMs = (pc->timeoutMs < 0) ? INFINITE : static_cast<DWORD>(pc->timeoutMs);
-        int n = PtyReadPipe(pc->readHandle, buf, sizeof(buf), waitMs);
+        int n =
+          PtyReadPipeTimed(static_cast<LangModuleApi *>(pc->langApi), pc->readHandle, buf, sizeof(buf), pc->timeoutMs);
         if (n > 0) {
           // Deterministic DA1 handshake: if this chunk carries the query,
           // answer it now (parity with pty.read).

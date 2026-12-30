@@ -598,6 +598,16 @@ void HttpHvDoAsync(const char *method, const char *url, const char *body, int bo
     return;
   }
   hlogi("[HttpHv] >>> %s %s bodySize=%d headers=%d", method, url, bodyLen, numHeaders);
+  // Under a host-driven virtual clock the caller's overall timer decides the
+  // timeout on virtual time; the transport's real-time budgets are lifted so
+  // elapsed real time cannot end the request first.
+  {
+    const LangPolicyApi *policy = api->policy;
+    if (policy != nullptr && policy->IsVirtualClock != nullptr && policy->IsVirtualClock(api) != 0) {
+      timeoutSec = 65535.0;
+      connectTimeoutSec = 65535.0;
+    }
+  }
   auto *task = new HttpRequestTask();
   task->method = method ? method : "GET";
   task->url = url;
@@ -896,6 +906,13 @@ void HttpHvPostStreamAsync(const char *url, const char *body, int bodyLen, HttpH
                            double timeoutSec, double connectTimeoutSec, bool verifyPeer, const char *caBundle,
                            const std::shared_ptr<HttpStreamState> &state) {
   hlogi("[HttpHv] >>> streaming POST %s bodySize=%d headers=%d", url, bodyLen, numHeaders);
+  {
+    const LangPolicyApi *policy = state->api->policy;
+    if (policy != nullptr && policy->IsVirtualClock != nullptr && policy->IsVirtualClock(state->api) != 0) {
+      timeoutSec = 65535.0;
+      connectTimeoutSec = 65535.0;
+    }
+  }
   auto *task = new HttpStreamTask();
   task->url = url ? url : "";
   task->timeoutSec = timeoutSec;

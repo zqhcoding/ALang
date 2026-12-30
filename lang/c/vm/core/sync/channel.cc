@@ -846,7 +846,7 @@ Slot VM::IntrinsicChannelSelect(const SlotArgsView &args) {
       throw ValueError("timeout must be >= 0", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
                        GetCurrentColLen());
     }
-    deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(ms);
+    deadline = TimeoutNow() + std::chrono::milliseconds(ms);
     hasDeadline = true;
   }
 
@@ -1360,7 +1360,7 @@ Slot VM::IntrinsicChannelSelect(const SlotArgsView &args) {
     teardownState();
     return returnPair(-1, Slot::Void());
   };
-  if (hasDeadline && std::chrono::steady_clock::now() >= deadline) {
+  if (hasDeadline && TimeoutNow() >= deadline) {
     // Terminal timeout return: clear the parked select state. A stale state
     // makes the next call take the resume path, reuse the expired deadline,
     // and return instantly - a busy spin that never parks and starves the
@@ -1478,7 +1478,7 @@ Slot VM::IntrinsicChannelSelect(const SlotArgsView &args) {
     // through its caller's whole iteration budget without ever arming a
     // timer or parking (the quiescent-pump wedge: the sender stayed parked
     // on a full channel after every consumer exited its loop).
-    const auto remaining = deadline - std::chrono::steady_clock::now();
+    const auto remaining = deadline - TimeoutNow();
     if (remaining <= std::chrono::steady_clock::duration::zero()) {
       // The deadline expired between the expiry check and the park: same
       // commit-or-abandon resolution as the first terminal return.
