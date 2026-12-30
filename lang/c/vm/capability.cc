@@ -360,6 +360,24 @@ CapabilityDecision VM::CheckUnixSocketPath(const std::string &path) {
   return policy.auditMode ? CapabilityDecision::Audit : CapabilityDecision::Deny;
 }
 
+// A bare-name executable rule matches the basename exactly. On Windows the
+// executable name lookup ignores the .exe extension, so a rule that names the
+// program without it admits the same program (cmd admits cmd.exe); file
+// names are case-insensitive there.
+static bool ExecutableNameMatches(const std::string &baseName, const std::string &rule) {
+  if (baseName == rule) {
+    return true;
+  }
+#ifdef _WIN32
+  if (baseName.size() == rule.size() + 4 && _stricmp(baseName.c_str(), (rule + ".exe").c_str()) == 0) {
+    return true;
+  }
+  return _stricmp(baseName.c_str(), rule.c_str()) == 0;
+#else
+  return false;
+#endif
+}
+
 CapabilityDecision VM::CheckSpawn(const std::string &executable) {
   // Resolve the rule side to the same canonical spelling the call boundary
   // supplies: an executable path rule is canonicalized, a bare name rule
@@ -388,7 +406,7 @@ CapabilityDecision VM::CheckSpawn(const std::string &executable) {
     }
   }
   for (const auto &rule : policy.runDenyNames) {
-    if (baseName == rule || resolved == rule) {
+    if (ExecutableNameMatches(baseName, rule) || resolved == rule) {
       return CapabilityDecision::Deny;
     }
   }
@@ -408,7 +426,7 @@ CapabilityDecision VM::CheckSpawn(const std::string &executable) {
     }
   }
   for (const auto &rule : policy.runAllowNames) {
-    if (baseName == rule || resolved == rule || executable == rule) {
+    if (ExecutableNameMatches(baseName, rule) || resolved == rule || executable == rule) {
       return CapabilityDecision::Allow;
     }
   }
