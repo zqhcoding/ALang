@@ -841,7 +841,7 @@ park_swap_invariant / mn_chaos）复跑全绿；#278 守卫抽验全过。
 
 | # | 分类 | 风险 | 状态 | 标题 | 日期 | 测试用例路径 |
 |---|------|------|------|------|------|--------------|
-| 293 | vm/gc（对象生命周期 × finalizer） | 中 | **tofix（2026-12-30 审计方验收不通过；原记录：2026-11-24 延迟派发合入，待审计方验收；同批伙伴死引用回归由 #325 修复）** | 类方法 `__finalize` 不触发——CallFinalizer 仅走 native-handle 注册路径，method 形态析构从未执行（SPEC §17.1.2 偏差） | 2026-11-17 | tests/SPEC/17_memory_governance/2_lifecycle_finalize/test_finalize.al（契约保持） |
+| 293 | vm/gc（对象生命周期 × finalizer） | 中 | **tofix（2026-12-30 开发方补齐阻塞项，待审计方验收；此前：2026-12-30 审计方验收不通过）** | 类方法 `__finalize` 不触发——CallFinalizer 仅走 native-handle 注册路径，method 形态析构从未执行（SPEC §17.1.2 偏差） | 2026-11-17 | tests/SPEC/17_memory_governance/2_lifecycle_finalize/test_finalize.al（契约保持）阻塞项的处理记录见 `reviews/issues/tofix_issue_293.md`。 |
 | 294 | vm/ops（RUN_TENSOR 面） | 低 | **resolved（2026-11-25 定性修正 + 编译期前置合入）** | 类成员字符串值转 tensor 的转换缺口——死代码标记摘除，类成员注解改为编译期统一校验 | 2026-11-17 | tests/class/test_class_tensor_member_const_init.al |
 | 295 | jit/recorder | 中 | **resolved（2026-11-25 前置能力补齐后解锁；当日窗口内的下标寄存器污染回归转 #324）** | list 下标加载在 JIT 轨迹录制中不可用（entity 类型守卫拒收 IR_PTR，始终 Abort 侧退出） | 2026-11-19 | tests/jit/test_list_subscript_record.al；#324 守卫补变量下标形态 |
 | 296 | vm/semantics | 中 | **closed（invalid——误诊，2026-11-20 审计方裁定）** | str 与 number 混合相加静默拼接——**前提被证伪**：本机 release+ASan 双构建全形态探针均抛 `[AL3001] TypeError`；行为自 09-11 #16 修复持续至今无翻转窗口；疑似立单方使用了陈旧二进制。守卫注释失实（85a9ab3dd 引入）同批修正，`.expected` 钉未动 | 2026-11-19 | tests/type_annot/test_str_concat_error.al + .expected（契约不变） |
