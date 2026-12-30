@@ -16883,6 +16883,7 @@ At runtime `Inst_ImportModule` resolves modules in this order (`vm.cc`, `module_
 2. Entry-escaped modules (canonical names containing `__alc_parent_dir__`): the canonical name decodes into an entry-relative path and the physical `.al` file resolves under the entry directory (`module_path.cc ResolveEntryModuleFile`). This branch only intercepts names carrying the reserved marker and does not affect the existing lookups for stdlib, native, or entry-directory modules
 3. The regular lookup (`FindModuleFile`): the current file's directory → the entry directory → `AL_MODULE_PATH` → `<binDir>/../lib` → `/usr/lib/alang` (matching §13.1.13; the stdlib's pre-compiled `.alc`s and native `.so`s take this path, unaffected)
 4. The cache load: on a hit the bytecode loads straight from `<entryDir>/.alc/<canonical id>.alc`; on a miss the module compiles anchored to that entry (a unified `SetEntryDirectory` anchoring), then saves the cache
+5. Source-less modules (the source file was deleted and only the `.alc` remains): the runtime loads and runs the cache directly, the same path as a cache hit with the source present. When the compiler resolves an `import` it reads the cache and registers the module's class information (variable names, class names, class initializers and the module code), so a class inherited in the current module from a class of that module gets exactly the attribute layout, inherited methods and attribute initializers it gets while the source exists; the module's top-level functions and classes stay usable.
 
 ---
 
