@@ -4886,6 +4886,8 @@ arr = [1, 2, 3, 2, 2]
 
 Sorts the list in place using a stable sort and returns the list itself. The ordering is int < float < string < bool. Other types (lists, dicts, objects) sort after bool and are compared by object address. Sorting mixed types never raises an error, but the relative order of objects of the same type is unspecified, so do not rely on it.
 
+`sort` takes no arguments; any argument raises `TypeError`. The ordering is the builtin ranking above.
+
 ```al
 arr = [3, 1, 4, 1, 5]
 arr.sort()
@@ -4945,6 +4947,8 @@ arr = [3, 1, 4, 1, 5, 9]
 #### 9.7.14 sum
 
 Returns the sum of the numeric elements.
+
+The sum of an all-numeric list is returned as an int, or a float when any element is a float; an empty list returns 0. Any non-numeric element raises `TypeError`.
 
 ```al
 arr1 = [1, 2, 3, 4, 5]
@@ -5026,6 +5030,8 @@ arr = [1, 2, 3]
 #### 9.7.20 filter
 
 Keeps the elements for which the function returns true and returns a new list.
+
+The predicate's return value follows the condition truth table (§4.5.3): a container or a class instance is not usable as a boolean, and a predicate returning one raises `TypeError`.
 
 ```al
 function IsEven(x) {
@@ -5939,6 +5945,8 @@ r = d.map(DoubleVal)
 
 `d.filter(func)` calls `func(key, value)` per entry, keeping the entries that return true:
 
+The predicate's return value follows the condition truth table (§4.5.3): a container or a class instance is not usable as a boolean, and a predicate returning one raises `TypeError`.
+
 ```al
 function IsEven(k, v) {
   return v % 2 == 0
@@ -6159,6 +6167,8 @@ r = s.map(AddPrefix)
 #### 12.3.13 filter
 
 `s.filter(func)` keeps the elements for which func returns true and returns them as a new set:
+
+The predicate's return value follows the condition truth table (§4.5.3): a container or a class instance is not usable as a boolean, and a predicate returning one raises `TypeError`.
 
 ```al
 function StartsWith1(x) {

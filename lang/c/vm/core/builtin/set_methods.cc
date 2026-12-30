@@ -299,7 +299,15 @@ Slot VM::HandleSetMethod(Object *setObj, const std::string &method, const SlotAr
       NotifyContainerRead(setObj, m);
       std::vector<Slot> callArgs = {m};
       Slot filtered = CallFunctionAndReturn(funcCodeIndex, funcModule, funcUpvalues, callArgs, args[0]);
-      if (IsTruthy(filtered)) {
+      // The predicate's result follows the condition truth table (the
+      // rule of if/while and not): a container or a class instance is not
+      // usable as a boolean and raises TypeError instead of counting as true.
+      bool keep = false;
+      if (!SlotConditionTruth(filtered, keep)) {
+        throw TypeError("the filter predicate result is not usable as boolean: '" + ToString(filtered) + "'.",
+                        GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+      }
+      if (keep) {
         newSet->members.Insert(m);
       }
     }

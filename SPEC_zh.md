@@ -4913,6 +4913,8 @@ arr = [1, 2, 3, 2, 2]
 
 原地排序，排序是稳定的，返回列表自身。排序规则为 int < float < string < bool；其余类型（列表、字典、对象等）排在布尔值之后，按对象地址比较。混合类型排序不会报错，但同类对象之间的相对顺序不稳定，不要依赖这个顺序。
 
+`sort` 不接受参数，传入任何参数都抛出 `TypeError`；排序规则固定为上文规定的内建顺序。
+
 ```al
 arr = [3, 1, 4, 1, 5]
 arr.sort()
@@ -4962,6 +4964,8 @@ arr = []
 #### 9.7.13 min / max
 
 返回列表中的最小值或最大值，比较规则与 `sort` 相同。列表为空时抛出 `IndexError`。
+
+`min` 与 `max` 不接受参数，传入任何参数都抛出 `TypeError`。
 
 ```al
 arr = [3, 1, 4, 1, 5, 9]
@@ -5063,6 +5067,8 @@ arr = [1, 2, 3]
 #### 9.7.20 filter
 
 只保留使函数返回 true 的元素，返回新列表。
+
+谓词返回值按条件真值表（§4.5.3）判定：容器与类实例不能作为布尔值，谓词返回这类值时抛出 `TypeError`。
 
 ```al
 function IsEven(x) {
@@ -5980,6 +5986,8 @@ r = d.map(DoubleVal)
 
 `d.filter(func)` 对每个键值对调用 `func(key, value)`，保留返回 true 的条目：
 
+谓词返回值按条件真值表（§4.5.3）判定：容器与类实例不能作为布尔值，谓词返回这类值时抛出 `TypeError`。
+
 ```al
 function IsEven(k, v) {
   return v % 2 == 0
@@ -6200,6 +6208,8 @@ r = s.map(AddPrefix)
 #### 12.3.13 filter
 
 `s.filter(func)` 保留 func 返回 true 的元素，返回新集合：
+
+谓词返回值按条件真值表（§4.5.3）判定：容器与类实例不能作为布尔值，谓词返回这类值时抛出 `TypeError`。
 
 ```al
 function StartsWith1(x) {

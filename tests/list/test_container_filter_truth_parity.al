@@ -17,5 +17,8 @@ function Rejects(fn) {
 assert(Rejects(function() { return [1, 2].filter(function(x) { return [] }) }), "list.filter accepted a list result")
 assert(Rejects(function() { return [1, 2].filter(function(x) { return {} }) }), "list.filter accepted a dict result")
 assert(Rejects(function() { return {"a": 1, "b": 2}.filter(function(k, v) { return [] }) }), "dict.filter accepted a list result")
-assert([1, 2, 3, 4].filter(function(x) { return x % 2 }) == [1, 3], "numeric truth must keep working")
+# List equality compares by identity in this language, so the numeric case
+# checks the kept elements one by one.
+kept = [1, 2, 3, 4].filter(function(x) { return x % 2 })
+assert(kept.len == 2 && kept[0] == 1 && kept[1] == 3, "numeric truth must keep working")
 println("PASS filter follows the condition truth table")

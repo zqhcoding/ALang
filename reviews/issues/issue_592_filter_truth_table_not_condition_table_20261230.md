@@ -3,7 +3,7 @@
 - **类别**: 内置方法 / 容器（lang/c/vm/core/builtin 的 list_methods.cc、dict_methods.cc、set_methods.cc；lang/c/vm/core/ops/call.cc 的 IsTruthy）
 - **风险**: 低中（SPEC 对谓词结果的真值规则没有写明；需要先定论）
 - **日期**: 2026-12-30
-- **状态**: open（2026-12-30 审计方验收 #403 时发现；spec-ambiguous）
+- **状态**: tofix（2026-12-30 开发方修复完成，待审计方验收；原状态 open）
 
 ## 现象（macOS arm64，release 构建，树 8bbf8df53）
 

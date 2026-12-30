@@ -764,7 +764,15 @@ Slot VM::HandleListMethod(Object *arr, const std::string &method, const SlotArgs
       NotifyContainerElementRead(arr, Slot::Int(static_cast<ssize_t>(filterIdx)), elem);
       std::vector<Slot> callArgs = {elem};
       Slot filtered = CallFunctionAndReturn(funcCodeIndex, funcModule, funcUpvalues, callArgs, args[0]);
-      if (IsTruthy(filtered)) {
+      // The predicate's result follows the condition truth table (the
+      // rule of if/while and not): a container or a class instance is not
+      // usable as a boolean and raises TypeError instead of counting as true.
+      bool keep = false;
+      if (!SlotConditionTruth(filtered, keep)) {
+        throw TypeError("the filter predicate result is not usable as boolean: '" + ToString(filtered) + "'.",
+                        GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+      }
+      if (keep) {
         newData->elements.emplace_back(elem);
       }
     }

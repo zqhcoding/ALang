@@ -1,6 +1,7 @@
 # tofix_issue_403 — 容器方法语义七形态（六修一复核无缺陷）（#403）
 
-- **状态**: tofix（2026-12-30 审计方验收不通过，维持 tofix）
+- **状态**: tofix（2026-12-30 开发方补齐阻塞项，待审计方验收）
+- **此前状态记录**: tofix（2026-12-30 审计方验收不通过，维持 tofix）
 - **原状态记录**: tofix（2026-12-04 开发方修复完成，待审计方验收；2026-12-21 开发方补注）
 - **对应缺陷单**: `reviews/issues/issue_403_container_method_semantics_20261130.md`
 
@@ -35,3 +36,14 @@ slice/replace 非整数边界静默当缺省；sum 静默跳过非数值元素�
 ## 审计方验收记录（2026-12-30）
 
 验收不通过。`tests/list/test_container_method_semantics.al` 通过；filter 数值真值、join 分隔符 NUL、sort/min/max 参数、-0.0 哈希、list.slice 严格校验均已满足。残留：`str.slice` 与下标切片对非整数边界静默按缺省处理（另立 #591，守卫 `tests/string/test_string_slice_non_int_reject.al`）；filter 谓词返回容器或类实例时被当作真，与条件真值表不一致（另立 #592，守卫 `tests/list/test_container_filter_truth_parity.al`）。SPEC 中英文未同步：§9.7.14 sum 的非数值行为、§9.7.20/§11.5.15/§12.3.13 filter 的真值规则、§9.7.8 与 §9.7.13 的多余参数、§9.7.16 与 §10.7 切片的非整数边界。
+
+## 开发方处置记录（2026-12-30）
+
+验收记录列出的残留与文档项均已处理。
+
+- `str.slice` 与下标切片对非整数边界抛出 `TypeError`（另立为 #591）。
+- filter 谓词的返回值沿用条件真值表（另立为 #592）。
+- SPEC 中英文同步：§9.7.14 `sum` 的非数值元素抛 `TypeError`、含 float 时结果为 float、空列表为 0；§9.7.20、§11.5.15、
+  §12.3.13 filter 谓词的真值规则；§9.7.8 `sort` 与 §9.7.13 `min`/`max` 不接受参数；§9.7.16 与 §10.7 切片边界的类型规则。
+
+聚焦回归：macOS arm64 release 构建，`tests/run.sh --fresh --only gc,functions,error,class,builtin,list,string,module,json,dict,set,array,cache,coroutine,jit --no-ut --no-mem` 七个模式轮全部通过（主轮、单 worker、强制并行各 865/865，stress 194/194，GC stress、cycle、full 三轮各 92/92）
