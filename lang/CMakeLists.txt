@@ -73,12 +73,15 @@ if(NOT WIN32)
   list(APPEND ALANG_OBJ dl)
 endif()
 
-# Create al execution file
-add_executable(al cli/main.cc cli/options.cc cli/self_extract.cc cli/pack.cc cli/run_cmd.cc cli/capability_scan.cc cli/verify_cmd.cc cli/sandbox.cc)
+# Create al execution file. The strict sandbox policy parser shares the
+# vendored cJSON with the language server: policy errors are a fail-closed
+# surface, so hand-rolled text scanning is not acceptable there.
+add_executable(al cli/main.cc cli/options.cc cli/self_extract.cc cli/pack.cc cli/run_cmd.cc cli/capability_scan.cc cli/verify_cmd.cc cli/sandbox.cc ${PROJECT_SOURCE_DIR}/modules/json/cjson-src/cJSON.c)
 if(WIN32)
   target_sources(al PRIVATE cli/sandbox_win.cc)
 endif()
 target_link_libraries(al ${ALANG_OBJ})
+target_include_directories(al PRIVATE ${PROJECT_SOURCE_DIR}/modules/json/cjson-src)
 if(MSVC)
   # user32 must stay delay-loaded: the sandbox display grant references the
   # window-station and desktop APIs, and a static user32 import would fail

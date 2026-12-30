@@ -1,10 +1,13 @@
 #include "sandbox.h"
 
+#include <cJSON.h>
+
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <chrono>
 #include <fstream>
+#include <memory>
 #include <sstream>
 
 #if defined(__APPLE__)
@@ -64,135 +67,6 @@ std::string JsonEscape(const std::string &s) {
     }
   }
   return out;
-}
-
-bool ParseStringArray(const std::string &text, size_t start, size_t end, std::vector<std::string> *out,
-                      std::string *error) {
-  size_t i = start;
-  while (i < end) {
-    while (i < end && (text[i] == ' ' || text[i] == '\t' || text[i] == '\n' || text[i] == '\r' || text[i] == ',')) {
-      ++i;
-    }
-    if (i >= end || text[i] == ']') {
-      return true;
-    }
-    if (text[i] != '"') {
-      if (error != nullptr) {
-        *error = "sandbox policy: expected string in array";
-      }
-      return false;
-    }
-    ++i;
-    std::string item;
-    while (i < end && text[i] != '"') {
-      if (text[i] == '\\' && i + 1 < end) {
-        ++i;
-      }
-      item += text[i++];
-    }
-    if (i >= end) {
-      if (error != nullptr) {
-        *error = "sandbox policy: unterminated string";
-      }
-      return false;
-    }
-    ++i;
-    out->push_back(item);
-  }
-  return true;
-}
-
-bool ExtractKeyValue(const std::string &text, const std::string &key, size_t begin, size_t end, size_t *vstart,
-                     size_t *vend) {
-  const std::string needle = "\"" + key + "\"";
-  size_t pos = text.find(needle, begin);
-  if (pos == std::string::npos || pos >= end) {
-    return false;
-  }
-  pos = text.find(':', pos + needle.size());
-  if (pos == std::string::npos || pos >= end) {
-    return false;
-  }
-  ++pos;
-  while (pos < end && (text[pos] == ' ' || text[pos] == '\t' || text[pos] == '\n' || text[pos] == '\r')) {
-    ++pos;
-  }
-  if (pos >= end) {
-    return false;
-  }
-  if (text[pos] == '[' || text[pos] == '{') {
-    char open = text[pos];
-    char close = open == '[' ? ']' : '}';
-    int depth = 0;
-    bool inString = false;
-    for (size_t i = pos; i < end; ++i) {
-      char c = text[i];
-      if (c == '"' && (i == 0 || text[i - 1] != '\\')) {
-        inString = !inString;
-      }
-      if (inString) {
-        continue;
-      }
-      if (c == open) {
-        ++depth;
-      } else if (c == close) {
-        --depth;
-        if (depth == 0) {
-          *vstart = pos;
-          *vend = i + 1;
-          return true;
-        }
-      }
-    }
-    return false;
-  }
-  if (text[pos] == '"') {
-    *vstart = pos;
-    ++pos;
-    while (pos < end && text[pos] != '"') {
-      if (text[pos] == '\\' && pos + 1 < end) {
-        ++pos;
-      }
-      ++pos;
-    }
-    if (pos >= end) {
-      return false;
-    }
-    *vend = pos + 1;
-    return true;
-  }
-  size_t e = pos;
-  while (e < end && text[e] != ',' && text[e] != '}' && text[e] != '\n') {
-    ++e;
-  }
-  *vstart = pos;
-  *vend = e;
-  return true;
-}
-
-bool ParseQuotedOrArray(const std::string &text, size_t start, size_t end, std::vector<std::string> *arr) {
-  while (start < end && (text[start] == ' ' || text[start] == '\n' || text[start] == '\r' || text[start] == '\t')) {
-    ++start;
-  }
-  if (start >= end) {
-    return false;
-  }
-  if (text[start] == '[') {
-    return ParseStringArray(text, start + 1, end - 1, arr, nullptr);
-  }
-  if (text[start] == '"') {
-    std::string item;
-    size_t i = start + 1;
-    while (i < end && text[i] != '"') {
-      if (text[i] == '\\' && i + 1 < end) {
-        ++i;
-      }
-      item += text[i++];
-    }
-    arr->push_back(item);
-    return true;
-  }
-  return false;
 }
 
 #if defined(__linux__)
@@ -404,6 +278,73 @@ bool EnterSandboxNamespaces(bool network, bool mounts, std::string *error) {
 
 }  // namespace
 
+namespace {
+
+// RAII over a parsed cJSON document.
+struct CjsonDocument {
+  cJSON *root;
+  explicit CjsonDocument(cJSON *parsed) : root(parsed) {}
+  ~CjsonDocument() { cJSON_Delete(root); }
+};
+
+// True when two entries of the object share a key: cJSON keeps duplicates,
+// and a policy that repeats a key is ambiguous, not additive.
+bool HasDuplicateKeys(const cJSON *object) {
+  for (const cJSON *a = object->child; a != nullptr; a = a->next) {
+    for (const cJSON *b = a->next; b != nullptr; b = b->next) {
+      if (a->string != nullptr && b->string != nullptr && std::strcmp(a->string, b->string) == 0) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+// True when every key of the object is one of the known names; unknown keys
+// are a fail-closed error, never ignored input.
+bool HasOnlyKnownKeys(const cJSON *object, const char *const *names) {
+  for (const cJSON *item = object->child; item != nullptr; item = item->next) {
+    bool known = false;
+    for (size_t i = 0; names[i] != nullptr; ++i) {
+      if (item->string != nullptr && std::strcmp(item->string, names[i]) == 0) {
+        known = true;
+        break;
+      }
+    }
+    if (!known) {
+      return false;
+    }
+  }
+  return true;
+}
+
+// One string or an array of strings: both forms name one or more paths.
+bool ParseStringOrArray(const cJSON *item, std::vector<std::string> *out, const char *what, std::string *error) {
+  if (cJSON_IsString(item)) {
+    out->push_back(item->valuestring != nullptr ? item->valuestring : "");
+    return true;
+  }
+  if (cJSON_IsArray(item)) {
+    cJSON *entry = nullptr;
+    cJSON_ArrayForEach(entry, item) {
+      if (!cJSON_IsString(entry)) {
+        if (error != nullptr) {
+          *error = std::string("sandbox policy: ") + what + " must be an array of strings";
+        }
+        return false;
+      }
+      out->push_back(entry->valuestring != nullptr ? entry->valuestring : "");
+    }
+    return true;
+  }
+  if (error != nullptr) {
+    *error = std::string("sandbox policy: ") + what + " must be a string or an array of strings";
+  }
+  return false;
+}
+
+}  // namespace
+
 bool LoadSandboxPolicy(const std::string &path, SandboxPolicy *out, std::string *error) {
   std::ifstream in(path, std::ios::binary);
   if (!in) {
@@ -415,62 +356,129 @@ bool LoadSandboxPolicy(const std::string &path, SandboxPolicy *out, std::string 
   std::stringstream ss;
   ss << in.rdbuf();
   const std::string text = ss.str();
-  size_t vs = 0, ve = 0;
-  if (!ExtractKeyValue(text, "version", 0, text.size(), &vs, &ve)) {
+  // The whole document must be one JSON object: a policy file with trailing
+  // garbage or a truncated write is a fail-closed error, never a partial
+  // run. The parse end carries the rule (the vendored parser's
+  // null-termination flag mis-rejects whole-buffer documents), so trailing
+  // content is rejected here past optional whitespace.
+  const char *parseEnd = nullptr;
+  CjsonDocument document(cJSON_ParseWithLengthOpts(text.data(), text.size(), &parseEnd, false));
+  if (document.root == nullptr) {
+    if (error != nullptr) {
+      *error = "sandbox policy: not valid JSON (" +
+               (cJSON_GetErrorPtr() != nullptr ? std::string(cJSON_GetErrorPtr()) : std::string("parse failed")) + ")";
+    }
+    return false;
+  }
+  if (parseEnd != nullptr) {
+    const char *tail = parseEnd;
+    while (tail < text.data() + text.size() &&
+           (*tail == ' ' || *tail == '\t' || *tail == '\n' || *tail == '\r' || *tail == '\f' || *tail == '\v')) {
+      ++tail;
+    }
+    if (tail != text.data() + text.size()) {
+      if (error != nullptr) {
+        *error = "sandbox policy: trailing content after the policy document";
+      }
+      return false;
+    }
+  }
+  if (!cJSON_IsObject(document.root) || document.root->child == nullptr) {
+    if (error != nullptr) {
+      *error = "sandbox policy: the document must be a JSON object";
+    }
+    return false;
+  }
+  if (HasDuplicateKeys(document.root)) {
+    if (error != nullptr) {
+      *error = "sandbox policy: duplicate key";
+    }
+    return false;
+  }
+  static const char *const kTopLevelKeys[] = {"version", "fs", "exec", "net", "display", nullptr};
+  if (!HasOnlyKnownKeys(document.root, kTopLevelKeys)) {
+    if (error != nullptr) {
+      *error = "sandbox policy: unknown key (version, fs, exec, net, display are the accepted keys)";
+    }
+    return false;
+  }
+  const cJSON *version = cJSON_GetObjectItem(document.root, "version");
+  if (version == nullptr) {
     if (error != nullptr) {
       *error = "sandbox policy: missing version";
     }
     return false;
   }
-  int version = std::atoi(text.substr(vs, ve - vs).c_str());
-  if (version != 1) {
+  if (!cJSON_IsNumber(version) || version->valuedouble != 1.0) {
     if (error != nullptr) {
       *error = "sandbox policy: unsupported version";
     }
     return false;
   }
-  out->version = version;
-  size_t fsS = 0, fsE = 0;
-  if (ExtractKeyValue(text, "fs", 0, text.size(), &fsS, &fsE)) {
-    size_t s = 0, e = 0;
-    if (ExtractKeyValue(text, "read", fsS, fsE, &s, &e)) {
-      ParseQuotedOrArray(text, s, e, &out->fsRead);
+  out->version = 1;
+  const cJSON *fs = cJSON_GetObjectItem(document.root, "fs");
+  if (fs != nullptr) {
+    if (!cJSON_IsObject(fs)) {
+      if (error != nullptr) {
+        *error = "sandbox policy: fs must be an object";
+      }
+      return false;
     }
-    if (ExtractKeyValue(text, "write", fsS, fsE, &s, &e)) {
-      ParseQuotedOrArray(text, s, e, &out->fsWrite);
+    if (HasDuplicateKeys(fs)) {
+      if (error != nullptr) {
+        *error = "sandbox policy: duplicate key in fs";
+      }
+      return false;
     }
-    if (ExtractKeyValue(text, "deny", fsS, fsE, &s, &e)) {
-      ParseQuotedOrArray(text, s, e, &out->fsDeny);
+    static const char *const kFsKeys[] = {"read", "write", "deny", nullptr};
+    if (!HasOnlyKnownKeys(fs, kFsKeys)) {
+      if (error != nullptr) {
+        *error = "sandbox policy: unknown key in fs (read, write, deny are the accepted keys)";
+      }
+      return false;
+    }
+    const cJSON *read = cJSON_GetObjectItem(fs, "read");
+    if (read != nullptr && !ParseStringOrArray(read, &out->fsRead, "fs.read", error)) {
+      return false;
+    }
+    const cJSON *write = cJSON_GetObjectItem(fs, "write");
+    if (write != nullptr && !ParseStringOrArray(write, &out->fsWrite, "fs.write", error)) {
+      return false;
+    }
+    const cJSON *deny = cJSON_GetObjectItem(fs, "deny");
+    if (deny != nullptr && !ParseStringOrArray(deny, &out->fsDeny, "fs.deny", error)) {
+      return false;
     }
   }
-  size_t s = 0, e = 0;
-  if (ExtractKeyValue(text, "exec", 0, text.size(), &s, &e)) {
-    ParseQuotedOrArray(text, s, e, &out->execAllow);
-  }
-  if (ExtractKeyValue(text, "net", 0, text.size(), &s, &e) && text[s] == '"') {
-    out->net = text.substr(s + 1, e - s - 2);
-  }
-  if (out->net != "none" && out->net != "loopback" && out->net != "all") {
-    if (error != nullptr) {
-      *error = "sandbox policy: unsupported net mode '" + out->net + "'";
-    }
+  const cJSON *exec = cJSON_GetObjectItem(document.root, "exec");
+  if (exec != nullptr && !ParseStringOrArray(exec, &out->execAllow, "exec", error)) {
     return false;
   }
-  if (ExtractKeyValue(text, "display", 0, text.size(), &s, &e)) {
-    std::string value = text.substr(s, e - s);
-    size_t first = value.find_first_not_of(" \t\r\n");
-    size_t last = value.find_last_not_of(" \t\r\n");
-    value = first == std::string::npos ? "" : value.substr(first, last - first + 1);
-    if (value == "true") {
-      out->display = true;
-    } else if (value == "false") {
-      out->display = false;
-    } else {
+  const cJSON *net = cJSON_GetObjectItem(document.root, "net");
+  if (net != nullptr) {
+    if (!cJSON_IsString(net) || net->valuestring == nullptr) {
+      if (error != nullptr) {
+        *error = "sandbox policy: net must be a string";
+      }
+      return false;
+    }
+    out->net = net->valuestring;
+    if (out->net != "none" && out->net != "loopback" && out->net != "all") {
+      if (error != nullptr) {
+        *error = "sandbox policy: unsupported net mode '" + out->net + "'";
+      }
+      return false;
+    }
+  }
+  const cJSON *display = cJSON_GetObjectItem(document.root, "display");
+  if (display != nullptr) {
+    if (!cJSON_IsBool(display)) {
       if (error != nullptr) {
         *error = "sandbox policy: display must be true or false";
       }
       return false;
     }
+    out->display = cJSON_IsTrue(display) != 0;
   }
   if (out->fsRead.empty() && out->fsWrite.empty()) {
     if (error != nullptr) {
