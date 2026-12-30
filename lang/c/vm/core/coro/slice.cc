@@ -1669,6 +1669,18 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
       return 0;
     }
     exceptionHit = true;
+    // The exception reached this boundary uncaught, so no handler unwinds
+    // the frames through PopFrame: a plain import body frame still on the
+    // stack belongs to a module whose import failed. Its exit-handler
+    // registrations revoke here, the same rollback the unwinding pop runs
+    // for the caught form; otherwise they fire once at process exit.
+    for (size_t di = E().frameDepth_; di > 0; --di) {
+      Frame &fr = E().frameStack_[di - 1];
+      if (fr.returnModuleToCaller && fr.moduleObject != nullptr && !fr.reloadPreserveState) {
+        RevokeExitHandlersForNs(fr.moduleObject, UINT64_MAX);
+        exitHandlerGenByNs_.erase(fr.moduleObject);
+      }
+    }
     caughtFilename = filename();
     e.setFilename(caughtFilename);
     // Capture the ALang call chain while the executor frames are still live
