@@ -1159,7 +1159,7 @@ park_swap_invariant / mn_chaos）复跑全绿；#278 守卫抽验全过。
 
 | 440 | 中 | **resolved（2026-12-07 ABI 验证轮 ASan 构建发现：PopFrame 失败导入分支先 GcUnref 后读 className，帧持末引用时 rc 归零即释放，读落已释放 slab；修复=快照 className 后再入集，ASan 守卫完整通过 + module,codec 聚焦回归全绿；pre-existing 于 ad564010e，release 视角潜伏）** | VM 失败导入路径释放后读（use-after-poison），ASan 必现中止、release 潜伏 |
 | 441 | 高 | **resolved（2026-12-10 审计方验收；此前台账缺行，2026-12-16 补齐）：JIT 方法调用保留局部字符串实参的标签——记录器把局部字符串 target 读成裸指针，CALL_METHOD_RUNTIME 机器码给裸指针加对象标签，Find 收到的参数无法与节点字符串标识匹配，热循环结束后递归查找的对象结果变 void；守卫 tests/jit/test_jit_recursive_lookup_loop_result.al** |
-| 442 | 中 | **tofix（2026-12-30 审计方验收不通过；原记录：2026-12-22 开发方修复完成，待审计方验收）**：方法形 __finalize 复活对象的二次死——守卫按 SPEC §17.1.2（终结器每次生命周期至多运行一次，复活后第二次死亡直接析构）更正断言；复活对象滞留到 teardown 的成因是终结器帧弹出后残留的 self 槽位，RunMethodFinalizer 现在清理其帧之上的残留（修复记录见 reviews/issues/tofix_issue_442.md） |
+| 442 | 中 | **tofix（2026-12-30 开发方补齐阻塞项，待审计方验收；此前：2026-12-30 审计方验收不通过）**：方法形 __finalize 复活对象的二次死——守卫按 SPEC §17.1.2（终结器每次生命周期至多运行一次，复活后第二次死亡直接析构）更正断言；复活对象滞留到 teardown 的成因是终结器帧弹出后残留的 self 槽位，RunMethodFinalizer 现在清理其帧之上的残留（修复记录见 reviews/issues/tofix_issue_442.md）阻塞项的处理记录见 `reviews/issues/tofix_issue_442.md`。 |
 
 | 443 | 高 | **resolved（2026-12-08 会话内修复：真实缺陷点=resolveDeadlineCases 发送分支 erase 后读 it->consumed 的迭代器失效解引用（ASan container-overflow 3/3 确定性、list 即真 UAF），deadline 计时器唤醒+条目未消费路径必经；修复=erase 前快照 closedByClose/consumed 两布尔，全文件其余 erase 站点复核无同类模式；验证=测试直跑 5/5 绿 + coroutine 聚焦双轮 185/185，coroutine 类回归门恢复；票据原嫌疑（跨线程条目票据）经全站点复核证伪，加固项保留）** | channelSelect waiter 陈旧解引用 | 2026-12-08 | tests/coroutine/test_channel_select_fifo_deadline.al；单据 issue_443 |
 
