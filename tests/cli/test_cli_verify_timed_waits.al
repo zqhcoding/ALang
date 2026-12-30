@@ -22,7 +22,7 @@ function SlowHandler(req) {
     return "slow"
 }
 
-server = http.server("127.0.0.1", 18443, SlowHandler)
+server = http.server("127.0.0.1", 18455, SlowHandler)
 co { server.serve() }
 time.sleep(0.3)
 

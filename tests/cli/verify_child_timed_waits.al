@@ -97,12 +97,12 @@ function HttpSteps() {
     # http timeouts pass on virtual time too: the local server answers
     # after real 1.5 seconds.
     try {
-        http.get("http://127.0.0.1:18443/slow", timeout=0.3)
+        http.get("http://127.0.0.1:18455/slow", timeout=0.3)
         Mark("HTTP-RETURN")
     } catch e : TimeoutError {
         Mark("HTTP-TIMEOUT")
     }
-    resp = http.get("http://127.0.0.1:18443/slow", timeout=5)
+    resp = http.get("http://127.0.0.1:18455/slow", timeout=5)
     Mark("HTTP-OK " + str(resp.status))
 }
 
