@@ -2072,6 +2072,12 @@ Slot VM::IntrEvalExec(size_t argsSize, size_t posCount, size_t kwPairCount, cons
         }
       }
       const bool isEval = (intrinsicSlot.GetIntrinsic() == intrinsic::IntrinsicType_eval);
+      // The code text is read as a NUL-terminated string, so a NUL byte
+      // inside it would silently end the code there. Reject it up front.
+      if (codeSlot.GetString()->data.find('\0') != std::string::npos) {
+        throw ValueError("the eval code string must not contain a NUL byte", GetCurrentFileName(), GetCurrentLineno(),
+                         GetCurrentColStart(), GetCurrentColLen());
+      }
       Slot evalResult = EvalOrExec(codeSlot.GetString()->c_str(), globalDict, localDict, isEval);
       if (isEval) {
         resultSlot = std::move(evalResult);

@@ -7645,7 +7645,7 @@ age = int(input("Enter age: "))    # 需要数值时显式转换
 | `exit(code)` | `(int=0) -> void` | 抛 `SystemExit`（而非 `std::exit`）；未捕获则终止进程 |
 | `registerExitHandler(fn)` | `(function) -> void` | 注册进程退出钩子：主模块正常返回、`exit()`/`sys.exit()`、未捕获异常三类退出路径都会先运行已注册钩子；每个钩子限时 2 秒墙钟（门控模式，超时截断并报告到 stderr，见 §20）；门控模式下注册默认拒绝（`--allow-exit-handler` 授予） |
 | `assert(cond, msg)` | `(any[, str]) -> void` | truthy 检查：接受任意值（不要求真布尔值），falsy 值失败；失败抛 `AssertionError`（默认消息 `assertion failed, got <value>`，含源位置 `^~~~` 跨度，可被 `try/catch` 捕获） |
-| `eval(code, globals, locals)` | `(str[, dict[, dict]]) -> any` | 动态求值；`globals`/`locals` 是独立沙箱，修改不影响调用作用域；代码编译失败抛可捕获的 `RuntimeError`（消息前缀 `eval: syntax error:`，位置指向调用点；编译器同时输出带 caret 的定位诊断），运行期错误按正常异常抛出 |
+| `eval(code, globals, locals)` | `(str[, dict[, dict]]) -> any` | 动态求值；`globals`/`locals` 是独立沙箱，修改不影响调用作用域；代码编译失败抛可捕获的 `RuntimeError`（消息前缀 `eval: syntax error:`，位置指向调用点；编译器同时输出带 caret 的定位诊断），运行期错误按正常异常抛出；代码串含 NUL 字节时抛 `ValueError`，不执行任何部分 |
 | `exec(code, globals, locals)` | `(str[, dict[, dict]]) -> void` | 动态执行；同 `eval` 沙箱语义与编译失败行为 |
 | `reload(name)` | `(str) -> module` | 重新编译并重新执行一个已导入的模块；`name` 是模块名或源文件路径（见下文“模块热重载”）；返回模块的命名空间，失败时保留重载前的版本 |
 | `waitGroup()` | `() -> waitGroup` | WaitGroup 同步原语（见 §14.10） |

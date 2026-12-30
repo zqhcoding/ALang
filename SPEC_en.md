@@ -7366,8 +7366,8 @@ Built-ins (intrinsics) are available globally without `import`. All built-ins th
 | Control flow | `exit(code)` | `(int=0) -> void` | throws `SystemExit` to terminate (catchable, allowing cleanup then rethrow) |
 | Control flow | `registerExitHandler(fn)` | `(function) -> void` | registers a process-exit hook (runs on all three exit paths in reverse registration order, i.e. LIFO) |
 | Control flow | `assert(cond, msg)` | `(any[, str]) -> void` | assertion (truthy check: falsy values fail, a real bool is not required); failure throws `AssertionError` (default message `assertion failed, got <value>`) |
-| Control flow | `eval(code, globals, locals)` | `(str[, dict[, dict]]) -> any` | evaluates an expression dynamically (globals/locals are isolated sandboxes and do not touch the calling scope; compile failures throw a catchable `RuntimeError`, see the eval details below) |
-| Control flow | `exec(code, globals, locals)` | `(str[, dict[, dict]]) -> void` | executes code dynamically (same sandbox semantics as `eval`) |
+| Control flow | `eval(code, globals, locals)` | `(str[, dict[, dict]]) -> any` | evaluates an expression dynamically (globals/locals are isolated sandboxes and do not touch the calling scope; compile failures throw a catchable `RuntimeError`, see the eval details below); a code string containing a NUL byte throws `ValueError` and no part of it runs |
+| Control flow | `exec(code, globals, locals)` | `(str[, dict[, dict]]) -> void` | executes code dynamically (same sandbox semantics as `eval`; a code string containing a NUL byte throws `ValueError`) |
 | Control flow | `reload(name)` | `(str) -> module` | recompiles and re-executes an imported module and returns its namespace; the structure check and the failure rollback are described under "Module Hot Reload" in this section |
 | Control flow | `waitGroup()` | `() -> waitGroup` | creates a WaitGroup primitive (see §14.10) |
 | Characters | `chr(n)` | `(int) -> str` | Unicode codepoint → UTF-8 string (0-0x10FFFF; out of range and the UTF-16 surrogate range 0xD800-0xDFFF raise `ValueError` - surrogates have no UTF-8 encoding) |
