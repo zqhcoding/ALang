@@ -83,6 +83,10 @@ function TimedWaits() {
     p = void
     if sys.platform == "windows" {
         p = pty.spawn(["cmd.exe", "/c", "ping -n 2 127.0.0.1 >NUL & echo late"], 24, 80)
+        # The Windows terminal host writes its setup sequences as soon as
+        # the terminal opens. They arrive within milliseconds of real time
+        # and would end the timed read below at once, so read them first.
+        prelude = p.read(5000)
     } else {
         p = pty.spawn(["/bin/sh", "-c", "sleep 1.5; echo late"], 24, 80)
     }

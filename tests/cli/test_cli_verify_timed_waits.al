@@ -140,21 +140,24 @@ function Drive(outPath) {
     ExpectAt("PTY-DATA true", 2600)
 
     # Top-level signal wait (no coroutine context); Windows has no SIGWINCH.
+    Advance(300)
     if sys.platform != "windows" {
         # Advance only once the child has entered the top-level wait: the
         # wait measures its deadline from the time it reads on entry.
         Expect("SIGNAL-WAIT")
-        Advance(300)
         ExpectAt("SIGNAL false", 2900)
+        Advance(300)
     }
 
     # http: the virtual timeout, then the real answer of the slow server.
-    Advance(300)
-    ExpectAt("HTTP-TIMEOUT", 3200)
-    ExpectAt("HTTP-OK 200", 3200)
+    # Without the signal step the request starts one step earlier, so its
+    # timeout and the answer land 300 earlier as well.
+    httpAt = sys.platform != "windows" ? 3200 : 2900
+    ExpectAt("HTTP-TIMEOUT", httpAt)
+    ExpectAt("HTTP-OK 200", httpAt)
     Expect("SLEEP-WAIT")
     Advance(200)
-    ExpectAt("SLEEP-DONE", 3400)
+    ExpectAt("SLEEP-DONE", httpAt + 200)
 
     proc.closeStdin()
     assert(proc.wait() == 0, "the verification run failed")
