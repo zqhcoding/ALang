@@ -545,7 +545,9 @@ static void ApplyVerificationRuntime(vm::VM &vm, const struct arguments &args) {
     std::string brokerErr;
     if (!vm.ConnectPermissionBroker(args.permissionBroker, vm.PolicyDigest(), &brokerErr)) {
       std::fprintf(stderr, "al: --permission-broker: %s\n", brokerErr.c_str());
-      vm.EmitEvent("sandbox_failed", lang::cli::SandboxStatusJson("broker_failed", brokerErr));
+      // A failed handshake is a lost broker: the event type is broker_lost and
+      // the status names the handshake failure.
+      vm.EmitEvent("broker_lost", lang::cli::SandboxStatusJson("broker_failed", brokerErr));
       std::exit(EXIT_FAILURE);
     }
   }

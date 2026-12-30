@@ -40,7 +40,20 @@ assert(ok == 0, "matching expected policy digest must succeed: " + str(ok))
 mismatch = os.system("\"" + bin + "\" --permission --allow-fs-read=" + grantPath +
                      " --expect-policy-digest=deadbeef \"" + script + "\"" + outputDiscard)
 assert(mismatch != 0, "policy digest mismatch must fail closed")
+# A failed broker handshake exits non-zero and records a broker_lost event
+# whose status names the handshake failure.
+evFile = scratch + "/broker_events.txt"
+errDiscard = sys.platform == "windows" ? "2>NUL" : "2>/dev/null"
 broker = os.system("\"" + bin + "\" --permission --permission-broker=\"" + scratch +
-                   "/no-such-broker.sock\" \"" + script + "\"" + outputDiscard)
+                   "/no-such-broker.sock\" --event-fd=1 \"" + script + "\" >\"" + evFile + "\" " + errDiscard)
 assert(broker != 0, "missing permission broker must fail closed")
+lost = ""
+for line : fs.readFile(evFile).split("\n") {
+    if line.find("\"broker_lost\"") >= 0 {
+        lost = line
+    }
+}
+assert(lost != "", "broker_lost event missing: " + fs.readFile(evFile))
+lostEv = json.parse(lost)
+assert(lostEv.details.status == "broker_failed", "broker_lost must carry the handshake status: " + lost)
 print("PASS cli policy digest")

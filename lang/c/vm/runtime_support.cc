@@ -847,12 +847,58 @@ void VM::ShutdownProcessGuardian() {
 }
 #endif
 
+#if defined(_WIN32)
+namespace {
+
+// Deadline of one transfer on the broker pipe. It matches the socket timeout
+// of the UNIX domain transport.
+constexpr DWORD kBrokerTransferTimeoutMs = 2000;
+
+// One overlapped pipe transfer bounded by the broker deadline. Returns false
+// with ERROR_TIMEOUT when the broker did not complete the transfer in time.
+bool BrokerPipeTransfer(HANDLE pipe, bool writing, void *buf, DWORD size, DWORD *done) {
+  OVERLAPPED ov{};
+  ov.hEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+  if (ov.hEvent == nullptr) {
+    return false;
+  }
+  SetLastError(ERROR_SUCCESS);
+  BOOL ok = writing ? WriteFile(pipe, buf, size, nullptr, &ov) : ReadFile(pipe, buf, size, nullptr, &ov);
+  DWORD err = GetLastError();
+  if (!ok && err != ERROR_IO_PENDING) {
+    CloseHandle(ov.hEvent);
+    SetLastError(err);
+    return false;
+  }
+  if (!ok && WaitForSingleObject(ov.hEvent, kBrokerTransferTimeoutMs) != WAIT_OBJECT_0) {
+    CancelIo(pipe);
+    DWORD ignored = 0;
+    GetOverlappedResult(pipe, &ov, &ignored, TRUE);
+    CloseHandle(ov.hEvent);
+    SetLastError(ERROR_TIMEOUT);
+    return false;
+  }
+  ok = GetOverlappedResult(pipe, &ov, done, FALSE);
+  err = GetLastError();
+  CloseHandle(ov.hEvent);
+  if (!ok) {
+    SetLastError(err);
+  }
+  return ok;
+}
+
+}  // namespace
+#endif
+
 bool VM::ConnectPermissionBroker(const std::string &endpoint, const std::string &policyDigest, std::string *error) {
 #if defined(_WIN32)
   if (endpoint.empty()) {
     return true;
   }
-  HANDLE h = CreateFileA(endpoint.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, 0, nullptr);
+  // The pipe is overlapped so every transfer can be bounded by a deadline:
+  // a broker that stops answering must fail the run, never hang it.
+  HANDLE h = CreateFileA(endpoint.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING,
+                         FILE_FLAG_OVERLAPPED, nullptr);
   if (h == INVALID_HANDLE_VALUE) {
     if (error != nullptr) {
       *error = "cannot connect to permission broker";
@@ -863,7 +909,8 @@ bool VM::ConnectPermissionBroker(const std::string &endpoint, const std::string 
     "{\"type\":\"hello\",\"schemaVersion\":1,\"pid\":" + std::to_string(static_cast<long>(_getpid())) +
     ",\"policyDigest\":" + JsonString(policyDigest) + "}\n";
   DWORD written = 0;
-  if (!WriteFile(h, hello.data(), static_cast<DWORD>(hello.size()), &written, nullptr) || written != hello.size()) {
+  if (!BrokerPipeTransfer(h, true, hello.data(), static_cast<DWORD>(hello.size()), &written) ||
+      written != static_cast<DWORD>(hello.size())) {
     CloseHandle(h);
     if (error != nullptr) {
       *error = "broker handshake write failed";
@@ -874,7 +921,7 @@ bool VM::ConnectPermissionBroker(const std::string &endpoint, const std::string 
   char buf[512];
   while (response.find('\n') == std::string::npos) {
     DWORD got = 0;
-    if (!ReadFile(h, buf, sizeof(buf), &got, nullptr) || got == 0) {
+    if (!BrokerPipeTransfer(h, false, buf, sizeof(buf), &got) || got == 0) {
       CloseHandle(h);
       if (error != nullptr) {
         *error = "broker handshake failed";
@@ -1067,15 +1114,15 @@ int VM::BrokerDecide(const std::string &capability, const std::string &resource)
                         ",\"resource\":" + JsonString(resource) +
                         ",\"pid\":" + std::to_string(static_cast<long>(_getpid())) + "}\n";
   DWORD written = 0;
-  if (!WriteFile(brokerHandle_, request.data(), static_cast<DWORD>(request.size()), &written, nullptr) ||
-      written != request.size()) {
+  if (!BrokerPipeTransfer(brokerHandle_, true, request.data(), static_cast<DWORD>(request.size()), &written) ||
+      written != static_cast<DWORD>(request.size())) {
     return failClosed("broker write failed");
   }
   std::string response;
   char buf[512];
   while (response.find('\n') == std::string::npos) {
     DWORD got = 0;
-    if (!ReadFile(brokerHandle_, buf, sizeof(buf), &got, nullptr) || got == 0) {
+    if (!BrokerPipeTransfer(brokerHandle_, false, buf, sizeof(buf), &got) || got == 0) {
       return failClosed("broker connection lost");
     }
     response.append(buf, got);
