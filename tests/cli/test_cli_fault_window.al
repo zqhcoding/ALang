@@ -10,6 +10,7 @@ import sys
 import time
 
 bin = sys.executable
+nullDev = sys.platform == "windows" ? "nul" : "/dev/null"
 dir = path.dirName(sys.argv[0])
 child = dir + "/fault_window_child.al"
 scratch = os.mkTmpDir()
@@ -88,7 +89,7 @@ assert(text == "F@0\nF@100\nF@200\nF@300\nS@400\nS@500\n",
 # EACCES: the configured errno arrives as PermissionError and the event
 # names the verification source.
 r = os.popen("\"" + bin + "\" --fault-inject=fs.write:" + target + ":13:1 --event-fd=1 \"" + child + "\" eac \"" +
-             target + "\" \"" + out + "\" 2>/dev/null")
+             target + "\" \"" + out + "\" 2>" + nullDev + "")
 assert(r.find("\"type\":\"fault_injected\"") >= 0, "fault_injected event missing: " + r)
 assert(r.find("\"errno\":13") >= 0, "the injected errno is missing on the event: " + r)
 assert(r.find("\"source\":\"verification\"") >= 0, "the event must name the verification source: " + r)
@@ -97,7 +98,7 @@ assert(fs.readFile(out).find("EAC 13") == 0, "the child did not see PermissionEr
 # A socket connect against an ECONNREFUSED rule fails deterministically at
 # the gate, before any real connection attempt.
 r2 = os.popen("\"" + bin + "\" --fault-inject=socket.connect:127.0.0.1:111:1 --event-fd=1 \"" + child +
-              "\" conn \"" + target + "\" \"" + out + "\" 2>/dev/null")
+              "\" conn \"" + target + "\" \"" + out + "\" 2>" + nullDev + "")
 assert(r2.find("\"errno\":111") >= 0, "the injected connect errno is missing: " + r2)
 assert(fs.readFile(out).find("CONN 111") == 0, "the child did not see OSError with errno 111: " + fs.readFile(out))
 fs.removeTree(scratch)

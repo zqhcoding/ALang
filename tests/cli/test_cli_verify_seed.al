@@ -11,13 +11,14 @@ bin = sys.executable
 dir = path.dirName(sys.argv[0])
 child = dir + "/verify_seed_child.al"
 scratch = os.mkTmpDir()
+nullDev = sys.platform == "windows" ? "nul" : "/dev/null"
 
 function Run(flags, mode) {
     out = scratch + "/seed.txt"
     if fs.exists(out) {
         fs.removeFile(out)
     }
-    rc = os.system("\"" + bin + "\" " + flags + " \"" + child + "\" \"" + out + "\" " + mode + " >/dev/null 2>&1")
+    rc = os.system("\"" + bin + "\" " + flags + " \"" + child + "\" \"" + out + "\" " + mode + " >" + nullDev + " 2>&1")
     assert(rc == 0, "seed probe failed; rc=" + str(rc))
     return fs.readFile(out)
 }
