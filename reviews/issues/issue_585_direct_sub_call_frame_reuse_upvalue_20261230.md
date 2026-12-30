@@ -3,7 +3,7 @@
 - **类别**: 编译器 / VM（lang/c/vm/core/ops/call.cc 的 InstCallDirectLocalConstSub；lang/c/compiler/expr_call.cc）
 - **风险**: 中（闭包读到错误值且无任何报错；是 #573 修复遗漏的兄弟路径）
 - **日期**: 2026-12-30
-- **状态**: open（2026-12-30 审计方验收 #573 时发现）
+- **状态**: tofix（2026-12-30 开发方修复完成，待审计方验收；原状态 open）
 
 ## 现象（macOS arm64，release 构建，树 8bbf8df53）
 

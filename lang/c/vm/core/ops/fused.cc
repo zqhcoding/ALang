@@ -855,6 +855,11 @@ void VM::InstLoadLocalReturn(ssize_t offset) {
     CurrentStack().EmplaceBack(std::move(ret));
     size_t retEntry = E().frame_->returnStack->back();
     E().frame_->returnStack->pop_back();
+    // The finishing recursive invocation reused this frame's vars storage;
+    // close its open upvalues before the saved vars are restored over them.
+    if (E().openUpvalues_ != nullptr) {
+      CloseUpvaluesForFrame(E().frame_);
+    }
     if (retEntry >> 63) {
       for (size_t i = 0; i < E().frame_->numVars; ++i) {
         E().frame_->vars[E().frame_->numVars - 1 - i] = std::move(E().frame_->savedVars->back());

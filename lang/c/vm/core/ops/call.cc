@@ -1572,6 +1572,14 @@ void VM::InstCallDirectLocalConstSub(ssize_t offset) {
     bool isTailCall =
       (E().ip_ < E().ipEnd_ && (E().ip_->inst == Inst_ReturnVal || E().ip_->inst == Inst_LoadLocalReturn ||
                                 E().ip_->inst == Inst_BinaryAddReturn));
+    // The recursive invocation reuses this frame's vars storage, and the
+    // open upvalues bound by closures created at this level alias those
+    // slots. Close them before the deeper invocation writes the storage:
+    // each closure keeps the value its creating level wrote, and the
+    // reuse-frame return path closes the upvalues of the inner level.
+    if (E().openUpvalues_ != nullptr) {
+      CloseUpvaluesForFrame(E().frame_);
+    }
     if (isTailCall) {
       E().frame_->ReturnStack().push_back(E().frame_->pc);
     } else {
