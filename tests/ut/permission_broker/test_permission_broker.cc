@@ -30,6 +30,7 @@
 #if defined(_WIN32)
 #include <windows.h>
 
+#include <fcntl.h>
 #include <io.h>
 #include <process.h>
 #else
@@ -52,8 +53,10 @@ constexpr const char *kDrop = "<drop>";
 #if defined(_WIN32)
 using Conn = HANDLE;
 using Listener = HANDLE;
-constexpr Conn kBadConn = INVALID_HANDLE_VALUE;
-constexpr Listener kBadListener = INVALID_HANDLE_VALUE;
+// INVALID_HANDLE_VALUE is a reinterpret_cast expression, which MSVC rejects
+// as a constant expression initializer.
+const Conn kBadConn = INVALID_HANDLE_VALUE;
+const Listener kBadListener = INVALID_HANDLE_VALUE;
 const char *const kExeSuffix = ".exe";
 #else
 using Conn = int;
@@ -119,7 +122,15 @@ std::string MakeTempDir() {
 }
 
 std::string JoinPath(const std::string &dir, const std::string &name) {
-  return (std::filesystem::u8path(dir) / std::filesystem::u8path(name)).u8string();
+#if defined(_WIN32)
+  // Both arguments are UTF-8; join through the wide path so the result stays
+  // UTF-8 (the narrow path string conversion goes through the ANSI code
+  // page, and the C++20 u8string result does not convert to std::string).
+  const std::filesystem::path joined = std::filesystem::path(Utf8ToWide(dir)) / std::filesystem::path(Utf8ToWide(name));
+  return WideToUtf8(joined.wstring());
+#else
+  return (std::filesystem::path(dir) / std::filesystem::path(name)).string();
+#endif
 }
 
 std::string EndpointFor(const std::string &dir, int index) {
@@ -246,6 +257,17 @@ std::string ReadLine(Conn conn) {
 bool WriteLine(Conn conn, const std::string &line) {
   const std::string out = line + "\n";
   return WriteAll(conn, out.data(), out.size());
+}
+
+// Writes one line to the client's report descriptor, a C runtime file
+// descriptor rather than a connection handle.
+bool WriteReportLine(int fd, const std::string &line) {
+#if defined(_WIN32)
+  const std::string out = line + "\n";
+  return _write(fd, out.data(), static_cast<unsigned int>(out.size())) == static_cast<int>(out.size());
+#else
+  return WriteLine(fd, line);
+#endif
 }
 
 // Opens a listening endpoint. On Windows every call creates one more pipe
@@ -450,8 +472,8 @@ Child Spawn(const std::vector<std::string> &args) {
   if (!CreateProcessW(nullptr, &wide[0], nullptr, nullptr, TRUE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) {
     return child;
   }
-  CloseHandle(pi.thread);
-  child.process = pi.process;
+  CloseHandle(pi.hThread);
+  child.process = pi.hProcess;
   child.started = true;
 #else
   const pid_t pid = fork();
@@ -530,7 +552,7 @@ int RunClient(const std::string &endpoint, const std::string &digest, int report
   vm.SetEventFd(reportFd);
   std::string error;
   if (!vm.ConnectPermissionBroker(endpoint, digest, &error)) {
-    WriteLine(reportFd, "error:" + error);
+    WriteReportLine(reportFd, "error:" + error);
     return 2;
   }
   int encoded = 10;
