@@ -4938,6 +4938,8 @@ arr = []
 
 Returns the minimum value or the maximum value, using the same comparison rules as `sort`. Raises `IndexError` if the list is empty.
 
+`min` and `max` take no arguments; any argument raises `TypeError`.
+
 ```al
 arr = [3, 1, 4, 1, 5, 9]
 <: arr.min()  # 1
