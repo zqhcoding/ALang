@@ -461,7 +461,14 @@ Slot VM::HandleChannelMethod(Object *chan, const std::string &method, const Slot
         break;
       }
     }
-    if (target != nullptr) {
+    // A rendezvous handoff delivers the new value straight to a registered
+    // receiver, so it is only in order while nothing older is still queued
+    // on the channel: a buffered value (or a re-queued orphan) predates this
+    // send and must reach a receiver first. With older values present the
+    // send takes the buffer or parks like every other send, and a waiting
+    // receiver is woken to rescan the channel in order.
+    const bool handoffInOrder = target != nullptr && data->buffer.empty() && data->orphanQueue.empty();
+    if (handoffInOrder) {
       // Rendezvous handoff: complete the parked receiver directly. The entry
       // stays queued (consumed) so the receiver's re-dispatch recognizes it;
       // later senders skip it.
@@ -483,6 +490,11 @@ Slot VM::HandleChannelMethod(Object *chan, const std::string &method, const Slot
     if (data->buffer.size() < data->cap) {
       ChannelPin(args[0]);
       data->buffer.push_back(args[0]);
+      if (target != nullptr && target->hf != nullptr) {
+        // Older values were queued ahead, so the receiver was not handed the
+        // value directly: wake it to drain the channel in order.
+        CoroUnblock(target->hf, nullptr);
+      }
       return Slot::Void();
     }
     if (self == nullptr) {
@@ -549,25 +561,12 @@ Slot VM::HandleChannelMethod(Object *chan, const std::string &method, const Slot
           eraseIf(data->recvWaiters, self);
           self->parkedChannel = nullptr;
         } else {
-          try {
-            CoroBlock(self);
-          } catch (...) {
-            // CoroBlock refused (nested-native block): unwind the stale
-            // registration inline (data->mu held) - see the send park.
-            self->parkedChannel = nullptr;
-            for (auto it = data->recvWaiters.begin(); it != data->recvWaiters.end(); ++it) {
-              if (it->hf == self) {
-                if (it->hasValue) {
-                  ChannelUnpin(it->value);
-                }
-                data->recvWaiters.erase(it);
-                break;
-              }
-            }
-            throw;
-          }
-          *parked = true;
-          return Slot::Void();
+          // Woken without a value: a sender found older values queued ahead
+          // and left the value on the channel. Drop the stale registration
+          // and evaluate the channel again below (it drains the orphan
+          // queue and the buffer first, then parks afresh if still empty).
+          eraseIf(data->recvWaiters, self);
+          self->parkedChannel = nullptr;
         }
       }
     }
@@ -1138,6 +1137,23 @@ Slot VM::IntrinsicChannelSelect(const SlotArgsView &args) {
     return 0;
   };
 
+  // Takes a handoff that landed on the selecting coroutine's own recv entry
+  // of this channel. Caller holds data->mu; the pin moves with the returned
+  // slot.
+  auto takeOwnLanded = [&](ChannelData *data, Slot &out) -> bool {
+    for (auto it = data->recvWaiters.begin(); it != data->recvWaiters.end(); ++it) {
+      if (it->hf != self || !it->consumed || !it->hasValue) {
+        continue;
+      }
+      out = it->value;
+      it->value = Slot::Void();
+      ChannelUnpin(out);
+      data->recvWaiters.erase(it);
+      return true;
+    }
+    return false;
+  };
+
   // Readiness scan (case order decides ties). Returns 0 = nothing ready,
   // 1 = case committed (*outIdx/*outValue; teardown already ran), 2 = closed
   // commit (teardown already ran; the caller throws ChannelClosedError).
@@ -1154,10 +1170,15 @@ Slot VM::IntrinsicChannelSelect(const SlotArgsView &args) {
       Slot value;
       {
         std::lock_guard<std::mutex> caseLock(data->mu);
+        // A handoff that landed on this select's own entry after the consumed
+        // check is the channel's oldest value (a sender hands off only to an
+        // empty channel): it wins over the buffer and the parked senders the
+        // readiness scan would otherwise take first.
+        const bool landed = !c.isSend && takeOwnLanded(data, value);
         bool closedNow = data->closed;
         bool ready = false;
         if (!c.isSend) {
-          ready = closedNow || !data->buffer.empty() || !data->orphanQueue.empty();
+          ready = landed || closedNow || !data->buffer.empty() || !data->orphanQueue.empty();
           if (!ready) {
             for (auto &w : data->sendWaiters) {
               if (!w.consumed && w.hf != self) {
@@ -1188,7 +1209,7 @@ Slot VM::IntrinsicChannelSelect(const SlotArgsView &args) {
           continue;
         }
         if (!c.isSend) {
-          bool haveValue = !data->buffer.empty() || !data->orphanQueue.empty();
+          bool haveValue = landed || !data->buffer.empty() || !data->orphanQueue.empty();
           if (!haveValue) {
             for (auto &w : data->sendWaiters) {
               if (!w.consumed && w.hf != self) {
@@ -1198,8 +1219,10 @@ Slot VM::IntrinsicChannelSelect(const SlotArgsView &args) {
             }
           }
           if (haveValue) {
-            value = performRecv(data);
             action = 1;
+            if (!landed) {
+              value = performRecv(data);
+            }
           } else {
             // Closed and drained.
             action = 2;

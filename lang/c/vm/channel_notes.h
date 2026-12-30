@@ -16,10 +16,14 @@
 // Invariants:
 //   - buffered Slots, orphan-queue Slots and waiter Slots are always pinned
 //     (GcRef on entry, GcUnref on removal).
-//   - recvWaiters non-empty implies buffer and orphanQueue are empty
-//     (receivers park only when they cannot consume; senders hand off
-//     directly to waiting receivers, and orphan dispatch hands the oldest
-//     orphan to an unconsumed parked receiver at requeue time).
+//   - a sender hands off directly to a waiting receiver only while the
+//     channel is empty, so a landed handoff is older than everything buffered
+//     after it. With older values queued a send takes the buffer or parks
+//     like any other send and wakes the waiting receiver, which drains the
+//     orphan queue and the buffer in order on re-dispatch (recv and the
+//     select readiness scan both take a handoff landed on their own entry
+//     before the channel's queued values). Orphan dispatch hands the oldest
+//     orphan to an unconsumed parked receiver at requeue time.
 //   - orphanQueue is ordered by delivery sequence: a torn-down select's
 //     landed handoff is older than everything buffered after it, so recv
 //     drains the orphan queue before the buffer. The queue is not bounded
