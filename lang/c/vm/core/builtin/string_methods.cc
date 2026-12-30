@@ -459,8 +459,20 @@ Slot VM::HandleStringMethod(GcString *gs, const std::string &method, const SlotA
     // Mirrors InstLoadSlice semantics. Step iterates codepoints, not bytes.
     ssize_t strLen = static_cast<ssize_t>(gs ? gs->CodepointCount() : 0);
     ssize_t step = 1;
-    if (args.size() >= 3 && args[2].Type() == SlotInt) {
+    if (args.size() >= 3) {
+      if (args[2].Type() != SlotInt) {
+        throw TypeError("slice step must be an int", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
+                        GetCurrentColLen());
+      }
       step = args[2].GetInt();
+    }
+    if (args.size() >= 2 && args[1].Type() != SlotInt) {
+      throw TypeError("slice end must be an int", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
+                      GetCurrentColLen());
+    }
+    if (args.size() >= 1 && args[0].Type() != SlotInt) {
+      throw TypeError("slice start must be an int", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
+                      GetCurrentColLen());
     }
     if (step == 0) {
       throw ValueError("slice step cannot be zero", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),

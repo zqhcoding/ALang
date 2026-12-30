@@ -4968,6 +4968,8 @@ arr = ["hello", "world"]
 
 Slicing provided as a method, returning a new list. Supports the start, end, and step parameters.
 
+start, end and step must be ints or omitted; any other type raises `TypeError`.
+
 ```al
 arr = [0, 1, 2, 3, 4, 5]
 <: arr.slice(1, 4).len  # 3
@@ -5550,6 +5552,8 @@ Byte-level operations (`byteLen`/`byte(i)`/`bytes()`) are for code that needs th
 ### 10.7 String/List Slicing
 
 The `[start:end:step]` syntax slices strings and lists:
+
+The slice start, end and step must be ints or omitted; any other type raises `TypeError`. Out-of-range bounds clamp to the ends without an error.
 
 ```al
 s = "hello world"

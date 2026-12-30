@@ -2033,6 +2033,22 @@ void VM::InstLoadSlice(ssize_t offset) {
   const auto &startSlot = *(CurrentStack().rbegin() + 2);
   const auto &entitySlot = *(CurrentStack().rbegin() + 3);
 
+  // A bound is an int or the omitted placeholder; anything else is a type
+  // error for every sliced type (string, list, bytes), the same rule the
+  // slice methods follow.
+  if (startSlot.Type() != SlotInt && startSlot.Type() != SlotVoid) {
+    throw TypeError("slice start must be an int", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
+                    GetCurrentColLen());
+  }
+  if (endSlot.Type() != SlotInt && endSlot.Type() != SlotVoid) {
+    throw TypeError("slice end must be an int", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
+                    GetCurrentColLen());
+  }
+  if (stepSlot.Type() != SlotInt && stepSlot.Type() != SlotVoid) {
+    throw TypeError("slice step must be an int", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
+                    GetCurrentColLen());
+  }
+
   // Determine step (default 1)
   ssize_t step = 1;
   if (stepSlot.Type() == SlotInt) {

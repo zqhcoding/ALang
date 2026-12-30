@@ -4995,6 +4995,8 @@ arr = ["hello", "world"]
 
 以方法形式提供切片功能，返回新列表。支持 start、end、step 三个参数。
 
+start、end、step 必须是 int 或省略；传入其他类型抛出 `TypeError`。
+
 ```al
 arr = [0, 1, 2, 3, 4, 5]
 <: arr.slice(1, 4).len  # 3
@@ -5588,6 +5590,8 @@ s = "你好"
 ### 10.7 字符串/列表切片
 
 使用 `[start:end:step]` 语法对字符串或列表进行切片：
+
+切片的 start、end、step 必须是 int 或省略；传入其他类型抛出 `TypeError`。越界的边界按 Python 语义截取到两端，不报错。
 
 ```al
 s = "hello world"
