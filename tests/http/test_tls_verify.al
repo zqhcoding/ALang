@@ -4,7 +4,7 @@
 # (caBundle) as the only bypasses (http: TLS contract).
 #
 # Spawns a localhost HTTPS server holding a committed self-signed
-# certificate (CN=localhost, helper: test_tls_server_child.al) and asserts:
+# certificate (CN=localhost, helper: tls_server_child.al) and asserts:
 #   1. default client: the self-signed server certificate is REJECTED with
 #      VerifyError (MRO parent ConnectionError/OSError, .peerHost/.peerPort)
 #   2. caBundle pointing at the same self-signed cert: TLS handshake and the
@@ -24,7 +24,7 @@ if sys.platform == "windows" {
 }
 exe = path.join(path.dirName(path.dirName(path.dirName(sys.argv[0]))), "output", "bin", binName)
 assert(fs.isFile(exe), "interpreter not found at " + exe)
-serverScript = path.join(path.dirName(sys.argv[0]), "test_tls_server_child.al")
+serverScript = path.join(path.dirName(sys.argv[0]), "tls_server_child.al")
 certFile = path.join(path.dirName(sys.argv[0]), "tls_test_cert.pem")
 
 # Start the helper server in the background; it stops itself after ~10s.
