@@ -242,7 +242,7 @@ static const char *const kControlOptionNames[] = {
   "no-exit-handler", "no-terminal",      "no-gc-collect",      "no-fs-read",       "no-fs-write",
   "no-net-connect",  "no-net-listen",    "no-env-read",        "no-env-write",     "deny-net",
   "deny-env",        "timeout-ms",       "timeout-hard",       "max-heap",         "max-output-bytes",
-  "max-fs-bytes",    "max-coroutines",
+  "max-fs-bytes",    "max-coroutines",   "permission-broker",
 };
 static const char kControlShortOptions[] = "A";
 
@@ -445,13 +445,22 @@ static bool ApplyCapabilityFlag(struct arguments *arguments, const char *key, co
     arguments->maxFsBytes = bare ? 0 : atol(arg);
   } else if (strcmp(key, "max-coroutines") == 0) {
     arguments->maxCoroutines = bare ? 0 : atol(arg);
+  } else if (strcmp(key, "permission-broker") == 0) {
+    // The broker address travels with the policy: every interpreter a
+    // governed run starts asks the same broker, so a broker denial holds
+    // for the nested runs too.
+    if (bare) {
+      return false;
+    }
+    arguments->permissionBroker = arg;
   } else {
     return false;
   }
   // Any posture flag except --no-eval means the host asked for a real gate;
   // budgets and timeouts are not posture flags. --no-eval stacked on one of
   // them must only add the Eval denial, never reopen the resource doors.
-  if (strcmp(key, "no-eval") != 0 && strncmp(key, "max-", 4) != 0 && strncmp(key, "timeout-", 8) != 0) {
+  if (strcmp(key, "no-eval") != 0 && strncmp(key, "max-", 4) != 0 && strncmp(key, "timeout-", 8) != 0 &&
+      strcmp(key, "permission-broker") != 0) {
     arguments->capabilityGateRequested = true;
   }
   return true;
@@ -479,22 +488,53 @@ static bool ArgvIgnoresEnv(int argc, char **argv) {
   return false;
 }
 
+// Tokens of one control option channel: whitespace separates tokens, and a
+// double-quoted token keeps its whitespace, so a grant for a path with spaces
+// survives the channel (the quotes are not part of the token).
+static std::vector<std::string> SplitChannelTokens(const std::string &value, const char *channel) {
+  std::vector<std::string> tokens;
+  std::string token;
+  bool inToken = false;
+  bool quoted = false;
+  for (const char c : value) {
+    if (quoted) {
+      if (c == '"') {
+        quoted = false;
+      } else {
+        token.push_back(c);
+      }
+      continue;
+    }
+    if (c == '"') {
+      quoted = true;
+      inToken = true;
+      continue;
+    }
+    if (c == ' ' || c == '\t') {
+      if (inToken) {
+        tokens.push_back(token);
+        token.clear();
+        inToken = false;
+      }
+      continue;
+    }
+    inToken = true;
+    token.push_back(c);
+  }
+  if (quoted) {
+    std::cerr << channel << " has an unterminated quoted option: " << value << std::endl;
+    exit(1);
+  }
+  if (inToken) {
+    tokens.push_back(token);
+  }
+  return tokens;
+}
+
 // Shared tokenizer of the two environment channels: a whitespace-separated
 // list of control options, each bound through the capability flag binding.
 static void ApplyControlOptionTokens(struct arguments *arguments, const std::string &value, const char *channel) {
-  size_t pos = 0;
-  while (pos < value.size()) {
-    while (pos < value.size() && (value[pos] == ' ' || value[pos] == '\t')) {
-      ++pos;
-    }
-    const size_t start = pos;
-    while (pos < value.size() && value[pos] != ' ' && value[pos] != '\t') {
-      ++pos;
-    }
-    if (start == pos) {
-      break;
-    }
-    const std::string token = value.substr(start, pos - start);
+  for (const std::string &token : SplitChannelTokens(value, channel)) {
     std::string longName;
     std::string shortKey;
     const char *key = nullptr;
@@ -516,11 +556,11 @@ static void ApplyControlOptionTokens(struct arguments *arguments, const std::str
     }
     if (key == nullptr || !IsControlOptionName(key)) {
       std::cerr << channel << " only accepts control options (--permission, --allow-*, --deny-*, --no-*, "
-                << "--max-*, --timeout-*, -A); got '" << token << "'" << std::endl;
+                << "--max-*, --timeout-*, --permission-broker, -A); got '" << token << "'" << std::endl;
       exit(1);
     }
-    if (strncmp(key, "max-", 4) == 0 && arg == nullptr) {
-      std::cerr << channel << " budget option needs a value: '" << token << "'" << std::endl;
+    if ((strncmp(key, "max-", 4) == 0 || strcmp(key, "permission-broker") == 0) && arg == nullptr) {
+      std::cerr << channel << " option needs a value: '" << token << "'" << std::endl;
       exit(1);
     }
     if (!ApplyCapabilityFlag(arguments, key, arg)) {
@@ -557,7 +597,7 @@ static bool IsNarrowingControlName(const char *name) {
 }
 
 static bool ControlOptionTakesValue(const char *name) {
-  return strncmp(name, "max-", 4) == 0 || strcmp(name, "timeout-ms") == 0;
+  return strncmp(name, "max-", 4) == 0 || strcmp(name, "timeout-ms") == 0 || strcmp(name, "permission-broker") == 0;
 }
 
 // Key of one command-line token when it spells a control option, else "".
@@ -629,6 +669,9 @@ static void EnforceInheritedPolicy(struct arguments *arguments, const struct arg
   arguments->maxCoroutines = baseline.maxCoroutines;
   arguments->timeoutMs = baseline.timeoutMs;
   arguments->timeoutHard = baseline.timeoutHard;
+  // The broker address is part of the inherited baseline: a nested run keeps
+  // asking the broker of the run that started it.
+  arguments->permissionBroker = baseline.permissionBroker;
 }
 
 // The control options this run applies, in application order. A run under an
@@ -639,13 +682,31 @@ static std::string CollectPolicyOptions(const struct arguments &arguments, int a
     if (token.empty()) {
       return;
     }
+    std::string published = token;
+    if (token.find_first_of(" \t") != std::string::npos) {
+      // A value with whitespace is quoted, so the nested run reads it back as
+      // one token. A quote inside a value cannot travel: refusing the run is
+      // the fail-closed answer, a nested run with a different policy is not.
+      if (token.find('"') != std::string::npos) {
+        std::cerr << "al: cannot publish a policy option that contains a quote: " << token << std::endl;
+        exit(1);
+      }
+      published = "\"" + token + "\"";
+    }
     if (!out.empty()) {
       out += ' ';
     }
-    out += token;
+    out += published;
   };
-  append(arguments.inheritedOptions);
-  append(arguments.envOptions);
+  // The two environment channels arrive as channel text: their tokens are
+  // published one by one, so a value that was quoted on the way in is
+  // published quoted again rather than as one oversized token.
+  for (const std::string &token : SplitChannelTokens(arguments.inheritedOptions, kInheritedOptionsEnv)) {
+    append(token);
+  }
+  for (const std::string &token : SplitChannelTokens(arguments.envOptions, "AL_OPTIONS")) {
+    append(token);
+  }
   const int boundary = FindArgBoundary(argc, argv);
   for (int i = 1; i < boundary; ++i) {
     const std::string key = CommandLineControlKey(argv[i]);
