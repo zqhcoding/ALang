@@ -768,6 +768,67 @@ std::string VM::HostFromEndpoint(const std::string &endpoint) {
   return rest;
 }
 
+// True for the positions a process-options argument may occupy: the third
+// argument of os.spawnProcess, or any of the three optional trailing
+// arguments of pty.spawn (rows, cols, options).
+static bool IsProcessOptionsIndex(const NativeFuncExt *ext, size_t index) {
+  if (ext->capModule == "os" && ext->capFunc == "spawnProcess") {
+    return index == 2;
+  }
+  return ext->capModule == "pty" && ext->capFunc == "spawn" && index >= 1 && index <= 3;
+}
+
+// The program an explicit shell option runs.
+static std::string ShellExecutable() {
+#ifdef _WIN32
+  return "cmd.exe";
+#else
+  return "/bin/sh";
+#endif
+}
+
+// Placeholder a process-options argument is rendered as when it asks for a
+// shell (see ProcessOptionsAskShell).
+static const char *const kShellOptionMarker = "shell";
+
+void VM::AppendGateArg(const NativeFuncExt *ext, const Slot &arg, size_t index, std::vector<std::string> &out) {
+  if (IsProcessOptionsIndex(ext, index) && ProcessOptionsAskShell(arg)) {
+    out.push_back(kShellOptionMarker);
+    return;
+  }
+  if (ext->capModule == "fs" && ext->capFunc == "watch") {
+    AppendWatchGateArgs(arg, out);
+    return;
+  }
+  const bool isArgvSpawn =
+    (ext->capModule == "pty" && ext->capFunc == "spawn") || (ext->capModule == "os" && ext->capFunc == "spawn");
+  if (isArgvSpawn && index == 0 && arg.IsObject() && arg.GetObject() != nullptr &&
+      arg.GetObject()->listData != nullptr) {
+    // The argv list contributes its executable.
+    Object *obj = arg.GetObject();
+    ContainerGuard containerGuard(*this);
+    obj->listData->FlushIntElements();
+    out.push_back(obj->listData->elements.empty() ? std::string() : ToString(obj->listData->elements[0]));
+    return;
+  }
+  out.push_back(ToString(arg));
+}
+
+bool VM::ProcessOptionsAskShell(const Slot &options) const {
+  if (!options.IsObject()) {
+    return false;
+  }
+  Object *obj = options.GetObject();
+  if (obj == nullptr || obj->dictData == nullptr) {
+    return false;
+  }
+  VM *vm = const_cast<VM *>(this);
+  ContainerGuard containerGuard(*vm);
+  const Slot key = Slot::InternedString(vm->stringPool_.Intern("shell"));
+  const Slot *found = obj->dictData->entries.Find(key);
+  return found != nullptr && found->IsBool() && found->GetBool();
+}
+
 // Gate one native call: map (module, function) onto the capability checks.
 // Args are the call's positional arguments in declaration order (keyword
 // calls pass the reordered vector), rendered as strings. Unknown
@@ -917,16 +978,16 @@ void VM::GateNativeCallStr(const NativeFuncExt *ext, const std::vector<std::stri
   if (mod == "os") {
     if (fn == "system" || fn == "popen" || fn == "popenBytes") {
       const std::string cmd = argStr(0);
-#ifdef _WIN32
-      const std::string shellExe = "cmd.exe";
-#else
-      const std::string shellExe = "/bin/sh";
-#endif
-      EnforceCapability(CheckSpawn(shellExe), CapabilityKind::Spawn, shellExe);
+      EnforceCapability(CheckSpawn(ShellExecutable()), CapabilityKind::Spawn, ShellExecutable());
       (void)cmd;
     } else if (fn == "spawn" || fn == "spawnProcess") {
       const std::string exe = argStr(0);
       EnforceCapability(CheckSpawn(exe), CapabilityKind::Spawn, exe);
+      // An explicit shell option runs the command through the shell, so the
+      // shell executable is judged like every other spawned program.
+      if (fn == "spawnProcess" && argStr(2) == kShellOptionMarker) {
+        EnforceCapability(CheckSpawn(ShellExecutable()), CapabilityKind::Spawn, ShellExecutable());
+      }
     } else if (fn == "kill") {
       const std::string target = argStr(0);
       const std::string sigStr = argStr(1);
@@ -1036,6 +1097,13 @@ void VM::GateNativeCallStr(const NativeFuncExt *ext, const std::vector<std::stri
     if (fn == "spawn") {
       const std::string exe = argStr(0);
       EnforceCapability(CheckSpawn(exe), CapabilityKind::Spawn, exe);
+      // The options argument follows the optional rows and cols, so the
+      // shell marker may sit in any of the three positions.
+      for (size_t i = 1; i <= 3; ++i) {
+        if (argStr(i) == kShellOptionMarker) {
+          EnforceCapability(CheckSpawn(ShellExecutable()), CapabilityKind::Spawn, ShellExecutable());
+        }
+      }
     }
     return;
   }
@@ -1092,20 +1160,8 @@ void VM::GateNativeCall(const NativeFuncExt *ext, const Slot *args, size_t argc)
   }
   std::vector<std::string> strs;
   strs.reserve(argc);
-  const bool isWatch = ext->capModule == "fs" && ext->capFunc == "watch";
-  const bool isArgvSpawn =
-    (ext->capModule == "pty" && ext->capFunc == "spawn") || (ext->capModule == "os" && ext->capFunc == "spawn");
   for (size_t i = 0; i < argc; ++i) {
-    if (isWatch) {
-      AppendWatchGateArgs(args[i], strs);
-    } else if (isArgvSpawn && i == 0 && args[i].IsObject() && args[i].GetObject()->listData != nullptr) {
-      Object *obj = args[i].GetObject();
-      ContainerGuard containerGuard(*this);
-      obj->listData->FlushIntElements();
-      strs.push_back(obj->listData->elements.empty() ? std::string() : ToString(obj->listData->elements[0]));
-    } else {
-      strs.push_back(ToString(args[i]));
-    }
+    AppendGateArg(ext, args[i], i, strs);
   }
   GateNativeCallStr(ext, strs);
 }
@@ -1117,39 +1173,13 @@ void VM::GateNativeCall(const NativeFuncExt *ext, const LangSlot *langArgs, int 
   }
   std::vector<std::string> strs;
   strs.reserve(static_cast<size_t>(argc));
-  const bool isWatch = ext->capModule == "fs" && ext->capFunc == "watch";
-  const bool isArgvSpawn =
-    (ext->capModule == "pty" && ext->capFunc == "spawn") || (ext->capModule == "os" && ext->capFunc == "spawn");
   for (int i = 0; i < argc; ++i) {
     const LangSlot &s = langArgs[i];
-    if (isArgvSpawn && i == 0 && s.type == LANG_SLOT_OBJECT && s.value.ptrVal != nullptr) {
-      auto *obj = static_cast<Object *>(s.value.ptrVal);
-      if (obj->listData != nullptr) {
-        ContainerGuard containerGuard(*this);
-        obj->listData->FlushIntElements();
-        if (!obj->listData->elements.empty()) {
-          const Slot &first = obj->listData->elements[0];
-          if (first.IsString() && first.GetString() != nullptr) {
-            strs.push_back(first.GetString()->c_str());
-          } else {
-            strs.push_back(ToString(first));
-          }
-        } else {
-          strs.push_back("");
-        }
-        continue;
-      }
-    }
-    if (isWatch && s.type == LANG_SLOT_OBJECT && s.value.ptrVal != nullptr) {
-      auto *obj = static_cast<Object *>(s.value.ptrVal);
-      if (obj->listData != nullptr) {
-        ContainerGuard containerGuard(*this);
-        obj->listData->FlushIntElements();
-        for (const Slot &elem : obj->listData->elements) {
-          strs.push_back(ToString(elem));
-        }
-        continue;
-      }
+    if (s.type == LANG_SLOT_OBJECT && s.value.ptrVal != nullptr) {
+      ContainerGuard containerGuard(*this);
+      Slot objSlot = Slot::MakeObject(static_cast<Object *>(s.value.ptrVal));
+      AppendGateArg(ext, objSlot, static_cast<size_t>(i), strs);
+      continue;
     }
     switch (s.type) {
       case LANG_SLOT_STRING:

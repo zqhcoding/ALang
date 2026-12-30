@@ -2090,17 +2090,10 @@ void VM::InstCallMethod(ssize_t offset) {
       // also applies to ungated runs, so the args render whenever either is
       // active. fs.watch expands a list argument so every root authorizes.
       if (CapabilityGateActive() || FaultActive()) {
-        const bool isFsWatch = foundAttr.GetNativeFunc()->capModule == std::string("fs") &&
-                               foundAttr.GetNativeFunc()->capFunc == std::string("watch");
         std::vector<std::string> gateArgs;
         gateArgs.reserve(argsSize);
         for (size_t i = 0; i < argsSize; ++i) {
-          Slot argSlot = *(callerStack.rbegin() + argsSize - 1 - i);
-          if (isFsWatch) {
-            AppendWatchGateArgs(argSlot, gateArgs);
-          } else {
-            gateArgs.push_back(ToString(argSlot));
-          }
+          AppendGateArg(foundAttr.GetNativeFunc(), *(callerStack.rbegin() + argsSize - 1 - i), i, gateArgs);
         }
         GateNativeCallStr(foundAttr.GetNativeFunc(), gateArgs);
       }

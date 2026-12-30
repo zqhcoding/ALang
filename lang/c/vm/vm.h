@@ -2056,6 +2056,14 @@ class VM {
   // Native-call gate: (module, function) -> capability checks over the call
   // args. Two flavors for the two arg representations at the call sites.
   void GateNativeCall(const NativeFuncExt *ext, const Slot *args, size_t argc);
+  // Renders one native-call argument for the capability gate. A
+  // process-options argument that asks for a shell (its "shell" entry is
+  // true) becomes the shell marker: the shell is then the program that
+  // really runs, and the executable rules admit it as well as the named
+  // executable. A fs.watch argument expands into its roots, the argv of a
+  // spawn call contributes its executable, everything else is its string.
+  void AppendGateArg(const NativeFuncExt *ext, const Slot &arg, size_t index, std::vector<std::string> &out);
+  bool ProcessOptionsAskShell(const Slot &options) const;
   void GateNativeCall(const NativeFuncExt *ext, const LangSlot *langArgs, int argc);
   void GateNativeCallStr(const NativeFuncExt *ext, const std::vector<std::string> &args);
   // fs.watch's gate arguments: a string renders as itself, a list argument
