@@ -13994,7 +13994,7 @@ import sys
 | `sys.clearTrace()` | `() -> void` |
 | `sys.exit(code)` | `(int=0) -> void` |
 | `sys.frame(depth)` | `(int=0) -> dict\|void` |
-| `sys.coroId()` | `() -> int`，当前协程的调度 id（主协程为 1，派发顺序递增；无协程上下文时返回 0） |
+| `sys.coroId()` | `() -> int`，当前协程的调度 id（主协程为 1，其余协程按 spawn 顺序递增，id 在创建时分配；无协程上下文时返回 0） |
 | `sys.tid()` | `() -> int`，当前操作系统线程 id（worker 线程各自不同） |
 | `sys.modules()` | `() -> list[str]` |
 | `sys.processMemory(pid)` | `(int) -> dict` |
