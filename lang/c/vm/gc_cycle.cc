@@ -310,9 +310,14 @@ void GcCollector::CycleRound() {
 // drains the deferred mark stack) - and every UNMARKED heap object becomes a
 // trial seed. Newborn-pinned objects stay out (the newborn net's jurisdiction:
 // their C++ creator may hold them without a refcount edge, the prune keeps
-// them until teardown); candidate-pinned unmarked objects enter UNPINNED, so
-// their collector pin reads as external margin (alive-biased - the automatic
-// candidate rounds process them with their own pin accounting). The flat
+// them until teardown). An unmarked object that carries the candidate flag
+// holds one collector pin on top of its real references, so it enters as a
+// PINNED seed with its candidate generation: the pin is left out of the
+// liveness arithmetic, the island cross-check expects it, and the tail
+// releases it. Reading the pin as an external margin kept every candidate
+// island alive for a paced automatic round, and an explicit collect reported
+// completion with nothing freed. The queued candidate entry of the same
+// object is retired by its flag check at the next automatic round. The flat
 // cycle table is the independent visited storage - no header pollution.
 // Safety: an island whose members are all unmarked with all-internal rc is
 // reclaimed exactly like a candidate-driven island; anything the root census
@@ -331,8 +336,13 @@ void GcCollector::ExplicitCycleRound() {
     if (h->marked.load(std::memory_order_relaxed)) {
       return;  // reachable from the roots
     }
-    if ((h->sweepGrace.load(std::memory_order_relaxed) & kBirthPinFlag) != 0) {
+    const uint32_t grace = h->sweepGrace.load(std::memory_order_relaxed);
+    if ((grace & kBirthPinFlag) != 0) {
       return;  // the newborn net keeps never-referenced temporaries
+    }
+    if ((grace & kCandidateFlag) != 0) {
+      snapshot.push_back(CandidateEntry{h, epoch, CandidateGenOf(h), true});
+      return;
     }
     snapshot.push_back(CandidateEntry{h, epoch, 0, false});
   });
