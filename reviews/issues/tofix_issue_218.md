@@ -1,6 +1,7 @@
 # tofix_issue_218 — async_preempt Windows AV：崩溃取证解引用已释放的默认事件环（#218）
 
-- **状态**: tofix（2026-12-28 开发方修复完成，待审计方验收）
+- **状态**: tofix（2026-12-30 审计方验收不通过，维持 tofix）
+- **原状态记录**: tofix（2026-12-28 开发方修复完成，待审计方验收）
 - **对应缺陷单**: `reviews/issues/issue_218_windows_async_preempt_ut_av_20261028.md`
 
 ## 根因回顾
@@ -41,3 +42,7 @@ Windows 特有死解引用 bust 会间歇触发，其取证行（`[CRASH]` 标�
 bust）——仍未归因：POSIX 上同 UT 无 bust（Windows/MSVC 形态特有），且 Windows 版
 crash_dump 的取证输出为 no-op 空壳（文件证据由 al.exe 的 SEH reporter 负责，UT 不链接
 它），bust 细节静默。下一取证步骤是让 Windows 取证输出可见后捕获 `[SLABDEAD]` 现场。
+
+## 审计方验收记录（2026-12-30）
+
+验收不通过。`tests/run.ps1:1017-1020` 仍然跳过 `async_preempt` UT，修复单状态行称该跳过已移除，与代码相反。Windows 上该 UT 没有运行过，死解引用信号也没有独立问题单。

@@ -3,7 +3,8 @@
 - 类别：词法/字面量
 - 风险：中（数据结构静默变形：dict 变 set，后续下标赋值报错或行为错位）
 - 日期：2026-12-19
-- 状态：tofix（2026-12-19 开发方修复完成，待审计方验收；修复记录见 reviews/issues/tofix_issue_533.md）
+- 状态：resolved（2026-12-30 审计方验收通过）
+- 原状态记录：tofix（2026-12-19 开发方修复完成，待审计方验收；修复记录见 reviews/issues/tofix_issue_533.md）
 
 ## 现象（实测，macOS arm64 release）
 

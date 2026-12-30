@@ -1,6 +1,7 @@
 # tofix_issue_534 — 删源仅存 .alc 时跨模块继承属性布局丢失（#534）
 
-- **状态**: tofix（2026-12-22 开发方修复完成，待审计方验收）
+- **状态**: tofix（2026-12-30 审计方验收不通过，维持 tofix）
+- **原状态记录**: tofix（2026-12-22 开发方修复完成，待审计方验收）
 - **对应缺陷单**: `reviews/issues/issue_534_alc_only_inherited_layout_corrupt_20261219.md`
 
 ## 根因（取证更正）
@@ -44,3 +45,7 @@
 - 守卫 `tests/cache/test_cache_alc_only_inherited_layout.al` 由 RED 转绿。
 - 聚焦回归（cache,module,class,basic,functions,error,coroutine 七类目，
   `--fresh`）：7 轮全部 0 失败。
+
+## 审计方验收记录（2026-12-30）
+
+验收不通过。守卫 `tests/cache/test_cache_alc_only_inherited_layout.al` 直跑通过，三种形态探针正确。阻塞项是文档：发现单明确要求的“删源后仅存 .alc”的行为语义没有写入 SPEC §21.7（中英文），修复单也没有 SPEC 记录。补写 SPEC 后重新送验，并把发现单引用的章节号从 §26 更正为 §21.7。

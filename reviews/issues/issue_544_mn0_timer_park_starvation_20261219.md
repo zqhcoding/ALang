@@ -3,7 +3,8 @@
 - 类别：VM 协程调度（单执行器形态，`AL_CO_MN=0`）
 - 风险：中
 - 日期：2026-12-19
-- 状态：tofix（2026-12-21 开发方修复，待审计方验收，见 `reviews/issues/tofix_issue_544.md`）
+- 状态：resolved（2026-12-30 审计方验收通过）
+- 原状态记录：tofix（2026-12-21 开发方修复，待审计方验收，见 `reviews/issues/tofix_issue_544.md`）
 
 ## 观测行为（实测）
 

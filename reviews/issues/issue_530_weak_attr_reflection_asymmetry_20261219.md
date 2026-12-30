@@ -3,7 +3,8 @@
 - 类别：弱引用/反射
 - 风险：中（读写不对称：点号读回持有者、getattr/vars/原生读回目标；目标死亡后反射路径报 void 而持有者仍存活）
 - 日期：2026-12-19
-- 状态：tofix（2026-12-19 开发方修复完成，待审计方验收；修复记录见 reviews/issues/tofix_issue_530.md）
+- 状态：resolved（2026-12-30 审计方验收通过）
+- 原状态记录：tofix（2026-12-19 开发方修复完成，待审计方验收；修复记录见 reviews/issues/tofix_issue_530.md）
 
 ## 现象（实测，macOS arm64 release）
 

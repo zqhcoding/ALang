@@ -1,7 +1,8 @@
 # issue 559：verify-control 的 argp 数值键 65 与单字符 'A'（allow-all）在 kCapabilityKeys 前置循环冲突，控制通道在 argp 平台静默失效
 
 - 日期: 2026-12-23
-- 状态: tofix（2026-12-23 开发方修复已落库，等待审计方验收）
+- 状态: resolved（2026-12-30 审计方验收通过）
+- 原状态记录: tofix（2026-12-23 开发方修复已落库，等待审计方验收）
 - 分类: cli / 验证控制通道
 - 风险: 高（Linux 等 argp 平台上 `--verify-control` 被静默吞掉并误当 `--allow-all=值` 处理，控制服务器永不启动，确定性验证运行（虚拟时钟/时间推进）无限等待，`al verify` 相关测试全部悬挂）
 

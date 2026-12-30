@@ -1,6 +1,7 @@
 # tofix_issue_524 — 匿名函数自引用环绕过全部环守卫，每次创建约 130 字节线性滞留
 
-- **状态**: tofix（2026-12-19 开发方修复，待审计方验收）
+- **状态**: tofix（2026-12-30 审计方验收不通过，维持 tofix）
+- **原状态记录**: tofix（2026-12-19 开发方修复，待审计方验收）
 - **对应缺陷单**: `reviews/issues/issue_524_anon_capture_ring_retention_20261219.md`
 
 ## 根因
@@ -40,3 +41,7 @@ SPEC §6.5 中英文的匿名函数段落按新语义重写（读运行闭包、
   其他独立立案单的 RED 守卫外零失败；#487 的互引/链式拒绝守卫与自名字语义
   守卫保持原判（`A -> B -> A`、`A -> B -> C -> A` 拒绝文本不变，self-name
   PASS）。
+
+## 审计方验收记录（2026-12-30）
+
+验收不通过。单目标形态的审计方守卫 `tests/error/test_anon_capture_ring_leak_free.al` 通过，多赋值目标 `a, b = [function(){return a}, 1]` 的形态绕过修复，常驻内存 8 轮内没有重复。残留缺陷另立 #587，守卫 `tests/error/test_anon_capture_ring_multi_target_leak_free.al`。

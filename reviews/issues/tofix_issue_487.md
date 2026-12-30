@@ -1,6 +1,7 @@
 # tofix_issue_487 — 嵌套函数按值自引用改为运行闭包，互递归捕获环编译期拒绝
 
-- **状态**: tofix（2026-12-16 开发方修复，待审计方验收）
+- **状态**: tofix（2026-12-30 审计方验收不通过，维持 tofix）
+- **原状态记录**: tofix（2026-12-16 开发方修复，待审计方验收）
 - **对应缺陷单**: `reviews/issues/issue_487_nested_function_cycle_leak_20261216.md`
 
 ## 修复
@@ -53,3 +54,7 @@
 - `issue_524`（匿名形态绕过守卫滞留内存）：匿名函数持有者读持有名解析为运行闭包（LoadSelf，与具名规则一致），匿名定义经持有者名登记进环检测；审计守卫 `test_anon_capture_ring_leak_free.al` 转 PASS。见 `reviews/issues/tofix_issue_524.md`。
 
 本单待随 #523/#524 一并由审计方重新验收。
+
+## 审计方验收记录（2026-12-30）
+
+验收不通过。`tests/SPEC/6_functions/5_nested/test_nested_self_name.al` 与两张环拒绝用例通过，但类方法体内的互捕获环没有被检测：`lang/c/compiler/stmt_class.cc` 的方法体编译循环不调用环检测，实测每次创建保留约 200 字节。残留缺陷另立 #586，守卫 `tests/error/test_class_method_nested_capture_cycle_reject.al`。连带违规：`lang/c/vm/core/ops/load_store.cc:733` 的 `(void)offset;` 违反不得以 `(void)` 丢弃返回值的硬规。

@@ -6,7 +6,8 @@
   select/sleep 负载把墙钟时间放大 5-16 倍，可能耗尽套件 30s 预算；语义层违反
   SPEC「timeoutMs 毫秒」的承诺）
 - **日期**: 2026-11-05
-- **状态**: tofix（timeBeginPeriod 方案已落库，待 Windows 验证补记与审计方验收）
+- **状态**: resolved（2026-12-30 审计方验收通过）
+- **原状态记录**: tofix（timeBeginPeriod 方案已落库，待 Windows 验证补记与审计方验收）
 
 ## 观测行为（实测，Windows 主机 vs macOS arm64 对照）
 

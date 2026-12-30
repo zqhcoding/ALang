@@ -1,6 +1,7 @@
 # tofix_issue_545 — 持容器锁的线程不再进入 GC 屏障（#545）
 
-- **状态**: tofix（2026-12-21 开发方修复，待审计方验收）
+- **状态**: tofix（2026-12-30 审计方验收不通过，维持 tofix）
+- **原状态记录**: tofix（2026-12-21 开发方修复，待审计方验收）
 - **对应缺陷单**: `reviews/issues/issue_545_container_observer_safepoint_deadlock_20261221.md`
 
 ## 根因
@@ -72,3 +73,7 @@ heap-use-after-free, READ of size 8
   变体各 5 次运行，全部输出 `DONE` 并以退出码 0 结束。
 - 聚焦套件 `bash tests/run.sh --only coroutine,dict --spec --fresh`：四轮中 dict 类目全部通过（默认、单执行器、
 强制并行三轮各含守卫 `test_dict_observer_gc_barrier.al`），SPEC 套件 456 项全部通过。
+
+## 审计方验收记录（2026-12-30）
+
+macOS 上两条守卫在四种调度模式下通过；Linux 构建主机上默认模式通过；Windows 构建主机上默认与强制并行模式通过，但 stress 调度模式下 `tests/dict/test_safepoint_deadlock_observer_callback.al` 在 7 分钟内没有结束，Windows 聚焦套件也停在同一个用例上。stress 模式的 Windows 面没有通过，维持 tofix。

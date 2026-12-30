@@ -3,7 +3,8 @@
 - 类别：GC/原生引用生命周期
 - 风险：中（长驻目录轮询服务无界增长 RSS；显式 collect 无效）
 - 日期：2026-12-19
-- 状态：tofix（2026-12-22 开发方修复完成，待审计方验收；根因是原生迭代器回调的中间值登记在无人扫描的最外层作用域，以及显式 collect 的各轮分散在后续 cadence 窗口；修复记录与验证见 reviews/issues/tofix_issue_529.md，守卫 tests/gc/test_gc_walk_churn_retention.al 转绿）
+- 状态：resolved（2026-12-30 审计方验收通过）
+- 原状态记录：tofix（2026-12-22 开发方修复完成，待审计方验收；根因是原生迭代器回调的中间值登记在无人扫描的最外层作用域，以及显式 collect 的各轮分散在后续 cadence 窗口；修复记录与验证见 reviews/issues/tofix_issue_529.md，守卫 tests/gc/test_gc_walk_churn_retention.al 转绿）
 
 ## 现象（实测，macOS arm64 release，串行默认模式）
 

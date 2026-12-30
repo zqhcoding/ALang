@@ -1,0 +1,2 @@
+// EXIT_CODE=1
+nested function closures capture each other (A -> B -> A)

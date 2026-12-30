@@ -1,6 +1,7 @@
 # tofix_issue_549 — 协程 id 创建时分配与 sys.tid 32 位截断（#549）
 
-- **状态**: tofix（2026-12-22 开发方修复完成，待审计方验收）
+- **状态**: tofix（2026-12-30 审计方验收不通过，维持 tofix）
+- **原状态记录**: tofix（2026-12-22 开发方修复完成，待审计方验收）
 - **对应缺陷单**: `reviews/issues/issue_549_coro_id_spawn_order_tid_positive_20261222.md`
 
 ## 根因
@@ -30,3 +31,7 @@ SPEC §23 函数表钉定 `sys.coroId()`"主协程为 1，派发顺序递增"，
 - `test_sys_ids.al` 直跑 6 次 + 单 worker + stress 均 rc=0；tid 实测 1375735268。
 - `test_coscope.al` 直跑 5 次全过（修复前中间版 5 次全红）。
 - `test_co_cancel_before_first_dispatch.al` 默认/stress/单 worker 全过。
+
+## 审计方验收记录（2026-12-30）
+
+验收不通过。`tests/sys/test_sys_ids.al` 在四种调度模式下通过，ids 与 tid 取值正确。阻塞项是一行文档：`SPEC_zh.md:13983` 仍写“派发顺序递增”，没有随语义改为按 spawn 顺序；英文版已同步。

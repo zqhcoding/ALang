@@ -1,6 +1,7 @@
 # tofix_issue_442 — 方法形 __finalize 复活对象的第二次死亡（#442）
 
-- **状态**: tofix（2026-12-22 开发方修复完成，待审计方验收；守卫按 SPEC 更正，依据见下）
+- **状态**: tofix（2026-12-30 审计方验收不通过，维持 tofix）
+- **原状态记录**: tofix（2026-12-22 开发方修复完成，待审计方验收；守卫按 SPEC 更正，依据见下）
 - **对应缺陷单**: `reviews/issues/issue_442_method_finalize_second_death_dispatch_20261208.md`
 
 ## 守卫与 SPEC 的冲突及处置
@@ -41,3 +42,7 @@ SPEC §17.1.2 的复活规则写明：终结器在一次生命周期内至多运
 
 - 守卫在 `AL_GC_MODE` 为 rc、cycle、full 三种模式以及 `--jit=disable` 下均 PASS。
 - 不含复活的方法形终结器对象，现在在终结器运行后即释放，不再等待同深度调用的槽位复用。
+
+## 审计方验收记录（2026-12-30）
+
+验收不通过。修复经 `tests/gc/test_gc_finalize_method_revive.al` 验证通过（rc、cycle、full 三种模式，ASan 下通过）。阻塞项是文档：`SPEC_en.md` §17.1.2 缺少终结器复活对象的规则；另外需要开发方在 SPEC 写明终结器至多调用一次的语义后重新送验。

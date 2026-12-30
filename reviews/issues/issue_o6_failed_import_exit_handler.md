@@ -2,7 +2,8 @@
 
 - **类别**: 观察项（`reviews/audit_report_20261219.md` §7 O-6），与 #383 失败导入家族相邻
 - **日期**: 2026-12-20
-- **状态**: tofix（开发方修复，随 #531 的登记归属机制一并交付，待审计方验收）
+- **状态**: resolved（2026-12-30 审计方验收通过）
+- **原状态记录**: tofix（开发方修复，随 #531 的登记归属机制一并交付，待审计方验收）
 
 ## 现象
 
@@ -31,3 +32,7 @@ import 的失败展开路径（`vm.h` PopFrame 展开分支的 module-frame 臂�
 ## 平台维度（2026-12-20，Windows 实机轮）
 
 Windows 主机（MSVC x64，bundle b3）守卫直跑：`test_import_failed_exit_handler.al` PASS。
+
+## 审计方验收记录（2026-12-30）
+
+守卫 `tests/module/test_import_failed_exit_handler.al` 直跑通过：捕获形态下失败导入的退出处理器被撤销。未捕获形态仍触发处理器，另立 #589，守卫 `tests/module/test_import_failed_exit_handler_uncaught.al`。

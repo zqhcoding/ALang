@@ -3,7 +3,8 @@
 - 类别：http 服务端
 - 风险：中高（二进制上传在 handler 侧不可见真实载荷；wire/client/staticFile 路径已修，此为同族残留）
 - 日期：2026-12-19
-- 状态：tofix（2026-12-20 开发方修复完成，待审计方验收；修复记录见 reviews/issues/tofix_issue_528.md）
+- 状态：resolved（2026-12-30 审计方验收通过）
+- 原状态记录：tofix（2026-12-20 开发方修复完成，待审计方验收；修复记录见 reviews/issues/tofix_issue_528.md）
 
 ## 现象（实测，macOS arm64 release）
 

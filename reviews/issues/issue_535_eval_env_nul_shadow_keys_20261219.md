@@ -3,7 +3,8 @@
 - 类别：内置函数/eval
 - 风险：中低（调用方环境被污染：NUL 前缀键坍缩成 "" 键；字典长度变化）
 - 日期：2026-12-19
-- 状态：tofix（2026-12-20 开发方修复完成，待审计方验收；修复记录见 reviews/issues/tofix_issue_535.md）
+- 状态：resolved（2026-12-30 审计方验收通过）
+- 原状态记录：tofix（2026-12-20 开发方修复完成，待审计方验收；修复记录见 reviews/issues/tofix_issue_535.md）
 
 ## 现象（实测，macOS arm64 release）
 

@@ -4,7 +4,8 @@
 - **风险**: **严重**。并行调度下，多个协程读写挂了观察器的容器时进程崩溃：SIGSEGV，或者
   malloc 报 `pointer being freed was not allocated` 后中止
 - **日期**: 2026-12-21
-- **状态**: tofix（2026-12-21 开发方修复，待审计方验收，见 `reviews/issues/tofix_issue_546.md`）
+- **状态**: resolved（2026-12-30 审计方验收通过）
+- **原状态记录**: tofix（2026-12-21 开发方修复，待审计方验收，见 `reviews/issues/tofix_issue_546.md`）
 
 ## 现象（实测）
 

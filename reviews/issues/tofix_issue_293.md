@@ -1,6 +1,7 @@
 # tofix_issue_293 — 类方法形态 `__finalize` 的延迟派发管线（#293）
 
-- **状态**: tofix（2026-11-24 开发方修复完成，待审计方验收；同批引入的伙伴死引用回归已由 #325 修复）
+- **状态**: tofix（2026-12-30 审计方验收不通过，维持 tofix）
+- **原状态记录**: tofix（2026-11-24 开发方修复完成，待审计方验收；同批引入的伙伴死引用回归已由 #325 修复）
 - **对应缺陷单**: `reviews/issues/issue_293_class_method_finalize_never_fires_20261117.md`
 
 ## 根因
@@ -38,3 +39,7 @@
   forensics_full ambig 收敛三项检查全部通过）。
 - 同批引入的伙伴死引用回归（full 模式 method-finalize 提取保留同轮已释放伙伴属性槽）
   后经 #325 立单并修复。
+
+## 审计方验收记录（2026-12-30）
+
+验收不通过。行为与守卫通过（`tests/SPEC/17_memory_governance/2_lifecycle_finalize/test_finalize.al` 三种模式通过），阻塞项是文档：`SPEC_en.md` §17.1.2 仍写类方法形态尚未接通、终结器不得复活对象，与中文版和实现相反。英文版同步后重新送验。

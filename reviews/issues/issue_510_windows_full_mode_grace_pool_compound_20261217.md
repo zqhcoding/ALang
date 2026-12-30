@@ -4,7 +4,8 @@
 - **风险**: 高（长驻 Windows 宿主可能持有数百 MB 悬挂池；mem_suite 的 rc_intrinsic_churn 在 Windows
   判 FAIL_LEAK）
 - **日期**: 2026-12-17
-- **状态**: tofix（2026-12-26 实测定论：复利形态在当前树不再复现，441 轮 graced=0 且 live/slab
+- **状态**: resolved（2026-12-30 审计方验收通过）
+- **原状态记录**: tofix（2026-12-26 实测定论：复利形态在当前树不再复现，441 轮 graced=0 且 live/slab
   稳态；残余 string_join 红定性为 verdict 半窗误读设计内相位台阶并已修正，记录见下方解决记录节）
 
 ## 实测行为（全部实测，2026-12-17，Windows 主机）

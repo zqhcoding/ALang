@@ -3,7 +3,8 @@
 - 类别：编译器/GC
 - 风险：高（具名互递归被 AL2001 拒绝后，用户的自然替代写法——一侧匿名化——静默滞留内存；长驻程序无界增长）
 - 日期：2026-12-19
-- 状态：tofix（2026-12-19 开发方修复完成，待审计方验收；修复记录见 reviews/issues/tofix_issue_524.md）
+- 状态：tofix（2026-12-30 审计方验收不通过，维持 tofix）
+- 原状态记录：tofix（2026-12-19 开发方修复完成，待审计方验收；修复记录见 reviews/issues/tofix_issue_524.md）
 
 ## 现象（实测，macOS arm64 release，/usr/bin/time 峰值 RSS 对照）
 

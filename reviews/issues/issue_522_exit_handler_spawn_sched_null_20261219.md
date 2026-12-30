@@ -3,7 +3,8 @@
 - 类别：VM 退出路径
 - 风险：高（注册了会 spawn 的 exit handler 的程序在退出时崩溃）
 - 日期：2026-12-19
-- 状态：tofix（2026-12-19 开发方修复完成，待审计方验收；修复记录见 `reviews/issues/tofix_issue_522.md`）
+- 状态：resolved（2026-12-30 审计方验收通过）
+- 原状态记录：tofix（2026-12-19 开发方修复完成，待审计方验收；修复记录见 `reviews/issues/tofix_issue_522.md`）
 
 ## 现象（实测，macOS arm64 release，rc=139）
 

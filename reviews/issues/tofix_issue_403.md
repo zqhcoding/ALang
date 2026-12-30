@@ -1,6 +1,7 @@
 # tofix_issue_403 — 容器方法语义七形态（六修一复核无缺陷）（#403）
 
-- **状态**: tofix（2026-12-04 开发方修复完成，待审计方验收；2026-12-21 开发方补注）
+- **状态**: tofix（2026-12-30 审计方验收不通过，维持 tofix）
+- **原状态记录**: tofix（2026-12-04 开发方修复完成，待审计方验收；2026-12-21 开发方补注）
 - **对应缺陷单**: `reviews/issues/issue_403_container_method_semantics_20261130.md`
 
 ## 根因
@@ -30,3 +31,7 @@ slice/replace 非整数边界静默当缺省；sum 静默跳过非数值元素�
 
 - 守卫七形态全绿。
 - 聚焦回归 list+dict+set+string+basic+SPEC 93/93 ×2 全绿。
+
+## 审计方验收记录（2026-12-30）
+
+验收不通过。`tests/list/test_container_method_semantics.al` 通过；filter 数值真值、join 分隔符 NUL、sort/min/max 参数、-0.0 哈希、list.slice 严格校验均已满足。残留：`str.slice` 与下标切片对非整数边界静默按缺省处理（另立 #591，守卫 `tests/string/test_string_slice_non_int_reject.al`）；filter 谓词返回容器或类实例时被当作真，与条件真值表不一致（另立 #592，守卫 `tests/list/test_container_filter_truth_parity.al`）。SPEC 中英文未同步：§9.7.14 sum 的非数值行为、§9.7.20/§11.5.15/§12.3.13 filter 的真值规则、§9.7.8 与 §9.7.13 的多余参数、§9.7.16 与 §10.7 切片的非整数边界。
