@@ -456,7 +456,11 @@ void VM::AddFaultRule(const std::string &operation, const std::string &target, i
   rule.err = err;
   rule.remaining = count;
   rule.windowMs = windowMs;
-  rule.startedAt = std::chrono::steady_clock::now();
+  // The window start is taken at the first check, in the clock domain the
+  // run is in by then (rules arrive on the CLI before a virtual clock is
+  // injected, so a startup-time stamp would mix the real and the virtual
+  // domain).
+  rule.startedAtNs = -1;
   faultRules_.push_back(rule);
 }
 
@@ -476,13 +480,15 @@ int VM::FaultCheck(const std::string &operation, const std::string &target) {
       }
       return value == rule;
     };
-    const auto now = std::chrono::steady_clock::now();
+    const int64_t nowNs = MonotonicNowNs();
     for (auto &rule : faultRules_) {
       if (rule.remaining == 0) {
         continue;
       }
-      if (rule.windowMs > 0 &&
-          std::chrono::duration_cast<std::chrono::milliseconds>(now - rule.startedAt).count() > rule.windowMs) {
+      if (rule.startedAtNs < 0) {
+        rule.startedAtNs = nowNs;
+      }
+      if (rule.windowMs > 0 && (nowNs - rule.startedAtNs) / 1000000LL > rule.windowMs) {
         rule.remaining = 0;
         continue;
       }

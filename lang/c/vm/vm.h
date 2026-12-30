@@ -1443,7 +1443,12 @@ class VM {
     int err{0};
     int remaining{-1};  // -1 = unlimited
     long long windowMs{0};
-    std::chrono::steady_clock::time_point startedAt{};
+    // Window start in the VM's monotonic clock domain (the injected virtual
+    // clock when one is active), so a rule's window passes only when the
+    // host advances the virtual time past it. -1 = not stamped yet: the
+    // stamp happens at the first check, in the clock domain the run is in
+    // by then.
+    int64_t startedAtNs{-1};
   };
   mutable std::mutex faultMutex_;
   std::vector<FaultRule> faultRules_;
