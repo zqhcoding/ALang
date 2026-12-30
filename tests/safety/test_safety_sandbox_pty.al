@@ -28,7 +28,7 @@ function PolicyPath(name) {
     } else {
         fs.writeFile(policyPath, "{\"version\":1,\"fs\":{\"read\":[\"" + rootReal +
                                  "\",\"/usr\",\"/etc\",\"/proc\",\"/dev\",\"/sys\"],\"write\":[\"" + real +
-                                 "\"],\"net\":\"none\"}")
+                                 "\"]},\"net\":\"none\"}")
     }
     return policyPath
 }

@@ -4,7 +4,7 @@
 - **风险**: 高（`json.parse` 对合法文档抛 JSONDecodeError；`--sandbox-os` 对合法策略文件报"not valid JSON"，Linux 聚焦
   套件中 `tests/safety/test_safety_sandbox_pty.al` 因此判负）
 - **日期**: 2026-12-30
-- **状态**: open（2026-12-30 审计方验收轮发现）
+- **状态**: tofix（2026-12-30 开发方核查并修复守卫，待审计方验收；原状态 open，2026-12-30 审计方验收轮发现）
 
 ## 现象（macOS arm64 与 Linux x86_64，release 构建，树 8bbf8df53）
 
@@ -73,3 +73,12 @@ output/bin/al tests/safety/test_safety_sandbox_pty.al
 1. 守卫在三个平台上通过。
 2. `tests/json`、`tests/safety`、`tests/cli` 聚焦套件在三个平台上通过。
 3. Linux 构建主机上 `tests/safety/test_safety_sandbox_pty.al` 按主机是否启用 Landlock 输出 PASS 或带原因的 SKIP。
+
+## 开发方核查记录（2026-12-30）
+
+本单的立案前提不成立，详见 `reviews/issues/tofix_issue_593.md`。发现单与守卫中的文档有两个 `{`、一个 `}`，不是合法
+JSON，解析器拒绝它是正确行为；发现单列出的三种"解析成功"改动都恰好把括号补成了两个。真实的缺陷是
+`tests/safety/test_safety_sandbox_pty.al` 的 Linux 分支写出的策略缺少闭合 `"fs"` 对象的 `}`，已修正。
+`tests/json/test_json_parse_nested_policy_document.al` 原先断言畸形文档必须解析成功，与 SPEC §16 相反，已按 SPEC 更正为
+两个方向：配平的策略文档必须解析，畸形文档必须抛 `JSONDecodeError`。风险等级由"高"更正为守卫缺陷，解析器与策略加载器
+没有改动。
