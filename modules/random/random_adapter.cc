@@ -1,5 +1,6 @@
 #include "random_adapter.h"
 
+#include <atomic>
 #include <cstdint>
 #include <limits>
 #include <random>
@@ -30,12 +31,25 @@ struct SplitMix64 {
   }
 };
 
+// The module API of the VM the current call serves. The per-thread engine
+// reads it once, when the thread draws its first value.
+std::atomic<LangModuleApi *> g_callApi{nullptr};
+
 // One generator per thread: worker threads run coroutines concurrently, and
-// a shared state would race. A thread seeds its generator from the
-// operating system the first time it uses it.
+// a shared state would race. A thread seeds its generator from the VM's own
+// generator the first time it uses it, so a run whose generator the host
+// seeded (--verify-seed, math.seed) yields the same sequence here too; the
+// VM generator is itself seeded from the operating system in an ordinary
+// run, and the operating system is the fallback without a VM generator.
 SplitMix64 &Engine() {
   static thread_local SplitMix64 engine = [] {
     SplitMix64 fresh;
+    LangModuleApi *api = g_callApi.load(std::memory_order_acquire);
+    const LangPolicyApi *policy = api != nullptr ? api->policy : nullptr;
+    if (policy != nullptr && policy->NextRandomU64 != nullptr) {
+      fresh.state = policy->NextRandomU64(api);
+      return fresh;
+    }
     std::random_device device;
     for (int i = 0; i < 2; i++) {
       fresh.state = (fresh.state << 32) | device();
@@ -68,6 +82,7 @@ constexpr int64_t kMaxBytes = 1 << 24;
 // no argument the generator is reseeded from the operating system.
 LangSlot RandomSeed(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   (void)data;
+  g_callApi.store(api, std::memory_order_release);
   if (argc > 1) {
     RaiseErr(api, "TypeError", "random.seed takes at most one int argument");
     return api->MakeVoid(api);
@@ -93,6 +108,7 @@ LangSlot RandomSeed(LangModuleApi *api, void *data, const LangSlot *args, int ar
 // random.int(min, max) -> int, both ends included.
 LangSlot RandomInt(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   (void)data;
+  g_callApi.store(api, std::memory_order_release);
   if (argc != 2 || args[0].type != LANG_SLOT_INT || args[1].type != LANG_SLOT_INT) {
     RaiseErr(api, "TypeError", "random.int requires two int arguments");
     return api->MakeVoid(api);
@@ -115,6 +131,7 @@ LangSlot RandomInt(LangModuleApi *api, void *data, const LangSlot *args, int arg
 // a double, so the result never rounds up to 1.
 LangSlot RandomFloat(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   (void)data;
+  g_callApi.store(api, std::memory_order_release);
   if (argc != 0) {
     RaiseErr(api, "TypeError", "random.float takes no arguments");
     return api->MakeVoid(api);
@@ -126,6 +143,7 @@ LangSlot RandomFloat(LangModuleApi *api, void *data, const LangSlot *args, int a
 // random.bytes(n) -> bytes
 LangSlot RandomBytes(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   (void)data;
+  g_callApi.store(api, std::memory_order_release);
   if (argc != 1 || args[0].type != LANG_SLOT_INT) {
     RaiseErr(api, "TypeError", "random.bytes requires one int argument");
     return api->MakeVoid(api);
@@ -148,6 +166,7 @@ LangSlot RandomBytes(LangModuleApi *api, void *data, const LangSlot *args, int a
 // random.choice(list) -> element
 LangSlot RandomChoice(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   (void)data;
+  g_callApi.store(api, std::memory_order_release);
   if (argc != 1 || args[0].type != LANG_SLOT_OBJECT) {
     RaiseErr(api, "TypeError", "random.choice requires a list argument");
     return api->MakeVoid(api);
@@ -165,6 +184,7 @@ LangSlot RandomChoice(LangModuleApi *api, void *data, const LangSlot *args, int 
 // returned.
 LangSlot RandomShuffle(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   (void)data;
+  g_callApi.store(api, std::memory_order_release);
   if (argc != 1 || args[0].type != LANG_SLOT_OBJECT) {
     RaiseErr(api, "TypeError", "random.shuffle requires a list argument");
     return api->MakeVoid(api);
