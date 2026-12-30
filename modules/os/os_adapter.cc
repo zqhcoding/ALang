@@ -2092,6 +2092,39 @@ static pid_t SpawnPid(LangModuleApi *api, void *obj) {
   }
   return static_cast<pid_t>(pidSlot.value.intVal);
 }
+// Blocking reap with the wait-endpoint group reclaim: a governed run must
+// not leave the child's background descendants behind. The child's exit is
+// observed unreaped (WNOWAIT) while the group dies, so the unreaped leader
+// keeps its pid allocated and the group id cannot belong to an unrelated
+// process. Returns the 128+signal code for a signaled child, or -1 when the
+// status cannot be collected.
+static int OsProcBlockingReapWithGroupKill(LangModuleApi *api, pid_t childPid) {
+  const LangPolicyApi *vmApi = api->policy;
+  const bool governed = vmApi != nullptr && vmApi->IsGovernedRun != nullptr && vmApi->IsGovernedRun(api) != 0;
+  siginfo_t info;
+  memset(&info, 0, sizeof(info));
+  for (;;) {
+    if (waitid(P_PID, childPid, &info, WEXITED | WNOWAIT) == 0) {
+      break;
+    }
+    if (errno != EINTR) {
+      return -1;
+    }
+  }
+  if (governed) {
+    kill(static_cast<pid_t>(-childPid), SIGKILL);
+  }
+  int status = 0;
+  for (;;) {
+    const pid_t r = waitpid(childPid, &status, 0);
+    if (r == childPid) {
+      return WIFEXITED(status) ? WEXITSTATUS(status) : (WIFSIGNALED(status) ? 128 + WTERMSIG(status) : -1);
+    }
+    if (r < 0 && errno != EINTR) {
+      return -1;
+    }
+  }
+}
 // One waitpid(WNOHANG) probe; caches the verdict on the object. Returns
 // -1 when still running, else the exit code.
 static int SpawnProbeExit(LangModuleApi *api, void *obj) {
@@ -2105,16 +2138,17 @@ static int SpawnProbeExit(LangModuleApi *api, void *obj) {
     }
     return -1;
   }
-  int status = 0;
-  pid_t r = waitpid(childPid, &status, WNOHANG);
-  if (r != childPid) {
+  // Observe the exit without reaping (WNOWAIT keeps the pid allocated), so
+  // the wait-endpoint group reclaim cannot reach an unrelated process that
+  // received the same number.
+  siginfo_t info;
+  memset(&info, 0, sizeof(info));
+  if (waitid(P_PID, childPid, &info, WEXITED | WNOWAIT | WNOHANG) != 0 || info.si_pid != childPid) {
     return -1;
   }
-  int code = 0;
-  if (WIFEXITED(status)) {
-    code = WEXITSTATUS(status);
-  } else if (WIFSIGNALED(status)) {
-    code = 128 + WTERMSIG(status);
+  int code = OsProcBlockingReapWithGroupKill(api, childPid);
+  if (code < 0) {
+    return -1;
   }
   api->Set(api, LangSlotObject(obj), api->MakeString(api, "__childPid", strlen("__childPid")), api->MakeInt(api, -1),
            LANG_SET_PUT);
@@ -2330,17 +2364,12 @@ LangSlot OsSpawnWait(LangModuleApi *api, void *data, const LangSlot *args, int a
   }
   if (api->coro->Frame(api) == nullptr) {
     api->vm->BeginNativeWait(api);
-    int status = 0;
-    pid_t r = 0;
-    do {
-      r = waitpid(childPid, &status, 0);
-    } while (r == -1 && errno == EINTR);
+    int code = OsProcBlockingReapWithGroupKill(api, childPid);
     api->vm->EndNativeWait(api);
-    if (r != childPid) {
+    if (code < 0) {
       RaiseErr(api, "OSError", "spawn.wait: waitpid failed");
       return api->MakeInt(api, -1);
     }
-    int code = WIFEXITED(status) ? WEXITSTATUS(status) : (WIFSIGNALED(status) ? 128 + WTERMSIG(status) : -1);
     api->Set(api, LangSlotObject(self), api->MakeString(api, "__childPid", strlen("__childPid")), api->MakeInt(api, -1),
              LANG_SET_PUT);
     api->Set(api, LangSlotObject(self), api->MakeString(api, "__exited", strlen("__exited")), api->MakeInt(api, 1),
@@ -2361,17 +2390,12 @@ LangSlot OsSpawnWait(LangModuleApi *api, void *data, const LangSlot *args, int a
     .func =
       [](void *c) {
         auto *oc = (OsAsyncContext *)c;
-        int status = 0;
-        pid_t r = 0;
-        do {
-          r = waitpid(static_cast<pid_t>(oc->fd), &status, 0);
-        } while (r == -1 && errno == EINTR);
-        if (r != static_cast<pid_t>(oc->fd)) {
+        oc->resultInt =
+          OsProcBlockingReapWithGroupKill(static_cast<LangModuleApi *>(oc->langApi), static_cast<pid_t>(oc->fd));
+        if (oc->resultInt < 0) {
           oc->errorMsg = strdup("spawn.wait: waitpid failed");
           oc->errnoVal = errno;
-          return;
         }
-        oc->resultInt = WIFEXITED(status) ? WEXITSTATUS(status) : (WIFSIGNALED(status) ? 128 + WTERMSIG(status) : -1);
       },
     .ctx = ctx,
     .onComplete =
@@ -2668,27 +2692,51 @@ static LangSlot OsSpawnProcessWait(LangModuleApi *api, void *data, const LangSlo
   if (pid <= 0) {
     return api->MakeInt(api, OsProcGetIntAttr(api, obj, "__exitCode", -1));
   }
+  long pgid = OsProcGetIntAttr(api, obj, "__pgid", 0);
+  const LangPolicyApi *vmApi = api->policy;
+  const bool governed = vmApi != nullptr && vmApi->IsGovernedRun != nullptr && vmApi->IsGovernedRun(api) != 0;
   int status = 0;
   long code = -1;
+  // Observe the child's exit without reaping it (WNOWAIT keeps the pid
+  // allocated), then reclaim the whole managed group before the final reap:
+  // a governed run must not leave the child's background descendants behind,
+  // and the unreaped child's pid cannot belong to an unrelated process while
+  // the group dies.
+  siginfo_t info;
+  memset(&info, 0, sizeof(info));
+  bool observed = false;
   for (;;) {
-    pid_t r = waitpid(static_cast<pid_t>(pid), &status, 0);
-    if (r == -1 && errno == EINTR) {
-      continue;
-    }
-    if (r == -1) {
-      OsProcEmit(api, "process_reap_failed",
-                 "{\"pid\":" + std::to_string(pid) + ",\"errno\":" + std::to_string(errno) + "}");
+    if (waitid(P_PID, static_cast<pid_t>(pid), &info, WEXITED | WNOWAIT) == 0) {
+      observed = true;
       break;
     }
-    if (r == static_cast<pid_t>(pid)) {
-      code = WIFEXITED(status) ? WEXITSTATUS(status) : (WIFSIGNALED(status) ? -WTERMSIG(status) : -1);
+    if (errno != EINTR) {
+      break;
     }
-    break;
+  }
+  if (observed) {
+    if (governed && pgid > 0) {
+      kill(static_cast<pid_t>(-pgid), SIGKILL);
+    }
+    for (;;) {
+      const pid_t r = waitpid(static_cast<pid_t>(pid), &status, 0);
+      if (r == static_cast<pid_t>(pid)) {
+        code = WIFEXITED(status) ? WEXITSTATUS(status) : (WIFSIGNALED(status) ? -WTERMSIG(status) : -1);
+        break;
+      }
+      if (r == -1 && errno != EINTR) {
+        OsProcEmit(api, "process_reap_failed",
+                   "{\"pid\":" + std::to_string(pid) + ",\"errno\":" + std::to_string(errno) + "}");
+        break;
+      }
+    }
+  } else {
+    OsProcEmit(api, "process_reap_failed",
+               "{\"pid\":" + std::to_string(pid) + ",\"errno\":" + std::to_string(errno) + "}");
   }
   OsProcSetIntAttr(api, obj, "__childPid", -1);
   OsProcSetIntAttr(api, obj, "__exitCode", code);
   OsProcMarkDead(pid, nullptr);
-  const LangPolicyApi *vmApi = api->policy;
   if (vmApi != nullptr && vmApi->UnregisterManagedProcess != nullptr) {
     vmApi->UnregisterManagedProcess(api, pid);
   }
@@ -3012,7 +3060,7 @@ static std::string OsWinProcWideToUtf8(const std::wstring &w) {
 // Puts `process` into a new job whose last handle closing kills every
 // member, and returns the job handle (nullptr when the job could not be
 // created: the caller then still holds the process handle).
-static HANDLE OsWinCreateKillOnCloseJob(HANDLE process) {
+HANDLE OsWinCreateKillOnCloseJob(HANDLE process) {
   HANDLE job = CreateJobObjectW(nullptr, nullptr);
   if (job == nullptr) {
     return nullptr;

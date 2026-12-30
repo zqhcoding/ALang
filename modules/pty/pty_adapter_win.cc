@@ -1082,6 +1082,25 @@ static void PtyWaitWorkerWin(PtyAsyncContext *ctx) {
     }
   }
 }
+// Wait-endpoint bookkeeping: reclaim what is left of a governed run's job
+// tree (the job is kill-on-close, but its handle outlives the wait while the
+// script keeps the object), record the exit and release the managed
+// registration.
+static void PtyWaitReclaimWin(LangModuleApi *api, void *obj, long childPid, long code) {
+  const LangPolicyApi *vmApi = api->policy;
+  if (vmApi != nullptr && vmApi->IsGovernedRun != nullptr && vmApi->IsGovernedRun(api) != 0) {
+    HANDLE job = GetHandleAttr(api, obj, "__hJob");
+    if (job != nullptr) {
+      TerminateJobObject(job, 1);
+    }
+  }
+  PtyEmitEventWin(
+    api, "process_exit",
+    "{\"pid\":" + std::to_string(childPid) + ",\"exitCode\":" + std::to_string(code) + ",\"source\":\"wait\"}");
+  if (vmApi != nullptr && vmApi->UnregisterManagedProcess != nullptr) {
+    vmApi->UnregisterManagedProcess(api, childPid);
+  }
+}
 LangSlot PtyWait(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   (void)args;
   (void)argc;
@@ -1107,6 +1126,7 @@ LangSlot PtyWait(LangModuleApi *api, void *data, const LangSlot *args, int argc)
     const bool reaped = ctx->waitState == 1;
     if (reaped) {
       code = ctx->waitStatus;
+      PtyWaitReclaimWin(api, obj, GetChildPid(api, obj), code);
       api->Set(api, LangSlotObject(obj), api->MakeString(api, "__childPid", strlen("__childPid")),
                api->MakeInt(api, -1), LANG_SET_PUT);
     }
@@ -1183,6 +1203,7 @@ LangSlot PtyWait(LangModuleApi *api, void *data, const LangSlot *args, int argc)
   int code = -1;
   if (ctx->waitState == 1) {
     code = ctx->waitStatus;
+    PtyWaitReclaimWin(api, obj, GetChildPid(api, obj), code);
     api->Set(api, LangSlotObject(obj), api->MakeString(api, "__childPid", strlen("__childPid")), api->MakeInt(api, -1),
              LANG_SET_PUT);
   }

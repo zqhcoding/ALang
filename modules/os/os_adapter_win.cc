@@ -11,6 +11,7 @@
 #include "blocking_queue.h"
 #include "coro_completion.h"
 #include "utf8_util.h"
+#include "json_escape.h"
 #include <windows.h>
 #include <shellapi.h>
 #include <cstring>
@@ -118,6 +119,9 @@ static long SpawnChildPid(LangModuleApi *api, void *obj) {
   }
   return static_cast<long>(pidSlot.value.intVal);
 }
+// Structured process events ride the VM's event channel (same fields as the
+// POSIX arm); used by the probe and the wait endpoints below.
+static void SpawnWinRecordExit(LangModuleApi *api, void *obj, long pid, long code, const char *source);
 // One non-blocking exit probe (WaitForSingleObject does not block with a 0
 // timeout); caches the verdict on the object. Returns -1 while running.
 static int SpawnProbeExit(LangModuleApi *api, void *obj) {
@@ -135,6 +139,7 @@ static int SpawnProbeExit(LangModuleApi *api, void *obj) {
   if (hProc == nullptr) {
     return -1;
   }
+  const long childPid = SpawnChildPid(api, obj);
   DWORD r = WaitForSingleObject(hProc, 0);
   if (r != WAIT_OBJECT_0) {
     return -1;
@@ -149,6 +154,7 @@ static int SpawnProbeExit(LangModuleApi *api, void *obj) {
            LANG_SET_PUT);
   api->Set(api, LangSlotObject(obj), api->MakeString(api, "__exitCode", strlen("__exitCode")),
            api->MakeInt(api, static_cast<long>(code)), LANG_SET_PUT);
+  SpawnWinRecordExit(api, obj, childPid, static_cast<long>(code), "spawn");
   return static_cast<int>(code);
 }
 // Close the parent-side pipe handles; idempotent (null attr = closed).
@@ -163,6 +169,33 @@ static void SpawnCloseFds(LangModuleApi *api, void *obj) {
     CloseHandle(outRd);
     SpawnSetHandle(api, obj, "__stdoutRd", nullptr);
   }
+}
+// Structured process events ride the VM's event channel (same fields as the
+// POSIX arm).
+static void SpawnWinEmit(LangModuleApi *api, const char *type, const std::string &details) {
+  const LangPolicyApi *vmApi = api->policy;
+  if (vmApi != nullptr && vmApi->EmitEvent != nullptr) {
+    vmApi->EmitEvent(api, type, details.c_str());
+  }
+}
+// Wait/finalize bookkeeping: reclaim what is left of a governed run's job
+// tree (the job is kill-on-close, but its handle outlives the wait while the
+// script keeps the object), record the exit and release the managed
+// registration.
+static void SpawnWinRecordExit(LangModuleApi *api, void *obj, long pid, long code, const char *source) {
+  const LangPolicyApi *vmApi = api->policy;
+  if (vmApi != nullptr && vmApi->IsGovernedRun != nullptr && vmApi->IsGovernedRun(api) != 0) {
+    HANDLE job = SpawnHandle(api, obj, "__hJob");
+    if (job != nullptr) {
+      TerminateJobObject(job, 1);
+    }
+  }
+  if (vmApi != nullptr && vmApi->UnregisterManagedProcess != nullptr) {
+    vmApi->UnregisterManagedProcess(api, pid);
+  }
+  SpawnWinEmit(api, "process_exit",
+               "{\"pid\":" + std::to_string(pid) + ",\"exitCode\":" + std::to_string(code) + ",\"source\":\"" +
+                 std::string(source) + "\"}");
 }
 // The write side may block on a full pipe (the child protocol reads on
 // demand). Coroutine context dispatches the full-write loop to the blocking
@@ -320,12 +353,16 @@ LangSlot OsSpawnWinWait(LangModuleApi *api, void *data, const LangSlot *args, in
     }
     int code = static_cast<int>(ctx->resultInt);
     OsAsyncContextFree(ctx);
+    const long childPid = SpawnChildPid(api, self);
     api->Set(api, LangSlotObject(self), api->MakeString(api, "__childPid", strlen("__childPid")), api->MakeInt(api, -1),
              LANG_SET_PUT);
     api->Set(api, LangSlotObject(self), api->MakeString(api, "__exited", strlen("__exited")), api->MakeInt(api, 1),
              LANG_SET_PUT);
     api->Set(api, LangSlotObject(self), api->MakeString(api, "__exitCode", strlen("__exitCode")),
              api->MakeInt(api, code), LANG_SET_PUT);
+    if (childPid > 0) {
+      SpawnWinRecordExit(api, self, childPid, code, "spawn");
+    }
     SpawnCloseFds(api, self);
     return api->MakeInt(api, code);
   }
@@ -349,12 +386,16 @@ LangSlot OsSpawnWinWait(LangModuleApi *api, void *data, const LangSlot *args, in
       RaiseErr(api, "OSError", "spawn.wait: exit code query failed");
       return api->MakeInt(api, -1);
     }
+    const long childPid = SpawnChildPid(api, self);
     api->Set(api, LangSlotObject(self), api->MakeString(api, "__childPid", strlen("__childPid")), api->MakeInt(api, -1),
              LANG_SET_PUT);
     api->Set(api, LangSlotObject(self), api->MakeString(api, "__exited", strlen("__exited")), api->MakeInt(api, 1),
              LANG_SET_PUT);
     api->Set(api, LangSlotObject(self), api->MakeString(api, "__exitCode", strlen("__exitCode")),
              api->MakeInt(api, static_cast<long>(code)), LANG_SET_PUT);
+    if (childPid > 0) {
+      SpawnWinRecordExit(api, self, childPid, static_cast<long>(code), "spawn");
+    }
     SpawnCloseFds(api, self);
     return api->MakeInt(api, static_cast<int>(code));
   }
@@ -546,15 +587,24 @@ static LangSlot OsSpawnWinFinalize(LangModuleApi *api, void *data, const LangSlo
       WaitForSingleObject(hProc, 2000);
       DWORD code = 0;
       GetExitCodeProcess(hProc, &code);
+      const long childPid = SpawnChildPid(api, obj);
       api->Set(api, LangSlotObject(obj), api->MakeString(api, "__childPid", strlen("__childPid")),
                api->MakeInt(api, -1), LANG_SET_PUT);
       api->Set(api, LangSlotObject(obj), api->MakeString(api, "__exited", strlen("__exited")), api->MakeInt(api, 1),
                LANG_SET_PUT);
       api->Set(api, LangSlotObject(obj), api->MakeString(api, "__exitCode", strlen("__exitCode")),
                api->MakeInt(api, static_cast<long>(code)), LANG_SET_PUT);
+      if (childPid > 0) {
+        SpawnWinRecordExit(api, obj, childPid, static_cast<long>(code), "finalize");
+      }
     }
     CloseHandle(hProc);
     SpawnSetHandle(api, obj, "__proc", nullptr);
+  }
+  HANDLE job = SpawnHandle(api, obj, "__hJob");
+  if (job != nullptr) {
+    CloseHandle(job);
+    SpawnSetHandle(api, obj, "__hJob", nullptr);
   }
   SpawnCloseFds(api, obj);
   return api->MakeVoid(api);
@@ -596,8 +646,15 @@ LangSlot OsSpawnWin(LangModuleApi *api, void *data, const LangSlot *args, int ar
     RaiseErr(api, "OSError", "spawn: CreateProcess failed");
     return api->MakeVoid(api);
   }
+  // Every managed spawn on Windows runs inside a kill-on-close job, so the
+  // whole descendant tree dies with the handle or a governed terminate.
+  HANDLE job = OsWinCreateKillOnCloseJob(pi.hProcess);
   LangSlot obj = api->NewContainer(api, LANG_CONTAINER_NONE);
   if (obj.type != LANG_SLOT_OBJECT) {
+    if (job != nullptr) {
+      TerminateJobObject(job, 1);
+      CloseHandle(job);
+    }
     TerminateProcess(pi.hProcess, 1);
     CloseHandle(pi.hProcess);
     CloseHandle(pi.hThread);
@@ -608,6 +665,7 @@ LangSlot OsSpawnWin(LangModuleApi *api, void *data, const LangSlot *args, int ar
   SpawnSetHandle(api, obj.value.ptrVal, "__stdinWr", inWr);
   SpawnSetHandle(api, obj.value.ptrVal, "__stdoutRd", outRd);
   SpawnSetHandle(api, obj.value.ptrVal, "__proc", pi.hProcess);
+  SpawnSetHandle(api, obj.value.ptrVal, "__hJob", job);
   api->Set(api, LangSlotObject(obj.value.ptrVal), api->MakeString(api, "__childPid", strlen("__childPid")),
            api->MakeInt(api, static_cast<long>(pi.dwProcessId)), LANG_SET_PUT);
   api->Set(api, LangSlotObject(obj.value.ptrVal), api->MakeString(api, "__exited", strlen("__exited")),
@@ -615,6 +673,25 @@ LangSlot OsSpawnWin(LangModuleApi *api, void *data, const LangSlot *args, int ar
   api->Set(api, LangSlotObject(obj.value.ptrVal), api->MakeString(api, "__exitCode", strlen("__exitCode")),
            api->MakeInt(api, -1), LANG_SET_PUT);
   CloseHandle(pi.hThread);
+  {
+    const LangPolicyApi *vmApi = api->policy;
+    if (vmApi != nullptr && vmApi->RegisterManagedProcess != nullptr) {
+      vmApi->RegisterManagedProcess(api, static_cast<long>(pi.dwProcessId), 0);
+    }
+  }
+  {
+    std::string argvJson = "[";
+    for (size_t i = 0; i < argv.size(); ++i) {
+      if (i > 0) {
+        argvJson += ",";
+      }
+      argvJson += ModuleJsonString(argv[i]);
+    }
+    argvJson += "]";
+    SpawnWinEmit(api, "process_spawn",
+                 "{\"pid\":" + std::to_string(static_cast<long>(pi.dwProcessId)) + ",\"exe\":" +
+                   ModuleJsonString(argv[0]) + ",\"argv\":" + argvJson + ",\"pty\":false,\"group\":false}");
+  }
   api->Set(api, LangSlotObject(obj.value.ptrVal), api->MakeString(api, "write", strlen("write")),
            NewFn(api, OsSpawnWinWrite, nullptr, 1, nullptr), LANG_SET_PUT);
   api->Set(api, LangSlotObject(obj.value.ptrVal), api->MakeString(api, "writeBytes", strlen("writeBytes")),

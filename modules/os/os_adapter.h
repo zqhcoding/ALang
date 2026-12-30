@@ -60,6 +60,11 @@ LangSlot OsOpenUrl(LangModuleApi *api, void *data, const LangSlot *args, int arg
 // Windows openUrl implementation (os_adapter_win.cc): ShellExecuteW with the
 // "open" verb. The shared entry point validates the URL before dispatching.
 LangSlot OsOpenUrlWin(LangModuleApi *api, void *data, const LangSlot *args, int argc);
+
+// Kill-on-close job around one child process (os_adapter.cc): every managed
+// spawn on Windows runs inside one, so the whole descendant tree dies when
+// the handle closes or the job is terminated.
+HANDLE OsWinCreateKillOnCloseJob(HANDLE process);
 #endif
 
 #endif  // __OS_ADAPTER_H__

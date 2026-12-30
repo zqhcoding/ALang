@@ -1251,6 +1251,36 @@ LangSlot PtyPid(LangModuleApi *api, void *data, const LangSlot *args, int argc) 
   return api->MakeInt(api, static_cast<long>(childPid));
 }
 // ========== PtyWait ==========
+// One non-blocking probe that observes the child's exit without reaping it
+// (WNOWAIT keeps the pid allocated until the final reap, so the group kill
+// of the wait endpoint cannot reach an unrelated process that received the
+// same number). Returns 1 exited, 0 alive, -1 reaped elsewhere.
+static int PtyProbeExited(pid_t childPid) {
+  siginfo_t info;
+  memset(&info, 0, sizeof(info));
+  if (waitid(P_PID, childPid, &info, WEXITED | WNOWAIT | WNOHANG) != 0) {
+    return -1;
+  }
+  return info.si_pid == childPid ? 1 : 0;
+}
+
+// Terminates what is left of a governed run's managed group and reaps the
+// child. The leader may already have exited unreaped or still be alive; an
+// unreaped (zombie) leader keeps its pid allocated, so the group id cannot
+// belong to an unrelated process, and a still-alive child dies with the
+// group SIGKILL it is part of.
+static pid_t PtyReapWithGroupKill(int childPid, int pgid, bool governed, int *status) {
+  if (governed && pgid > 0) {
+    kill(static_cast<pid_t>(-pgid), SIGKILL);
+  }
+  for (;;) {
+    const pid_t r = waitpid(static_cast<pid_t>(childPid), status, 0);
+    if (r == static_cast<pid_t>(childPid) || (r < 0 && errno != EINTR)) {
+      return r;
+    }
+  }
+}
+
 // wait() blocking core: first try a non-blocking reap, then drain the master
 // fd for up to ~15s so a child stuck flushing its exit-path write can finish
 // (polling the reaper as long as the child lives); with no master fd to
@@ -1265,9 +1295,15 @@ static void PtyWaitWorker(PtyAsyncContext *ctx) {
   int masterFd = ctx->waitMasterFd;
   int status = 0;
   std::string drained;
-  // First try non-blocking reap. If the child already exited (common case when
+  // First probe without reaping. If the child already exited (common case when
   // the user drained output and sent an exit command), this returns immediately.
-  pid_t r = waitpid(childPid, &status, WNOHANG);
+  pid_t r = 0;
+  int probe = PtyProbeExited(childPid);
+  if (probe == 1) {
+    r = childPid;
+  } else if (probe < 0) {
+    r = -1;
+  }
   if (r == 0 && masterFd >= 0) {
     // Child still alive. On macOS, bash/dash/zsh started via forkpty often hang
     // in their exit path because they try to flush stdout to the slave pty whose
@@ -1276,7 +1312,7 @@ static void PtyWaitWorker(PtyAsyncContext *ctx) {
     // exiting naturally. The window must outlast a slow sanitizer teardown: a
     // child whose exit(0) teardown (LSan heap scan on a loaded machine) runs past
     // the window used to fall into the hangup fallback below and die by SIGHUP
-    // milliseconds from a clean exit - exit status 0 became 128+SIGHUP. Reaped
+    // milliseconds from a clean exit - exit status 0 became 128+SIGHUP. Exited
     // children break out of the loop immediately, so the longer bound only costs
     // time in the wedged-child case the fallback exists for. The deadline is
     // monotonic-clock based and the pacing is EINTR-safe: poll() is not
@@ -1309,8 +1345,9 @@ static void PtyWaitWorker(PtyAsyncContext *ctx) {
           drained.append(buf, static_cast<size_t>(nread));
         }
       }
-      r = waitpid(childPid, &status, WNOHANG);
-      if (r != 0) {
+      probe = PtyProbeExited(childPid);
+      if (probe != 0) {
+        r = probe == 1 ? childPid : -1;
         break;
       }
       if (pr > 0 && (pfd.revents & (POLLHUP | POLLERR))) {
@@ -1334,8 +1371,9 @@ static void PtyWaitWorker(PtyAsyncContext *ctx) {
     api->vm->BeginNativeWait(api);
     double killDeadline = PtyNowMs() + 3000.0;
     for (;;) {
-      r = waitpid(childPid, &status, WNOHANG);
-      if (r != 0) {
+      probe = PtyProbeExited(childPid);
+      if (probe != 0) {
+        r = probe == 1 ? childPid : -1;
         break;
       }
       if (PtyNowMs() >= killDeadline) {
@@ -1359,8 +1397,17 @@ static void PtyWaitWorker(PtyAsyncContext *ctx) {
     }
   }
   if (r == childPid) {
-    ctx->waitState = 1;
-    ctx->waitStatus = status;
+    // The wait endpoint reclaims the whole managed group before the final
+    // reap: a governed run must not leave the child's background descendants
+    // behind, and the unreaped leader keeps its pid allocated while the
+    // group dies, so the group id cannot belong to an unrelated process.
+    const pid_t rr = PtyReapWithGroupKill(ctx->waitChildPid, ctx->waitPgid, ctx->waitGoverned != 0, &status);
+    if (rr == childPid) {
+      ctx->waitState = 1;
+      ctx->waitStatus = status;
+    } else {
+      ctx->waitState = 2;  // reaped elsewhere meanwhile
+    }
   } else if (r == 0) {
     ctx->waitState = 0;  // still alive: the resume hangs up and bounded-reaps
   } else {
@@ -1417,35 +1464,31 @@ static int PtyWaitApplyResult(LangModuleApi *api, void *obj, PtyAsyncContext *ct
     }
     api->Set(api, LangSlotObject(obj), api->MakeString(api, "__masterFd", strlen("__masterFd")), api->MakeInt(api, -1),
              LANG_SET_PUT);
-    // Bounded wait: up to 3 seconds instead of blocking forever (the
-    // child may ignore SIGHUP). EINTR-safe pacing: the deadline is
-    // monotonic-clock based and the pacing retries EINTR.
+    // Bounded wait for the hangup to take effect: up to 3 seconds instead of
+    // blocking forever (the child may ignore SIGHUP). The probes observe the
+    // exit without reaping, so the pid stays allocated while the group is
+    // reclaimed. EINTR-safe pacing: the deadline is monotonic-clock based
+    // and the pacing retries EINTR.
     api->vm->BeginNativeWait(api);
+    const pid_t childPid = static_cast<pid_t>(ctx->waitChildPid);
     double killDeadline = PtyNowMs() + 3000.0;
-    pid_t r = 0;
-    for (;;) {
-      r = waitpid(static_cast<pid_t>(ctx->waitChildPid), &status, WNOHANG);
-      if (r != 0) {
-        break;
-      }
-      if (PtyNowMs() >= killDeadline) {
-        break;
-      }
+    int probe = PtyProbeExited(childPid);
+    while (probe == 0 && PtyNowMs() < killDeadline) {
       PtyPacedSleepMs(50);
+      probe = PtyProbeExited(childPid);
     }
-    api->vm->EndNativeWait(api);
-    if (r == 0) {
-      // Child still alive after SIGHUP + 3s: escalate to SIGKILL (the
-      // abandon shape must not strand the child with a handle that lost
-      // its disposal ability - the old code cleared __childPid here,
-      // making kill()/close()/finalizer all no-ops on a live process).
-      api->vm->BeginNativeWait(api);
-      kill(static_cast<pid_t>(ctx->waitChildPid), SIGKILL);
+    pid_t r = 0;
+    if (probe == 1) {
+      // The wait endpoint reclaims the whole managed group before the final
+      // reap; the unreaped leader keeps its pid allocated while the group
+      // dies, so the group id cannot belong to an unrelated process.
+      if (ctx->waitGoverned != 0 && ctx->waitPgid > 0) {
+        kill(static_cast<pid_t>(-ctx->waitPgid), SIGKILL);
+      }
       double reapDeadline = PtyNowMs() + 2000.0;
-      pid_t k = 0;
       for (;;) {
-        k = waitpid(static_cast<pid_t>(ctx->waitChildPid), &status, WNOHANG);
-        if (k != 0) {
+        r = waitpid(childPid, &status, WNOHANG);
+        if (r != 0) {
           break;
         }
         if (PtyNowMs() >= reapDeadline) {
@@ -1453,19 +1496,46 @@ static int PtyWaitApplyResult(LangModuleApi *api, void *obj, PtyAsyncContext *ct
         }
         PtyPacedSleepMs(50);
       }
-      api->vm->EndNativeWait(api);
-      if (k != 0) {
-        // Reaped after the escalation: decode the signal-death status like
-        // the normal path below.
-        r = k;
-      } else {
+    } else if (probe == 0) {
+      // Child still alive after SIGHUP + 3s: escalate to SIGKILL (the
+      // abandon shape must not strand the child with a handle that lost
+      // its disposal ability - the old code cleared __childPid here,
+      // making kill()/close()/finalizer all no-ops on a live process).
+      // The group SIGKILL covers the child and its background descendants.
+      if (ctx->waitGoverned != 0 && ctx->waitPgid > 0) {
+        kill(static_cast<pid_t>(-ctx->waitPgid), SIGKILL);
+      }
+      kill(childPid, SIGKILL);
+      double reapDeadline = PtyNowMs() + 2000.0;
+      for (;;) {
+        r = waitpid(childPid, &status, WNOHANG);
+        if (r != 0) {
+          break;
+        }
+        if (PtyNowMs() >= reapDeadline) {
+          break;
+        }
+        PtyPacedSleepMs(50);
+      }
+      if (r == 0) {
         // SIGKILL-immune (stuck in an uninterruptible kernel section):
         // KEEP the pid on the object so kill()/close()/finalizer keep
         // retrying, and report the same "no exit code yet" result a live
         // child would. Distinguishable from the reaped -1 via poll().
+        api->vm->EndNativeWait(api);
         return -1;
       }
+    } else {
+      api->vm->EndNativeWait(api);
+      // Reaped elsewhere between the worker and this resume: no exit event
+      // is owed by this wait.
+      api->Set(api, LangSlotObject(obj), api->MakeString(api, "__childPid", strlen("__childPid")),
+               api->MakeInt(api, -1), LANG_SET_PUT);
+      PtyEmitEvent(api, "process_reap_failed",
+                   "{\"pid\":" + std::to_string(ctx->waitChildPid) + ",\"reason\":\"ECHILD\"}");
+      return -1;
     }
+    api->vm->EndNativeWait(api);
   } else if (ctx->waitState == 2) {
     api->Set(api, LangSlotObject(obj), api->MakeString(api, "__childPid", strlen("__childPid")), api->MakeInt(api, -1),
              LANG_SET_PUT);
@@ -1513,6 +1583,13 @@ LangSlot PtyWait(LangModuleApi *api, void *data, const LangSlot *args, int argc)
   ctx->langApi = api;
   ctx->waitChildPid = static_cast<int>(childPid);
   ctx->waitMasterFd = GetMasterFd(api, obj);
+  {
+    LangSlot pgidSlot =
+      api->Get(api, LangSlotObject(obj), api->MakeString(api, "__pgid", strlen("__pgid")), LANG_READ_HAND_OUT);
+    ctx->waitPgid = pgidSlot.type == LANG_SLOT_INT ? static_cast<int>(pgidSlot.value.intVal) : 0;
+    const LangPolicyApi *vmApi = api->policy;
+    ctx->waitGoverned = vmApi != nullptr && vmApi->IsGovernedRun != nullptr && vmApi->IsGovernedRun(api) != 0 ? 1 : 0;
+  }
   if (api->coro->Frame(api) != nullptr) {
     // Coroutine context: the drain window runs up to ~15s, which would
     // freeze the event loop and every other coroutine. Dispatch the

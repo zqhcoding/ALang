@@ -38,6 +38,10 @@ struct PtyAsyncContext {
   // wait() payload: captured at dispatch on the VM thread (the pool worker
   // never touches the VM heap); results are applied on resume.
   int waitChildPid;      // child to reap
+  int waitPgid;          // child's process group (0 = none): the wait endpoint
+                         // terminates what is left of a governed run's group
+                         // before the final reap
+  int waitGoverned;      // nonzero when the run enforces a capability policy
   int waitMasterFd;      // master fd to drain (-1 = none)
   int waitState;         // worker outcome: 0 = still alive after the drain
                          // (the resume hangs up + bounded-reaps), 1 = reaped
