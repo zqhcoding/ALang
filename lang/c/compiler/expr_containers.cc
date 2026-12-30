@@ -64,7 +64,9 @@ bool ClassInitStoresToSymbol(const Code &classCode, ssize_t symIdx) {
   return false;
 }
 
-bool Compiler::CompileList(ExprConstPtr expr) {
+bool Compiler::CompileList(ExprConstPtr expr) { return CompileListWithHolders(expr, nullptr); }
+
+bool Compiler::CompileListWithHolders(ExprConstPtr expr, ExprConstPtr *holders) {
   CHECK_IF_NULL(expr);
   LOG_D << ToString(expr);
   if (expr->type != ExprType_List) {
@@ -98,7 +100,20 @@ bool Compiler::CompileList(ExprConstPtr expr) {
 
   // Push all elements onto stack AFTER intrinsic
   for (size_t i = 0; i < list.len; ++i) {
+    // A multiple-assignment target that is a simple name hands its name to
+    // an anonymous function literal at the same position: the closure then
+    // reads the holder as its own binding instead of capturing the
+    // enclosing one, and the holder registration feeds the nested
+    // capture-cycle check.
+    const bool holdsAnon = holders != nullptr && holders[i] != nullptr && holders[i]->type == ExprType_Name &&
+                           list.values[i] != nullptr && list.values[i]->type == ExprType_AnonFunc;
+    if (holdsAnon) {
+      pendingAnonHolderName_ = *holders[i]->expr.Name.identifier;
+    }
     CallExprHandler(list.values[i]);
+    if (holdsAnon) {
+      pendingAnonHolderName_.clear();
+    }
   }
 
   // Call list intrinsic to create array object (argsSize = list.len)

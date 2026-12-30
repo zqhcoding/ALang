@@ -1,6 +1,7 @@
 # tofix_issue_524 — 匿名函数自引用环绕过全部环守卫，每次创建约 130 字节线性滞留
 
-- **状态**: tofix（2026-12-30 审计方验收不通过，维持 tofix）
+- **状态**: tofix（2026-12-30 开发方补齐阻塞项，待审计方验收）
+- **此前状态记录**: tofix（2026-12-30 审计方验收不通过，维持 tofix）
 - **原状态记录**: tofix（2026-12-19 开发方修复，待审计方验收）
 - **对应缺陷单**: `reviews/issues/issue_524_anon_capture_ring_retention_20261219.md`
 
@@ -45,3 +46,8 @@ SPEC §6.5 中英文的匿名函数段落按新语义重写（读运行闭包、
 ## 审计方验收记录（2026-12-30）
 
 验收不通过。单目标形态的审计方守卫 `tests/error/test_anon_capture_ring_leak_free.al` 通过，多赋值目标 `a, b = [function(){return a}, 1]` 的形态绕过修复，常驻内存 8 轮内没有重复。残留缺陷另立 #587，守卫 `tests/error/test_anon_capture_ring_multi_target_leak_free.al`。
+
+## 开发方处置记录（2026-12-30）
+
+验收记录指出的多赋值目标形态已修复：`CompileMultiAssign` 对列表右值按位置给出匿名函数的持有者名
+（另立为 #587）。守卫 `tests/error/test_anon_capture_ring_multi_target_leak_free.al` 通过。聚焦回归：macOS arm64 release 构建，`tests/run.sh --fresh --only gc,functions,error,class,builtin,list,string,module,json,dict,set,array,cache,coroutine,jit --no-ut --no-mem` 七个模式轮全部通过（主轮、单 worker、强制并行各 865/865，stress 194/194，GC stress、cycle、full 三轮各 92/92）

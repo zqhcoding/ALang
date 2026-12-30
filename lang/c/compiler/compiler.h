@@ -629,6 +629,11 @@ class Compiler {
   bool CompileSubscript(ExprConstPtr expr);
   bool CompileSlice(ExprConstPtr expr);
   bool CompileList(ExprConstPtr expr);
+  // CompileList with per-element anonymous-function holder names: when
+  // `holders` is given and holders[i] is a simple name, an anonymous
+  // function literal at element i takes that name as its holder (the
+  // contract of an anonymous function assigned to a single local name).
+  bool CompileListWithHolders(ExprConstPtr expr, ExprConstPtr *holders);
   bool CompileDict(ExprConstPtr expr);
   bool CompileSet(ExprConstPtr expr);
   // Function-parameter default values beyond flat literals: nested

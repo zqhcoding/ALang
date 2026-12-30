@@ -680,8 +680,14 @@ bool Compiler::CompileMultiAssign(StmtConstPtr stmt) {
     }
   }
 
-  // 1. Compile RHS (pushes list onto stack)
-  CallExprHandler(multi.value);
+  // 1. Compile RHS (pushes list onto stack). A list literal with one element
+  // per target names each target as the holder of an anonymous function
+  // literal at the same position, exactly like a single-target assignment.
+  if (multi.value->type == ExprType_List && multi.value->expr.List.len == multi.targetsLen) {
+    CompileListWithHolders(multi.value, multi.targets);
+  } else {
+    CallExprHandler(multi.value);
+  }
 
   // 2. Store to temp variable
   std::string tempName = "__tmp_multi_assign";
