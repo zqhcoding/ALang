@@ -15,6 +15,8 @@
  */
 #include "c_api.h"
 
+#include "compiler/cache/module_path.h"
+
 #include <cstring>
 #include <iostream>
 
@@ -54,6 +56,53 @@ Callable *LANG_API_Compile(const char *source, bool graph, bool dump) {
   auto vm = new lang::vm::VM(&compiler, true);
   LOG_D << "Return callable: " << vm;
   return vm;
+}
+
+void LANG_API_SetBytecodeCacheEnabled(bool enabled) { lang::compiler::Compiler::SetBytecodeCacheEnabled(enabled); }
+
+void LANG_API_SetBytecodeCacheRoot(const char *root) {
+  lang::compiler::SetModuleCacheRoot(root == nullptr ? std::string() : std::string(root));
+}
+
+void LANG_API_SetDeterministicClock(Callable *callable, int64_t wallEpochNs, int64_t monoStartNs) {
+  CHECK_IF_NULL(callable);
+  callable->SetDeterministicRuntime(true);
+  callable->SetDeterministicClock(wallEpochNs, monoStartNs);
+}
+
+void LANG_API_AdvanceTime(Callable *callable, int64_t milliseconds) {
+  CHECK_IF_NULL(callable);
+  callable->AdvanceTime(milliseconds);
+}
+
+void LANG_API_Pump(Callable *callable) {
+  CHECK_IF_NULL(callable);
+  callable->Pump();
+}
+
+void LANG_API_SetRandomSeed(Callable *callable, uint64_t seed) {
+  CHECK_IF_NULL(callable);
+  callable->SetRandomSeed(seed);
+}
+
+void LANG_API_SetTempRoot(Callable *callable, const char *root) {
+  CHECK_IF_NULL(callable);
+  callable->SetTempRoot(root == nullptr ? std::string() : std::string(root));
+}
+
+void LANG_API_SetCacheRoot(Callable *callable, const char *root) {
+  CHECK_IF_NULL(callable);
+  callable->SetCacheRoot(root == nullptr ? std::string() : std::string(root));
+}
+
+void LANG_API_SetPolicySource(Callable *callable, const char *source) {
+  CHECK_IF_NULL(callable);
+  callable->SetPolicySource(source == nullptr ? std::string() : std::string(source));
+}
+
+void LANG_API_SetPolicyLocked(Callable *callable, bool locked) {
+  CHECK_IF_NULL(callable);
+  callable->SetPolicyLocked(locked);
 }
 #ifdef __cplusplus
 }

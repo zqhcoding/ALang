@@ -373,7 +373,7 @@ void MapSymbolCall(const SymbolImport &sym, const std::string &shape, std::set<N
 // after its use site still resolves.
 void ScanTokens(const std::vector<lexer::Token> &tokens, std::map<std::string, std::string> &modulePrefixes,
                 std::map<std::string, SymbolImport> &symbolImports, std::map<std::string, std::string> &aliases,
-                std::set<Need> &needs, bool collectPhase, const std::string &file = "",
+                std::set<Need> &needs, std::vector<std::string> *risks, bool collectPhase, const std::string &file = "",
                 std::vector<FileImport> *fileImports = nullptr) {
   const size_t n = tokens.size();
   gScanFile = file.empty() ? gScanFile : file;
@@ -508,6 +508,9 @@ void ScanTokens(const std::vector<lexer::Token> &tokens, std::map<std::string, s
         for (const std::string &cap : vocab) {
           AddNeed(&needs, cap, shape);
         }
+        if (risks != nullptr) {
+          risks->push_back("dynamic-dispatch");
+        }
       }
       i += 2;
       continue;
@@ -613,7 +616,7 @@ int RunCapabilityScan(int argc, char **argv) {
     // Collect phase: imports and alias assignments only.
     const std::string relFile = relativeFile(file);
     std::vector<FileImport> fileImports;
-    ScanTokens(tokenCache[file], modulePrefixes, symbolImports, aliases, needs, true, relFile, &fileImports);
+    ScanTokens(tokenCache[file], modulePrefixes, symbolImports, aliases, needs, &risks, true, relFile, &fileImports);
     // Follow the imports of this file transitively through the module search
     // chain (the importing file's directory first, then AL_MODULE_PATH, then
     // the interpreter-relative lib directory); the scanned set breaks cycles.
@@ -647,7 +650,7 @@ int RunCapabilityScan(int argc, char **argv) {
   }
   // Call-mapping pass over the complete import/alias tables.
   for (const auto &entry : tokenCache) {
-    ScanTokens(entry.second, modulePrefixes, symbolImports, aliases, needs, false, relativeFile(entry.first));
+    ScanTokens(entry.second, modulePrefixes, symbolImports, aliases, needs, &risks, false, relativeFile(entry.first));
   }
   bool hasEval = false;
   for (const auto &need : needs) {

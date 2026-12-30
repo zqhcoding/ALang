@@ -52,6 +52,9 @@ if !hidden.contains("\"capability\":\"fs.read\"") {
 if !hidden.contains("\"capability\":\"fs.write\"") {
     failures += "relayed form missing the fs.write superset entry; got: " + hidden + "; "
 }
+if !hidden.contains("\"dynamic-dispatch\"") {
+    failures += "relayed dynamic member call must carry a dynamic-dispatch risk; got: " + hidden + "; "
+}
 
 plain = scan("plain.al")
 if !plain.contains("\"capabilities\":[]") {

@@ -17,6 +17,8 @@
 #ifndef __API_C_API_H__
 #define __API_C_API_H__
 
+#include <cstdint>
+
 #include "common/visible.h"
 #include "compiler/compiler.h"
 #include "lexer/lexer.h"
@@ -38,6 +40,37 @@ extern "C" {
 /// \param[in] dump If dump the compiler information.
 /// \return A callable object, which should be freed by user outside.
 AL_API Callable *LANG_API_Compile(const char *source, bool graph, bool dump);
+
+/// Configure bytecode caching for subsequent LANG_API_Compile calls.
+///
+/// The setting is process-wide because the compiler cache and module loader
+/// share process-wide state. Hosts should set it before compiling a program.
+AL_API void LANG_API_SetBytecodeCacheEnabled(bool enabled);
+
+/// Redirect bytecode caches for subsequent LANG_API_Compile calls.
+///
+/// Passing nullptr or an empty string restores the default cache location.
+AL_API void LANG_API_SetBytecodeCacheRoot(const char *root);
+
+/// Inject the deterministic clock used by subsequent execution of callable.
+AL_API void LANG_API_SetDeterministicClock(Callable *callable, int64_t wallEpochNs, int64_t monoStartNs);
+
+/// Advance the callable's virtual clock and wake due timers and waiters.
+AL_API void LANG_API_AdvanceTime(Callable *callable, int64_t milliseconds);
+
+/// Pump the callable's virtual event loop once.
+AL_API void LANG_API_Pump(Callable *callable);
+
+/// Set the callable-local random seed used by random-producing modules.
+AL_API void LANG_API_SetRandomSeed(Callable *callable, uint64_t seed);
+
+/// Configure verification roots on an already compiled callable.
+AL_API void LANG_API_SetTempRoot(Callable *callable, const char *root);
+AL_API void LANG_API_SetCacheRoot(Callable *callable, const char *root);
+
+/// Record the source and lock state of an injected policy.
+AL_API void LANG_API_SetPolicySource(Callable *callable, const char *source);
+AL_API void LANG_API_SetPolicyLocked(Callable *callable, bool locked);
 #ifdef __cplusplus
 }
 #endif
