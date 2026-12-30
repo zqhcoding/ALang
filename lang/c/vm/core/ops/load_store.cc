@@ -730,7 +730,7 @@ void VM::InstLoadUpvalue(ssize_t offset) {
 // the anchoring call paths; an empty anchor here means a call path dropped
 // the closure identity.
 void VM::InstLoadSelf(ssize_t offset) {
-  (void)offset;
+  LOG_D << "offset: " << offset;
   const Slot &self = E().frame_->retainedCallable;
   const SlotType st = self.Type();
   if (st != SlotFunction && st != SlotGraph && st != SlotClass) {

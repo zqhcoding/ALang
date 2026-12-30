@@ -897,6 +897,11 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
           methodEndsWithReturn = (methodBodyStmt->type == StmtType_Return);
           CallStmtHandler(methodBodyStmt);
         }
+        // Every nested function compiled inside this method body has
+        // finished, so its free-variable set is final: reject capture cycles
+        // among the method's nested function subtree before the method's
+        // scope records are popped (the same check a function body runs).
+        RejectNestedCaptureCycles(methodCodeIdx, methodName->lineStart, methodName->columnStart);
 
         // Methods never act as constructors (rejected at registration above);
         // append the implicit void return for the fall-through path.

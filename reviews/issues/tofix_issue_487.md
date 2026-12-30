@@ -1,6 +1,7 @@
 # tofix_issue_487 — 嵌套函数按值自引用改为运行闭包，互递归捕获环编译期拒绝
 
-- **状态**: tofix（2026-12-30 审计方验收不通过，维持 tofix）
+- **状态**: tofix（2026-12-30 开发方补齐阻塞项，待审计方验收）
+- **此前状态记录**: tofix（2026-12-30 审计方验收不通过，维持 tofix）
 - **原状态记录**: tofix（2026-12-16 开发方修复，待审计方验收）
 - **对应缺陷单**: `reviews/issues/issue_487_nested_function_cycle_leak_20261216.md`
 
@@ -58,3 +59,10 @@
 ## 审计方验收记录（2026-12-30）
 
 验收不通过。`tests/SPEC/6_functions/5_nested/test_nested_self_name.al` 与两张环拒绝用例通过，但类方法体内的互捕获环没有被检测：`lang/c/compiler/stmt_class.cc` 的方法体编译循环不调用环检测，实测每次创建保留约 200 字节。残留缺陷另立 #586，守卫 `tests/error/test_class_method_nested_capture_cycle_reject.al`。连带违规：`lang/c/vm/core/ops/load_store.cc:733` 的 `(void)offset;` 违反不得以 `(void)` 丢弃返回值的硬规。
+
+## 开发方处置记录（2026-12-30）
+
+验收记录指出的两项均已处理。类方法体内的互捕获环：`stmt_class.cc` 的方法体编译循环现在调用
+`RejectNestedCaptureCycles`，守卫 `tests/error/test_class_method_nested_capture_cycle_reject.al` 通过（另立为 #586）。
+`lang/c/vm/core/ops/load_store.cc` 的 `(void)offset;` 改为该文件其他指令使用的 `LOG_D << "offset: " << offset;`。
+聚焦回归：macOS arm64 release 构建，`tests/run.sh --fresh --only gc,functions,error,class,builtin,list,string,module,json,dict,set,array,cache,coroutine,jit --no-ut --no-mem` 七个模式轮全部通过（主轮、单 worker、强制并行各 865/865，stress 194/194，GC stress、cycle、full 三轮各 92/92）
