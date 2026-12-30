@@ -769,6 +769,19 @@ Slot VM::EvalOrExec(const char *codeStr, Object *globalDict, Object *localDict, 
       evalCompiler->AddModuleImportPath(evalEntryDir);
     }
     evalCompiler->ImportSymbols(codes_[0].symbols);
+    // Classes defined before this string (the host module, earlier eval and
+    // exec strings) are visible for inheritance: a class this string
+    // defines with one of them as its base gets the base's attributes,
+    // methods and attribute initializers.
+    {
+      std::vector<Code> residentClasses;
+      for (const auto &existing : codes_) {
+        if (existing.type == CodeClass) {
+          residentClasses.push_back(existing);
+        }
+      }
+      evalCompiler->RegisterResidentClasses(std::move(residentClasses));
+    }
     evalCompiler->setUseDictAccess(true);
     try {
       evalCompiler->Compile();

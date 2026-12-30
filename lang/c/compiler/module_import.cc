@@ -1009,6 +1009,16 @@ void Compiler::EmitExternStore(const std::string &name, int lineno, int colStart
   AddInstruction(store);
 }
 
+void Compiler::RegisterResidentClasses(std::vector<Code> classCodes) {
+  static const char *const kResidentModule = "<resident>";
+  ModuleInfo info;
+  for (const auto &code : classCodes) {
+    info.classNames.insert(code.name);
+  }
+  sharedModuleData_->infos[kResidentModule] = info;
+  sharedModuleData_->codes[kResidentModule] = std::move(classCodes);
+}
+
 bool Compiler::CompileExtern(StmtConstPtr stmt) {
   CHECK_IF_NULL(stmt);
   LOG_D << ToString(stmt);

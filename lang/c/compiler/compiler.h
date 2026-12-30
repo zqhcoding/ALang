@@ -456,6 +456,13 @@ class Compiler {
   // Diagnostics emitted during this compile (kept for bytecode-cache replay).
   const std::vector<compiler::CachedDiagnostic> &warnings() const { return warnings_; }
   const std::unordered_map<std::string, std::vector<Code>> &moduleCodesMap() const { return sharedModuleData_->codes; }
+  // Register the class codes of earlier compile units (the host module and
+  // earlier eval strings) under one synthetic module. A class compiled by
+  // this unit then inherits from them through the cross-module base path:
+  // the parent's attribute and method names join the child, and inherited
+  // attribute initializers emit the inherited-init marker the VM resolves
+  // along the base chain at instantiation.
+  void RegisterResidentClasses(std::vector<Code> classCodes);
 
   // Add an import path to the module loader (for VM to add root entry dir to child compilers)
   void AddModuleImportPath(const std::string &path) { moduleLoader_->AddImportPath(path); }
