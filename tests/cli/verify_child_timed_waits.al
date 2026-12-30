@@ -87,7 +87,11 @@ function TimedWaits() {
         p = pty.spawn(["/bin/sh", "-c", "sleep 1.5; echo late"], 24, 80)
     }
     text = p.read(300)
-    Mark("PTY-EMPTY " + str(text == ""))
+    # The read passes at the virtual deadline before the child's data
+    # arrives. A Windows terminal host emits its own terminal setup
+    # sequences first, so the check is on the child's output, not on an
+    # empty string.
+    Mark("PTY-EMPTY " + str(text.find("late") < 0))
     text = p.read(60000)
     Mark("PTY-DATA " + str(text.find("late") >= 0))
     p.close()
@@ -97,8 +101,8 @@ function HttpSteps() {
     # http timeouts pass on virtual time too: the local server answers
     # after real 1.5 seconds.
     try {
-        http.get("http://127.0.0.1:18455/slow", timeout=0.3)
-        Mark("HTTP-RETURN")
+        early = http.get("http://127.0.0.1:18455/slow", timeout=0.3)
+        Mark("HTTP-RETURN " + str(early.status))
     } catch e : TimeoutError {
         Mark("HTTP-TIMEOUT")
     }
