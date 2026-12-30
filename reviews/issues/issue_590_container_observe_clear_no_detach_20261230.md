@@ -3,7 +3,7 @@
 - **类别**: 容器 / 可追踪容器（lang/c/vm/core/builtin/list_methods.cc 与 dict_methods.cc 的 clear 分支）
 - **风险**: 低（SPEC §12.4 只规定了 pop 与 remove 的脱离规则，clear 的归属需要先定论）
 - **日期**: 2026-12-30
-- **状态**: open（2026-12-30 审计方验收 #538 时发现；spec-ambiguous）
+- **状态**: tofix（2026-12-30 开发方修复完成，待审计方验收；原状态 open）
 
 ## 现象（macOS arm64，release 构建，树 8bbf8df53）
 

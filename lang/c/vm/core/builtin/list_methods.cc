@@ -343,6 +343,14 @@ Slot VM::HandleListMethod(Object *arr, const std::string &method, const SlotArgs
     result = Slot::MakeObject(arr);
     NotifyContainerWrite(arr, "reverse", Slot::Void(), Slot::Void(), Slot::Void());
   } else if (method == "clear") {
+    // clear hands every element out at once: the observers a child inherited
+    // from this container detach with the hand-out, exactly like pop and
+    // remove.
+    for (auto &elem : elements) {
+      if (elem.Type() == SlotObject) {
+        DetachObserversFromChild(arr, static_cast<Object *>(elem.GetPtr()));
+      }
+    }
     elements.clear();
     result = Slot::MakeObject(arr);
     NotifyContainerWrite(arr, "clear", Slot::Void(), Slot::Void(), Slot::Void());

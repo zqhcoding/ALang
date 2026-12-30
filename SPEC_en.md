@@ -6264,10 +6264,10 @@ Every element read raises one read event. The arguments of a read observer are `
 
 - Reading a child container out of a container that has a registered observer gives the child the same observers.
 - Writing a container into a container that has a registered observer gives the written container the same observers.
-- When `pop` / `remove` hand a child container out of a container, the observers the child inherited from that container detach with the hand-out (mainstream detach semantics: a detached subtree stops reporting to the old watcher); observers the child registered itself (function objects distinct from the parent's) stay in effect.
+- When `pop` / `remove` / `clear` hand a child container out of a container, the observers the child inherited from that container detach with the hand-out (mainstream detach semantics: a detached subtree stops reporting to the old watcher); observers the child registered itself (function objects distinct from the parent's) stay in effect.
 - When a child container raises an event, the `container` argument is the child container itself.
 - The observers a child container received do not depend on the parent. After the parent's observer is removed, the child's observers stay in effect.
-- When `pop` / `remove` hand a child container out of a container, the observers the child inherited from that container detach with the hand-out: a detached subtree stops reporting to the old watcher. Observers the child registered itself (function objects distinct from the inherited ones) stay in effect.
+- When `pop` / `remove` / `clear` hand a child container out of a container, the observers the child inherited from that container detach with the hand-out: a detached subtree stops reporting to the old watcher. `clear` hands out every child at once and detaches each one the same way. Observers the child registered itself (function objects distinct from the inherited ones) stay in effect.
 - An operation that produces a new container, such as a slice, gives the new container no observers.
 
 #### Callback Rules

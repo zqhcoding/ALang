@@ -139,6 +139,14 @@ Slot VM::HandleDictMethod(Object *dictObj, const std::string &method, const Slot
     }
     result = Slot::MakeObject(dictObj);
   } else if (method == "clear") {
+    // clear hands every child out at once: the observers a child inherited
+    // from this container detach with the hand-out, exactly like pop and
+    // remove.
+    entries.ForEach([&](const Slot &key, Slot &val) {
+      if (val.Type() == SlotObject) {
+        DetachObserversFromChild(dictObj, static_cast<Object *>(val.GetPtr()));
+      }
+    });
     entries.Clear();
     // The cleared keys are unknown in bulk; a single void-key event marks
     // the clear.
