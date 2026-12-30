@@ -11,7 +11,7 @@ import sys
 bin = sys.executable
 dir = path.dirName(sys.argv[0])
 child = dir + "/sandbox_strict_child.al"
-scratch = fs.realpath(os.mkTmpDir())
+scratch = fs.realpath(os.mkTmpDir()).replace("\\", "/")
 
 function MustFail(label, policy) {
     policyPath = scratch + "/policy.json"
