@@ -57,6 +57,8 @@ LangSlot OsHostname(LangModuleApi *api, void *data, const LangSlot *args, int ar
 LangSlot OsOpenUrl(LangModuleApi *api, void *data, const LangSlot *args, int argc);
 
 #ifdef _WIN32
+#include <windows.h>
+
 // Windows openUrl implementation (os_adapter_win.cc): ShellExecuteW with the
 // "open" verb. The shared entry point validates the URL before dispatching.
 LangSlot OsOpenUrlWin(LangModuleApi *api, void *data, const LangSlot *args, int argc);
