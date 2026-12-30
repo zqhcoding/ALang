@@ -12,6 +12,7 @@ bin = sys.executable
 dir = path.dirName(sys.argv[0])
 child = dir + "/sandbox_strict_child.al"
 scratch = fs.realpath(os.mkTmpDir()).replace("\\", "/")
+nullDev = sys.platform == "windows" ? "nul" : "/dev/null"
 
 function MustFail(label, policy) {
     policyPath = scratch + "/policy.json"
@@ -29,7 +30,7 @@ function MustPass(label, policy) {
     policyPath = scratch + "/policy_ok.json"
     fs.writeFile(policyPath, policy)
     r = os.system("\"" + bin + "\" --bytecode-cache=disable --sandbox-os=\"" + policyPath + "\" \"" + child +
-                  "\" >/dev/null 2>&1")
+                  "\" >" + nullDev + " 2>&1")
     if r != 0 {
         # A host without a usable backend (no Landlock LSM) fail-closes every
         # valid policy too; the accept-shape assertions then cannot run here.
