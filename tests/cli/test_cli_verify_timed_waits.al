@@ -41,6 +41,11 @@ function ReadReply(p) {
 state = {"log": "", "proc": void}
 
 function Advance(ms) {
+    # The child logs a step when the step completes and enters its next wait
+    # after that log line; a wait measures its deadline from the time it
+    # reads on entry. Give the child time to reach the next wait before the
+    # clock moves, or a wait entered late would wait for a later time.
+    time.sleep(0.05)
     p = state["proc"]
     p.write("{\"id\":1,\"cmd\":\"advanceTime\",\"ms\":" + str(ms) + "}\n")
     reply = ReadReply(p)
@@ -136,6 +141,9 @@ function Drive(outPath) {
 
     # Top-level signal wait (no coroutine context); Windows has no SIGWINCH.
     if sys.platform != "windows" {
+        # Advance only once the child has entered the top-level wait: the
+        # wait measures its deadline from the time it reads on entry.
+        Expect("SIGNAL-WAIT")
         Advance(300)
         ExpectAt("SIGNAL false", 2900)
     }
@@ -144,6 +152,7 @@ function Drive(outPath) {
     Advance(300)
     ExpectAt("HTTP-TIMEOUT", 3200)
     ExpectAt("HTTP-OK 200", 3200)
+    Expect("SLEEP-WAIT")
     Advance(200)
     ExpectAt("SLEEP-DONE", 3400)
 

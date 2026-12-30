@@ -112,10 +112,16 @@ h.wait()
 if sys.platform != "windows" {
     # A top-level wait (no coroutine context) polls the virtual clock.
     signal.enableSignals(["SIGWINCH"])
+    # The marker and the wait call run without a yield between them, so a
+    # host that advances time only after reading the marker finds the wait
+    # already entered; otherwise the deadline could land on a later time.
+    Mark("SIGNAL-WAIT")
     got = signal.waitSignal("SIGWINCH", 300)
     Mark("SIGNAL " + str(got))
 }
 g = co HttpSteps()
 g.wait()
+# Readiness marker before the sleep, for the same reason as the signal wait.
+Mark("SLEEP-WAIT")
 time.sleep(0.2)
 Mark("SLEEP-DONE")
