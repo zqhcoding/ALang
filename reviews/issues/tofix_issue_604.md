@@ -19,3 +19,8 @@
 
 - macOS arm64：守卫修复前判负（`1 weak key(s) left`），修复后通过；`pendingAttrName` 修复前返回被改写的名字，修复后返回
   `aVeryLongExtensionAttributeName`；`retainNullOut` 修复前进程以 SIGSEGV 结束，修复后返回 1。
+- Windows x64：树 `ad60f77b4` 的全量套件四个模式轮中守卫都通过（主轮 1808/1808、单 worker 轮与强制并行轮各 1773/1773、
+  stress 轮 344/344）。
+- Linux x86_64：`bash tests/run.sh --test native_module/test_api_probe_call_throw_retain.al` 四个模式轮都通过。说明：同一主机
+  上更早一次全量套件里该守卫四个轮次都以 `1 weak key(s) left` 判负，那次运行的二进制构建于修复合入之前（构建时间早于
+  修复提交的合入），属于旧二进制，不是本修复在 Linux 上的缺陷；用当前源码重新构建后通过。

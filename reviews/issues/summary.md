@@ -1234,7 +1234,7 @@ park_swap_invariant / mn_chaos）复跑全绿；#278 守卫抽验全过。
 | 491 | 中 |resolved（2026-12-19 审计方验收通过）：崩溃读取的是主协程帧而非 handler 帧——exit(0)/fault 经 SystemExit 打断主 slice，FinishCoro 消费 queuePinned 所有权后主帧 rc 1→0 释放，随后 RunExitHandlers 驱动 handler，其首 slice 模块变量同步经 mainCoro_ 解析 partner 读取已释放帧的 state 原子量（use-after-poison）；release 形态为 handler 截断；修复为 exit-handler 窗口锚装在退出边界（FinishCoro 消费最后单位前对主帧 GcRef + 标志，Run 各路径经 ReleaseExitHandlerAnchor 在 RunExitHandlers 后释放，主协程未完成时 no-op），窗口收窄保证 rcAudit 严格账本合约无例外（初版全脚本锚使 rcAudit 稳定红，收窄后归零）；守卫 `tests/io/test_exit_handler_frame_window.al` 两退出形态全绿，最终聚焦回归 gc+coroutine+io+basic+jit 含套件 7 轮全绿；票据原"handler 帧第四条释放路径"假设已实测纠正 |
 | 492 | 中 |resolved（2026-12-19 审计方验收通过）：full 模式对实例属性指回自身的对象不回收，2000 个全部残留，对照形状"列表把自身作为元素"能回收；根因定位到 full 模式孤岛判定构建反向边时丢弃自环边，自引用对象在孤岛内没有内部持有者，被当作外部可达保留；修复后 recordEdge 保留自环边，自引用分量按无外部持有者闭合回收；守卫 tests/gc/test_gc_full_self_edge_reclaim.al；gc 与 native_module 聚焦套件通过，2026-12-19 审计方验收通过 |
 | 493 | 低 | **resolved（non-issue，2026-12-18 定性收口）**：试探删除的闭包边规则实测正确（callable+upvalue 双唯一持有时计内部边；全量判定打印 mathDead=1；健康交错整批回收、单环必回收）；批量探针的时序相关残留归属记账列表原始 List 节点的延迟释放链滞留（Object 包装层 + 数据子节点双对象布局，rc=0 + kDestroyDeferredFlag 卡死），已立 #517；SPEC 17.2.3 无需按设计限制改写 |
-| 494 | 中 | tofix（2026-12-30 审计方本轮未能完成验收；原记录：2026-12-17 开发方修复，待审计方验收）：Linux 下前端致命路径退出时解析器 AST 池读已释放缓冲（heap-use-after-free，SIGSEGV 破坏拒绝用例的退出码语义，macOS 因退出清理顺序相反未复现）——池改 thread_local 后，主线程 thread_local 向量的析构先于静态清理器跑，清理器遍历已释放缓冲；修复后节点释放收归池对象自身析构（先节点后缓冲，顺序由类型保证），静态清理器删除，worker 线程退出时的池节点泄漏一并解决；Linux ASan 下六个拒绝用例恢复预期退出码 1 且无 UAF，parser/lexer/error/basic/module 聚焦双轮通过 |
+| 494 | 中 | **tofix（2026-12-31 开发方在 Linux 构建主机上执行 ASan 判据轮：六个拒绝用例退出码都是 1 且没有 sanitizer 报告，待审计方验收；此前：2026-12-30 审计方本轮未能完成验收；原记录：2026-12-17 开发方修复，待审计方验收）**：Linux 下前端致命路径退出时解析器 AST 池读已释放缓冲（heap-use-after-free，SIGSEGV 破坏拒绝用例的退出码语义，macOS 因退出清理顺序相反未复现）——池改 thread_local 后，主线程 thread_local 向量的析构先于静态清理器跑，清理器遍历已释放缓冲；修复后节点释放收归池对象自身析构（先节点后缓冲，顺序由类型保证），静态清理器删除，worker 线程退出时的池节点泄漏一并解决；Linux ASan 下六个拒绝用例恢复预期退出码 1 且无 UAF，parser/lexer/error/basic/module 聚焦双轮通过 |
 | 495 | 中 | resolved（2026-12-30 审计方验收通过；原状态 tofix）：原生模块 C 接口重构为稳定的核心表与领域表：头文件现有 77 个函数指针平铺且无分组，带公开数据字段、两套错误通道、按容器种类拆开的操作入口和不带句柄的事件循环入口；重构后核心表冻结为 41 个入口，事件循环、协程、虚拟机环境、执行治理、调试各成一张表，所有入口和回调以 api 为首参，可失败的入口返回状态码，容器操作统一为通用协议，值在原生调用期间借用；版本号保持 1，下游按新头文件重新编译；按阶段提交，每阶段的回归记录见 reviews/issues/tofix_issue_495.md |
 | 496 | 低 | resolved（2026-12-30 审计方验收通过；原状态 tofix）：模块 API 的 ListIter、DictIter、SetIter 交给回调的元素是子容器时不传播观察器，GetAttr 读字典条目时不发读取事件，原生侧只有 ListGet 传播；修复后四个入口统一调用 NotifyContainerElementRead，元素在读取事件之前拷贝，ListIter 改为按下标遍历；守卫 tests/native_module/test_api_probe_container_observe.al；13 个类目加 SPEC 聚焦回归通过，待审计方验收 |
 | 500 | 高 |resolved（2026-12-19 审计方验收通过）：rc 不回收环的前提下每种可成环值必须有弱引用方式；实现后函数/闭包（含图与类值）经 callable 侧登记表支持三种弱引用形式，协程句柄、迭代器、弱容器弱侧字符串同步接入，所有闭包环都有 weakref 改写出路；实现记录见 tofix_issue_500.md；盘点表余下仅"张量"一行待 build.sh -r 构建下确认（异常信息经探针定性为不能成环），验收标准见问题单 |
@@ -1339,12 +1339,19 @@ park_swap_invariant / mn_chaos）复跑全绿；#278 守卫抽验全过。
 | 591 | 内置方法/切片（str.slice 与下标切片对非整数边界静默按缺省处理） | 中 | **tofix（2026-12-30 开发方修复完成，待审计方验收；原状态 open）**`"hello world".slice("1","4")` 返回整串，`a[1.0:4.0]` 返回整个列表；`list.slice` 已严格校验；是 #403 修复遗漏的同族站点**。守卫：`tests/string/test_string_slice_non_int_reject.al`（见 reviews/issues/issue_591_slice_non_int_bounds_silent_20261230.md）修复记录见 `reviews/issues/tofix_issue_591.md`。 |
 | 592 | 内置方法/容器（filter 谓词返回容器或类实例时被当作真） | 低中 | **tofix（2026-12-30 开发方修复完成，待审计方验收；原状态 open）**filter 以 `IsTruthy` 判定，条件语句以 `SlotConditionTruth` 判定，两者对容器与类实例的结果不同；SPEC 没有定义 filter 谓词结果的真值规则**。守卫：`tests/list/test_container_filter_truth_parity.al`（见 reviews/issues/issue_592_filter_truth_table_not_condition_table_20261230.md）修复记录见 `reviews/issues/tofix_issue_592.md`。 |
 | 593 | 测试守卫/沙箱（pty 守卫的 Linux 分支写出不配平的策略；JSON 解析器没有缺陷） | 低 | **tofix（2026-12-30 开发方核查并修复守卫，待审计方验收；原状态 open）**：立案前提更正。发现单的 141 字节文档有两个 `{`、一个 `}`，不是合法 JSON，解析器拒绝它是正确行为；发现单列为解析成功的三种改动都把括号补成了两个。真实缺陷是 `tests/safety/test_safety_sandbox_pty.al` 的 Linux 分支写出的策略缺少闭合 `"fs"` 对象的 `}`，Linux 上探测策略被策略加载器拒绝，守卫因此误判沙箱可用。已补上该括号；`tests/json/test_json_parse_nested_policy_document.al` 按 SPEC §16 更正为"配平文档必须解析、畸形文档必须抛 JSONDecodeError"。解析器、策略加载器与 vendored cJSON 均未改动。修复记录见 `reviews/issues/tofix_issue_593.md`。 |
+
+## 开发批新立（2026-12-30/31，#594–#610）
+
+审计报告 2026-12-30 之后的开发批在三个平台的套件轮与 ThreadSanitizer 轮中发现的缺陷，以及审读实现时发现并修复的缺陷。
+每张单的修复记录在各自的 `tofix_issue_N.md`。
+
+| # | 分类 | 风险 | 状态与摘要 |
+|---|------|------|------|
 | 594 | 安全/能力门（Windows 上可执行名称规则不接受带 .exe 的可执行文件） | 中 | **tofix（2026-12-30 开发方在 Windows 全量套件中发现并修复，待审计方验收）**：`CheckSpawn` 把裸名称规则与 basename 精确比较，Windows 的 shell 与系统可执行文件都带 `.exe`，`--allow-run=cmd` 对 `cmd.exe` 不命中，受治理的进程创建与显式 shell 选项被拒绝。修复为 Windows 上名称匹配不区分大小写并接受规则名加 `.exe`，SPEC 中英文同步。守卫 `tests/os/test_os_group_reclaim.al`、`tests/safety/test_safety_spawn_shell_gate.al`（见 reviews/issues/issue_594_windows_run_rule_exe_extension_20261230.md） |
 | 595 | 测试守卫（严格沙箱策略守卫把 Windows 临时路径直接写进 JSON） | 低 | **tofix（2026-12-30 开发方在 Windows 全量套件中发现并修复，待审计方验收）**：守卫把含反斜杠的临时目录直接拼进策略文档，`\U` 是非法 JSON 转义，策略加载器正确拒绝，守卫在 Windows 上判负。修复为路径中的反斜杠换成斜杠，与其他沙箱守卫一致。守卫 `tests/safety/test_safety_sandbox_strict_policy.al`（见 reviews/issues/issue_595_sandbox_strict_policy_windows_path_escaping_20261230.md） |
 | 596 | 测试守卫（verify 定时等待守卫推进时钟前不等子进程进入下一段等待） | 低 | **tofix（2026-12-30 开发方在 Linux 全量套件中发现并修复，待审计方验收）**：驱动进程在某一步日志出现后立刻推进虚拟时钟，子进程在日志之后才进入下一段等待，主线程被抢占时截止时间落在推进之后，双方互等到超时；Linux 上单独复跑 5 次 4 次判负。修复为推进前等待 50ms，顶层等待前增加就绪标记；两个平台各连续 20 次通过。守卫 `tests/cli/test_cli_verify_timed_waits.al`（见 reviews/issues/issue_596_verify_timed_waits_guard_race_20261230.md） |
 | 597 | 测试基建（TLS 服务端夹具的文件名匹配用例通配，被当作用例执行并争用端口） | 低 | **tofix（2026-12-30 开发方在 macOS 全量套件中发现并修复，待审计方验收）**：`test_tls_server_child.al` 是 `test_tls_verify.al` 的服务端夹具，在 18443 端口启动 10 秒后自停的服务端；文件名匹配 `test_*.al`，每轮被当作用例执行并占端口 10 秒，快速轮次里与真正的用例争用端口，两边都出现绑定失败或握手失败。夹具改名为 `tls_server_child.al`，引用同步。守卫 `tests/http/test_tls_verify.al`（见 reviews/issues/issue_597_tls_server_fixture_run_as_test_20261230.md） |
 | 598 | 测试守卫（两个 verify 守卫把输出重定向到 /dev/null，Windows 上命令不执行） | 低 | **tofix（2026-12-30 开发方在 Windows 全量套件中发现并修复，待审计方验收）**：`test_cli_verify_seed.al` 与 `test_cli_fault_window.al` 写死 `>/dev/null`、`2>/dev/null`，Windows 的 cmd 找不到该路径，子进程没有运行，守卫判负。修复为按平台选择空设备。守卫 `tests/cli/test_cli_verify_seed.al`、`tests/cli/test_cli_fault_window.al`（见 reviews/issues/issue_598_verify_guards_redirect_to_dev_null_20261230.md） |
-
 | 599 | coroutine channel（select 落到自身条目上的交接值被缓冲区中更晚的值超越） | 中 | **tofix（2026-12-30 开发方在 Linux 全量套件中发现并修复，待审计方验收）**：send 在缓冲区非空时仍把新值直接交给已登记的接收者；select 注册窗口复查轮的就绪扫描不看自己条目上已落地的交接值，取走缓冲区头部更晚的值，交接值被重新入队。修复为 send 只在通道为空时交接，select 就绪扫描先取自己条目上已落地的交接值。守卫 `tests/coroutine/test_channel_select_fifo_deadline.al`（见 reviews/issues/issue_599_channel_select_landed_handoff_overtaken_20261230.md）修复记录见 `reviews/issues/tofix_issue_599.md`。 |
 | 600 | 测试基建（permission_broker 单元测试在 Windows 上无法构建） | 低 | **tofix（2026-12-30 开发方在 Windows 全量套件中发现并修复，待审计方验收）**：用例的 Windows 分支没有在 MSVC 下编译过，`constexpr` 初始化 `INVALID_HANDLE_VALUE`、`u8string()` 转 `std::string`、`PROCESS_INFORMATION` 成员名、缺少 `<fcntl.h>`、向整数描述符写报告时误用接收连接的写函数，五类编译错误。逐项改写后 Windows 上构建并通过。守卫 `tests/ut/permission_broker/test_permission_broker.cc`（见 reviews/issues/issue_600_permission_broker_ut_msvc_build_20261230.md）修复记录见 `reviews/issues/tofix_issue_600.md`。 |
 | 601 | 标准库 / http（流式 http.post 在接收线程收尾的窗口内漏掉队列中的分片，返回截断的响应体） | 中 | **tofix（2026-12-31 开发方修复完成，待审计方验收）**：恢复路径的排空循环在队列为空时退出，接收线程在这次退出与完成标志的读取之间又推入若干分片并置位完成标志，协程随后用已投递正文构造响应，这些分片既不投递给回调也不进入响应体。修复为读到完成标志且队列非空时再排空一轮；接收线程置位完成标志之后不再推入分片。守卫 `tests/http/test_http_post_streaming_large.al` 在 stress 调度环境单独复跑：Windows 210 次、Linux 150 次、macOS 150 次全部通过（见 reviews/issues/issue_601_stream_post_done_window_drops_chunks_20261231.md）修复记录见 `reviews/issues/tofix_issue_601.md`。 |
@@ -1357,3 +1364,35 @@ park_swap_invariant / mn_chaos）复跑全绿；#278 守卫抽验全过。
 | 608 | GC（延迟销毁队列的判空读取没有持有它的互斥量） | 低 | **tofix（2026-12-31 开发方审读发现并修复，待审计方验收）**：`deferredFrees_` 由 `deferMutex_` 保护，两处排空循环的退出判断无锁读取 `deferredFrees_.empty()`，与并发 `DeferFree` 构成数据竞争。修复为新增 `HasDeferredDestroys()` 在锁内判空；`tests/gc` 四轮回归覆盖（见 reviews/issues/issue_608_deferred_destroy_queue_unlocked_read_20261231.md）修复记录见 `reviews/issues/tofix_issue_608.md`。 |
 | 609 | 运行时 / 并发（Code 上的运行时缓存由工作线程无同步发布） | 中 | **tofix（2026-12-31 开发方在 Linux 构建主机的 ThreadSanitizer 轮发现并修复，待审计方验收）**：`Code` 的 `cachedPlainMethodClosure`、`cachedClosure`、`cachedClassInitVars` 与终结器、`__equals` 的方法下标缓存在首次使用时由工作线程以普通读写惰性填充；两个 worker 同时首次触达同一个 `Code` 时，一个 worker 读到另一个 worker 尚未填完的对象，ThreadSanitizer 报告数据竞争（守卫在修复前连续 5 次退出码 66）。修复为原子发布：首个完整对象发布后只读，发布失败的一方销毁自己的对象并改用已发布的条目，已发布的闭包只在线程停止后释放；换模块的帧得到一个不入缓存的闭包。守卫 `tests/class/test_class_shared_cache_parallel_first_use.al`（见 reviews/issues/issue_609_code_runtime_cache_unsynchronized_publication_20261231.md）修复记录见 `reviews/issues/tofix_issue_609.md`。 |
 | 610 | 测试守卫（test_co_intrinsic_direct 第 9 项在启动读协程之后才投喂输入） | 低 | **tofix（2026-12-31 开发方在 Windows 构建主机的套件轮中发现并修复，待审计方验收）**：第 9 项先 `co readLine()` 再 `feedInput("hello")`。测试环境的标准输入已经处于文件结束，文件结束状态到达输入队列的时机不能与启动之后的投喂排序；读协程在文件结束状态生效后读取时按输入契约返回 `void`。Windows 的 stress 调度环境下直跑，两个构建分别判负 5/128 与 1/160，全量套件的 stress 轮判负一次。修复为直接形态在启动之前投喂，另加协程内部先投喂再读取的函数形态；修复后同一环境连续 160 次通过。守卫 `tests/coroutine/test_co_intrinsic_direct.al`（见 reviews/issues/issue_610_co_intrinsic_direct_guard_feeds_after_spawn_20261231.md）修复记录见 `reviews/issues/tofix_issue_610.md`。 |
+
+## 开发批（2026-12-30/31，审计报告 2026-12-30 的驳回单与未验收单处置，套件轮与 ThreadSanitizer 轮的新发现）
+
+审计报告 2026-12-30 验收不通过的 11 张单全部处置。阻塞项是文档或测试基建的 7 张已补齐并重新送验：`SPEC_en.md` 的终结器
+规则、类方法形态与字节码模块章节（#293、#442、#534、#403），`SPEC_zh.md` 的协程标识符顺序说明（#549），`(void)` 强制
+转换违规的移除（#487），缺失的修复单文件（#573、#574）。审计轮新立的 #583–#593 在 2026-12-30 修复。
+
+本轮没能完成验收的 5 张补齐了平台证据。#545 的观察器回调守卫在 Windows 构建主机的 stress 调度模式下 3 次运行都在 7 秒
+内结束。#178 的四个 Windows 专属用例逐项复跑通过，其中 pty 用例按设计跳过。#512 与 #575 在 Windows 的强制并行模式下
+`io`、`os` 类目连续 5 轮每轮 72 项通过。#581 的显示拒绝守卫在交互式会话的提升权限任务中通过。#494 的 Linux ASan 判据
+轮执行：六个拒绝用例退出码都是 1，没有 sanitizer 报告。
+
+#218 的根因在单元测试自身：`Run` 的结果槽位是一个 int64 装箱对象，在 `delete vm` 之后才析构。测试改为先释放结果再销毁
+VM，Windows 上 `async_preempt` 20 项通过，`tests/run.ps1` 不再跳过它。
+
+三个平台的套件轮新立 #594–#600：Windows 可执行名称规则、严格沙箱策略守卫的路径转义、定时等待守卫的推进竞态、TLS
+夹具文件名、verify 守卫的空设备重定向、select 交接值、permission_broker 单元测试的 MSVC 构建。审读实现新立 #601–#608：
+流式 `http.post` 收尾窗口漏分片、Windows 子进程环境丢失 `SystemDrive`、打包入口守卫的解压目录、原生模块接口 Call 边界
+的所有权、`socket.unixConnect` 丢弃停泊结果、协程完成路径的所有权窗口、arm64 属性存储重做桩的分支目标、延迟销毁队列
+的无锁判空。Linux 构建主机的 ThreadSanitizer 轮新立 #609：`Code` 上五个惰性填充的运行时缓存没有同步发布。Windows 的
+stress 调度轮新立 #610：`test_co_intrinsic_direct` 第 9 项在启动读协程之后才投喂输入。
+
+各单的验证记录写在 `tofix_issue_N.md`。#609 修复后 macOS 与 Linux 的 release 全量套件七个模式轮全部通过；Windows 的主轮、
+单 worker 轮与 SPEC 通过，强制并行轮与 stress 轮各有一个与本修复无关的用例判负（#610 的守卫，以及一处没有定位的偶发，
+见 `tofix_issue_609.md`）。ThreadSanitizer 构建下 #609 的守卫由判负转为通过，基准的 `class_instantiate` 与
+`inherit_call` 与基线表在同一个波动范围内。
+
+全部单处置完毕后在 `02eb0132a` 做三平台最终全量回归，全部通过：macOS 主轮 1813、单 worker 1775、强制并行 1774、stress
+345、三个 GC 轮各 95，SPEC 476/476；Linux 主轮 1812、单 worker 1775、强制并行 1774、stress 345、三个 GC 轮各 95，SPEC
+主轮与缓存加载轮各 476/476；Windows（SYSTEM 任务）主轮 1809、单 worker 1774、强制并行 1774、stress 344，三个模式轮的
+SPEC 各 476/476，内存套件通过（此前一次运行因两个套件实例重叠而作废，判负均为重叠产物）。#610 的守卫在三个平台的环境
+矩阵中全部通过，Windows stress 环境 160 次连跑通过。

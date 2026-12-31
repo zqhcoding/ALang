@@ -19,3 +19,4 @@
 - Windows x64 构建主机，`AL_CO_SCHED_STRESS=on AL_CO_MN=2 AL_MARK_VERIFY=1`：修复前两个构建分别判负 5/128 与 1/160；
   修复后连续 160 次通过。
 - macOS arm64 release：stress 调度、`AL_CO_MN=2`、`AL_CO_MN=0`、默认四种环境各 10 次全部通过。
+- Linux x86_64 release（最终全量回归环境）：stress 调度、`AL_CO_MN=2`、默认三种环境各 10 次全部通过。

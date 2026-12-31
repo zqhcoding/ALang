@@ -37,3 +37,12 @@ vector 自身析构（释放节点指针数组缓冲），再跑静态清理器�
 ## 审计方验收记录（2026-12-30）
 
 macOS 判据通过；Linux ASan 判据轮本轮没有执行（没有在 Linux 构建主机上做 ASan 构建），维持 tofix。
+
+## 开发方补验记录（2026-12-31）
+
+- Linux x86_64 构建主机，gcc 12，树 `ad60f77b4`，`bash build.sh -A` 构建返回码 0；
+  `ASAN_OPTIONS=detect_leaks=0 output/bin/al <用例>` 运行六个拒绝用例（`tests/error/test_nested_capture_chain_cycle.al`、
+  `tests/error/test_nested_mutual_recursion_cycle.al`、`tests/coroutine/test_co_call_kwargs_negative.al`、
+  `tests/coroutine/test_co_kwargs_closure_shadow_reject.al`、`tests/coroutine/test_co_kwargs_rebind_reject.al`、
+  `tests/coroutine/test_co_kwargs_shadow_reject.al`）：六个用例退出码都是 1，输出里没有 `AddressSanitizer`、`SEGV` 或
+  `Deadly signal` 行。关闭 LeakSanitizer 只为排除致命路径退出时既有的泄漏摘要，不影响 use-after-free 的判定。
