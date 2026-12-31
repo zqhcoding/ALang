@@ -1,6 +1,7 @@
 # tofix_issue_545 — 持容器锁的线程不再进入 GC 屏障（#545）
 
-- **状态**: tofix（2026-12-30 审计方验收不通过，维持 tofix）
+- **状态**: tofix（2026-12-31 开发方补齐 Windows stress 模式的验证记录，待审计方验收）
+- **此前状态记录**: tofix（2026-12-30 审计方验收不通过，维持 tofix）
 - **原状态记录**: tofix（2026-12-21 开发方修复，待审计方验收）
 - **对应缺陷单**: `reviews/issues/issue_545_container_observer_safepoint_deadlock_20261221.md`
 
@@ -77,3 +78,15 @@ heap-use-after-free, READ of size 8
 ## 审计方验收记录（2026-12-30）
 
 macOS 上两条守卫在四种调度模式下通过；Linux 构建主机上默认模式通过；Windows 构建主机上默认与强制并行模式通过，但 stress 调度模式下 `tests/dict/test_safepoint_deadlock_observer_callback.al` 在 7 分钟内没有结束，Windows 聚焦套件也停在同一个用例上。stress 模式的 Windows 面没有通过，维持 tofix。
+
+## 开发方处置记录（2026-12-31）
+
+审计方在 Windows 构建主机的 stress 调度模式下运行 `tests/dict/test_safepoint_deadlock_observer_callback.al`，7 分钟内没有结束。
+开发方在同一主机的当前树 `c6ce987e0`（release 构建）上直跑同一用例：
+
+- 默认调度：`DONE all 16 coroutines finished`，退出码 0，用时 6 秒。
+- stress 调度（`AL_CO_SCHED_STRESS=on`、`AL_CO_MN=2`）：两次运行均输出 `DONE all 16 coroutines finished`，退出码 0，
+  每次用时 7 秒。
+
+审计方观察到的停摆在当前树上没有再现。stress 轮的类目范围是 `coroutine eventloop socket http time native_module`，
+不含 `dict`，套件不会在 stress 模式下运行该用例；开发方没有改动代码，提交审计方在当前树上复验。
