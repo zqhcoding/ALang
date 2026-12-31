@@ -67,14 +67,26 @@ assert(r8 == void)
 
 <: readLine()  # Consume previous feedInput("test")
 
-<: "Test 9: Direct co readLine() with feedInput inside a loop"
-# Note: the historic busy-poll loop here depended on single-worker dispatch
-# ordering; the ordered wait below drives the same contract in both modes.
+<: "Test 9: co readLine() with feedInput from the spawning scope and from inside the coroutine"
+# As in test 1, the feed is queued before a direct reader starts: a harness
+# stdin is usually at EOF already, and the EOF state reaches the input queue
+# from the reader thread at a moment this code cannot order against its own
+# feedInput call. A reader that starts once the EOF state is known answers
+# void, by the input contract. The self-feeding form queues its line inside
+# the coroutine, so the order of feed and read is the program's own.
+feedInput("early")
 c9 = co readLine()
-feedInput("hello")
 r9 = c9.result
 <: %"c9.result: {r9}\nc9.done: {c9.done}\n"
-assert(r9 == "hello")
+assert(r9 == "early")
+
+function ReadFedLine() {
+    feedInput("hello")
+    return readLine()
+}
+c9b = co ReadFedLine()
+r9b = c9b.result
+assert(r9b == "hello")
 
 # Test 5 (moved last): type() of coroutine handle; feedInput(void) marks the
 # input stream closed (sticky EOF), so it must not poison earlier scenarios.
