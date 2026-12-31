@@ -478,6 +478,11 @@ class VM {
   // VM blocking pump - runs lang::EventLoop until a coroutine is unblocked
   static void VMBlockingPump(void *ctx);
 
+  // Runs the program and returns its result slot. A result that references a
+  // heap object (a string, a container, an integer outside the inline range)
+  // lives in this VM's collector: release the slot (destroy it or overwrite
+  // it with a non-heap slot) before the VM is destroyed. A slot destroyed
+  // after its VM is gone decrements the reference count of freed memory.
   Result Run(const std::vector<Argument> &args = std::vector<Argument>());
   // Spawn a child coroutine directly from C++ (native modules, http.serve
   // handler mode): schedOwned, driven by the parallel scheduler; onComplete

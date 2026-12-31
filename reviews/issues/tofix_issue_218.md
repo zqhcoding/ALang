@@ -1,6 +1,7 @@
 # tofix_issue_218 — async_preempt Windows AV：崩溃取证解引用已释放的默认事件环（#218）
 
-- **状态**: tofix（2026-12-30 审计方验收不通过，维持 tofix）
+- **状态**: tofix（2026-12-31 开发方定位死解引用信号的根因并修复，待审计方验收）
+- **此前状态记录**: tofix（2026-12-30 审计方验收不通过，维持 tofix）
 - **原状态记录**: tofix（2026-12-28 开发方修复完成，待审计方验收）
 - **对应缺陷单**: `reviews/issues/issue_218_windows_async_preempt_ut_av_20261028.md`
 
@@ -46,3 +47,19 @@ crash_dump 的取证输出为 no-op 空壳（文件证据由 al.exe 的 SEH repo
 ## 审计方验收记录（2026-12-30）
 
 验收不通过。`tests/run.ps1:1017-1020` 仍然跳过 `async_preempt` UT，修复单状态行称该跳过已移除，与代码相反。Windows 上该 UT 没有运行过，死解引用信号也没有独立问题单。
+
+## 开发方处置记录（2026-12-31）
+
+审计方指出的三项阻塞已处置：
+
+1. `tests/run.ps1` 对 `async_preempt` 的 Windows 跳过已删除，UT 进入 Windows 门禁。
+2. UT 在 Windows 上实际运行：按 `run.ps1` 的同一组编译参数单独构建运行时档案与 UT，修复后连续 20 次运行探针全部通过、
+   退出码 0、输出中没有 `[SLABDEAD]` 与 `[CRASH]` 标记；macOS 上 UT 阶段同样通过。
+3. 死解引用信号已定位，不需要单独的问题单。MSVC 构建的金丝雀转储此前不带调用栈，本轮让转储在 MSVC 构建下也输出
+   原始返回地址（`memdbg.cc` 的 `EmitKillingBacktrace`），用映像的 map 文件符号化后调用链为
+   `main → RunAllProbes → Slot::SlotDestroySlow → BustDeadUnref`：析构的槽位是 UT 自己的局部变量 `res`。
+   自旋结果 199999990000000 超出内联整数范围，`Run` 返回的槽位引用堆上的 64 字节整数盒；UT 在 `delete vm` 之后才析构
+   `res`，VM 析构已经释放了该盒子，槽位析构对已释放的内存做引用计数减一。信号来自 UT 自身的生命周期错误，不是运行时缺陷；
+   在没有金丝雀的构建里同一次多余的减一会落在空闲链表指针上。
+4. 修复：UT 读出结果后立即用空槽覆盖 `res`，再销毁 VM。`VM::Run` 的声明处与 SPEC 中英文 §21.9 写入宿主契约：
+   `Run` 返回的槽位可能引用本 VM 堆上的对象，必须在 VM 析构之前释放。

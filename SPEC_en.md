@@ -16913,6 +16913,9 @@ Native modules and threads:
 - `Wake` is thread-safe by implementation (a state CAS + lock-protected field publication), callable from any thread; but modules must not cache coroutine frame pointers across park lifetimes — the frame may free after the coroutine completes and sweeps. Close-style paths (e.g. `socket.tcpClose` waking a recv parked on the same connection) use the frame-free `Wake` (`opts->frame == nullptr`): it scans the parked registry (`Park` registers and GcRef-pins the frame at park time) for parked coroutines matching `ioContext` and wakes them, never touching the module's in-memory frame pointer
 - The native module's other APIs (`MakeInt`/`MakeString`/`Set` etc.) are not callable from non-VM threads
 
+Embedding hosts:
+- A result slot a C++ host obtains from `VM::Run` may reference an object on this VM's heap (a string, a container, an integer outside the inline range). The result slot and any other slot the host holds must be released before the VM is destroyed; the VM destructor releases every object on its heap, and a slot destroyed afterwards decrements the reference count of freed memory
+
 Data races:
 - When coroutines share module-level variables, read-modify-write operations (e.g. `counter = counter + 1`) are not atomic and concurrent writes may lose increments (see §14.5)
 - ALang has no built-in mutex/atomic operations — concurrency safety comes from `waitGroup` synchronization or single-coroutine serialization

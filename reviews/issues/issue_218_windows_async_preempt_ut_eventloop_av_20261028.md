@@ -3,7 +3,8 @@
 - **类别**: VM / 事件环（Windows）/ C++ UT
 - **风险**: 中（新 UT 首次在 Windows 驱动"codes-vector ctor + Run(args) 单函数模式 + 观测者线程"生命周期即确定性 AV；同域嫌疑 = #214 的 Windows 定时器/抢占脆弱面；阻塞该 UT 的 Windows 覆盖臂）
 - **日期**: 2026-10-28
-- **状态**: tofix（2026-12-30 审计方验收不通过，维持 tofix）
+- **状态**: tofix（2026-12-31 开发方定位死解引用信号的根因并修复，待审计方验收）
+- **此前状态记录**: tofix（2026-12-30 审计方验收不通过，维持 tofix）
 - **原状态记录**: tofix（2026-12-28 开发方修复完成，待审计方验收：AV 的真身是崩溃取证机构解引用已释放的默认事件环，修复=FreeEventLoop 分离默认槽位；skip 已移除，UT 在 Windows 门禁常驻并实测通过；被该 AV 掩盖的 Windows 特有 slab 死解引用信号转入取证可见性缺口，见文末 2026-12-28 节）
 
 ## 观测行为（实测于 Windows 真机：i7-1260P，MSVC /O2 /Zi，树内含抢占标志位/完成语义/stdin 门控批次）
@@ -80,3 +81,7 @@ async_preempt 全部 VERDICT PASS（fresh 与 resumed checkpoints 共 2 次以�
 `[SLABDEAD]`/`[CRASH]` 零命中；同一会话中 rc-mechanics 负载 40 次循环、trap churn
 10 次循环亦无 canary 命中。间歇形态本会话未再现；skip 维持（待死解引用归因修复），
 负证据已记。
+
+## 2026-12-31 定位与修复（开发方）
+
+Windows 跳过已删除。死解引用信号的根因、证据与修复记录见 `reviews/issues/tofix_issue_218.md` 的"开发方处置记录（2026-12-31）"。

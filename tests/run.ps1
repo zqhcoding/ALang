@@ -1004,21 +1004,6 @@ function RunTestRound {
             # keep-stamp flag aliasing that fed the drain died with it).
             # Restore this block if the drain-crash face re-fires.
 
-            # async_preempt drives a single-function VM run whose teardown
-            # trips the slab dead-unref canary on Windows; the canary's
-            # crash-forensics line reaches the gate output, so the runner
-            # flags the UT even though the probes pass and the process exits
-            # 0. The canary fires intermittently (one PASS in one run, one
-            # flag in the next at the same HEAD), so the UT stays skipped
-            # until the Windows-specific dead unref is fixed and the Windows
-            # forensic output becomes deliberate. The deterministic access
-            # violation face this skip once covered (the forensics crashing
-            # on the freed default event loop) is fixed in the VM.
-            if ($utName -eq "async_preempt") {
-                Write-Host "  SKIP (Windows dead-unref canary marker face): $utName"
-                continue
-            }
-
             Write-Host "  Building $utName ..."
             $testSrcs = Get-ChildItem -Path $utDir.FullName -Filter "test_*.cc"
 

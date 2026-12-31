@@ -203,8 +203,14 @@ int RunAllProbes() {
   vmDone.store(true, std::memory_order_release);
   observer.join();
 
+  // The spin sum lies outside the inline integer range, so the result slot
+  // references a heap box owned by this VM's collector. Read the value and
+  // release the slot before the VM is destroyed: a slot destroyed after its
+  // VM is gone would decrement the reference count of freed memory.
+  const long long spinResult = res.GetInt();
+  res = lang::vm::Slot::Void();
   bool ok = consumptionOk.load(std::memory_order_relaxed) && broadcastOk.load(std::memory_order_relaxed);
-  if (res.GetInt() != kSpinSum) {
+  if (spinResult != kSpinSum) {
     std::fprintf(stderr, "spun program produced wrong result\n");
     ok = false;
   }
