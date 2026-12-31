@@ -697,13 +697,18 @@ LangSlot HttpPost(LangModuleApi *api, void *data, const LangSlot *args, int argc
       // the stream and http.post returns the partial Response; trailing
       // queued chunks were intentionally NOT delivered and stay out of
       // deliveredBody.
-      try {
+      bool done = false;
+      bool abort = false;
+      // Delivers the queued chunks to chunkCb. Returns 0 when the queue is
+      // empty or the callback aborted the stream (the abort flag is set), 1
+      // when a callback that never returned released the stream state.
+      auto drainQueued = [&]() -> int {
         while (true) {
           std::string chunk;
           {
             std::lock_guard<std::mutex> lock(s->mtx);
             if (s->chunks.empty()) {
-              break;
+              return 0;
             }
             chunk = s->chunks.front();
             s->chunks.pop_front();
@@ -742,7 +747,7 @@ LangSlot HttpPost(LangModuleApi *api, void *data, const LangSlot *args, int argc
             delete ssp;
             ctx->streamShared = nullptr;
             HttpContextFree(ctx);
-            return api->MakeVoid(api);
+            return 1;
           }
           // Contract: chunkCb returning bool false aborts the stream early.
           // Stop draining immediately so trailing already-queued chunks are not
@@ -753,7 +758,28 @@ LangSlot HttpPost(LangModuleApi *api, void *data, const LangSlot *args, int argc
             s->abort = true;
             s->active = false;
             hlogw("[HttpAdapter] POST stream: chunkCb requested abort");
-            break;
+            return 0;
+          }
+        }
+      };
+      try {
+        // The worker pushes its last chunk before it marks the stream done,
+        // but the drain loop stops at an empty queue: chunks the worker pushes
+        // between that stop and the done read would never be delivered, and
+        // the Response would be built without them. So once the stream reads
+        // done with chunks still queued, the queue is drained once more; no
+        // further push can follow a done stream.
+        for (;;) {
+          if (drainQueued() == 1) {
+            return api->MakeVoid(api);
+          }
+          {
+            std::lock_guard<std::mutex> lock(s->mtx);
+            done = s->streamDone;
+            abort = s->abort;
+            if (!done || abort || s->chunks.empty()) {
+              break;
+            }
           }
         }
       } catch (...) {
@@ -780,7 +806,6 @@ LangSlot HttpPost(LangModuleApi *api, void *data, const LangSlot *args, int argc
         api->loop->RunOnce(api);
         throw;
       }
-      bool done, abort;
       std::string errorMsg;
       int errClass = kHttpErrNone;
       int errcode = 0;
