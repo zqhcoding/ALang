@@ -243,3 +243,29 @@ float 载入 SEGV 覆辙）；list 下标载入的 KNOWN ISSUE（trace_recorder.
   代码中已默认开启（提案 §1.1/§1.3 的"默认关闭"表述已过时）；`AL_GC_THRESHOLD=1`
   下带分配热循环的轮次照常运行，由 `tests/jit/test_jit_gc_rounds.al` 守护（子
   进程实测 140+ 轮），#235 的"trace 内无到达点"理论缺口至此闭合。
+
+### 7.7 J4：普通 string local 的相等比较特化（2026-12-31，已完成）
+
+§7.4 的字符串相等特化要求 SSA 来源证明（值来自本 trace 的下标 load）。普通 string
+local 的比较因此一直不可 trace——判别式热循环（`state == "ok"` 形态）整体留在解释器。
+
+本项放开到两类新形态，全部复用现有 IR（GUARD_TYPE + LOAD_LOCAL 的 IR_STRING_SLOT
+形态 + LOAD_CONST_PTR + GUARD_CMP 的 64 位比较，无新 opcode）：
+
+1. **local vs 常量（recorded-equality 形态）**：类型化 load 发出字符串双标签守卫
+   （kTagString/kTagInternedString 都接受）并携带完整槽位；常量按记录期的编码烘成
+   完整槽位立即数（`Tag() | intern 指针`）。运行期原位相等 ⇒ 同对象同编码 ⇒ 内容
+   相等（字符串不可变）；任何错配（不同对象、编码翻转、重新赋值后的非字符串值）
+   side-exit 回解释器按内容比较。**recorded-mismatch 不特化**：指针不同不能证明
+   内容不等（local 可能持有同内容的非驻留副本）。来源证明形态（§7.4）保留双极性
+   特化不变。
+2. **local vs local（recorded-equality 形态）**：两侧类型化 load 后对完整槽位做
+   64 位比较。要求记录期同编码同对象（标签不同但同对象的跨编码相等不特化——原位
+   位比较看不到跨编码相等）。
+
+双后端 `CompileGuardCmp` 的 64 位比较臂补上 `IR_STRING_SLOT` 操作数（此前该形态
+落到无比较发射——Jcc 读到陈旧标志位，守卫恒真/恒假）。
+
+验收（tests/jit/test_str_local_cmp_trace.al，.jitoff + .jitdump 双标记）：命中环
+与 local-local 相等环真 trace（compileOk=4）；同内容非驻留副本环、混合类型重赋值
+环、recorded-mismatch 环按设计 side-exit 或不录制（aborts=3），双模输出一致。

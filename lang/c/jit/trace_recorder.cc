@@ -1858,29 +1858,16 @@ bool TraceRecorder::RecordInstructionImpl(const InstCall &inst, ssize_t offset) 
         return false;
       }
       JitSlotType localJitType = SlotTypeToJitSlotType(localSlot.Type());
-      // String equality: recorded as a pointer compare, sound only when the
-      // local's value provably comes from this trace's own interned-char
-      // subscript (see the Inst_LoadSubscript string branch) and the
-      // constant is interned here. Anything else falls through to the
-      // numeric type check and aborts.
+      // String equality: recorded as a pointer compare. The constant is
+      // interned record-side, so both compare sides are intern-pool members
+      // and content equality is pointer equality. A local whose value
+      // provably comes from this trace's own interned-char subscript is
+      // always an intern member, so either compare polarity records; a
+      // plain string local specializes only a recorded equality (see the
+      // general path below). Ordering compares are content-lexicographic
+      // in the interpreter - a pointer compare cannot represent them.
       if (localJitType == JitSlotString) {
         if (compareOp != OpId_Equal && compareOp != OpId_NotEqual) {
-          // Ordering compares on strings are content-lexicographic in the
-          // interpreter - a pointer compare cannot represent them.
-          Abort("compare_local_const_jump_false.3");
-          return false;
-        }
-        // Provenance check: the ref must be this trace's interned-char load.
-        auto localIt = localRefMap_.find(localIndex);
-        if (localIt == localRefMap_.end() || localIt->second.type != IR_PTR) {
-          Abort("compare_local_const_jump_false.3");
-          return false;
-        }
-        IrRef localRef = localIt->second;
-        const IrNode &producer = nodes_[localRef.id];
-        if (producer.opcode != IR_LOAD_SUBSCRIPT_STRING) {
-          // A plain string local could hold any GcString (unique heap copy
-          // or intern member) - pointer equality is unsound there.
           Abort("compare_local_const_jump_false.3");
           return false;
         }
@@ -1889,27 +1876,58 @@ bool TraceRecorder::RecordInstructionImpl(const InstCall &inst, ssize_t offset) 
           Abort("compare_local_const_jump_false.3");
           return false;
         }
-        // Intern the constant's content so both sides of the pointer
-        // compare are intern-pool members (content equality == pointer
-        // equality). One-time, record-side; NUL-safe via strLen.
         lang::vm::GcString *consGs = vm_.InternStringData(ConstantString(consSlot));
-        IrRef constRef = NewRef(IR_PTR);
-        AddNode(IR_LOAD_CONST_PTR, IR_PTR, IrRef(), IrRef(), reinterpret_cast<ssize_t>(consGs), 0.0, 0, 0, 0, 0, 0,
-                JitSlotInvalid, currentPc_, startCodeIndex_);
         size_t jumpTarget = static_cast<size_t>(packed & 0xFFFFFFULL);
-        bool recordedTrue = localSlot.IsString() && (compareOp == OpId_Equal ? localSlot.GetString() == consGs
-                                                                             : localSlot.GetString() != consGs);
-        IrOpcode cmpOp = compareOp == OpId_Equal ? IR_CMP_EQ_INT : IR_CMP_NE_INT;
-        if (recordedTrue) {
-          EmitGuardCmpInt(localRef, constRef, cmpOp, jumpTarget);
-        } else {
-          EmitGuardCmpInt(localRef, constRef, InvertIrCmpInt(cmpOp), currentPc_);
+        // Provenance check: the ref must be this trace's interned-char load.
+        auto localIt = localRefMap_.find(localIndex);
+        bool provenanced = localIt != localRefMap_.end() && localIt->second.type == IR_PTR &&
+                           nodes_[localIt->second.id].opcode == IR_LOAD_SUBSCRIPT_STRING;
+        if (provenanced) {
+          IrRef localRef = localIt->second;
+          bool recordedTrue = localSlot.IsString() && (compareOp == OpId_Equal ? localSlot.GetString() == consGs
+                                                                               : localSlot.GetString() != consGs);
+          IrRef constRef = NewRef(IR_PTR);
+          AddNode(IR_LOAD_CONST_PTR, IR_PTR, IrRef(), IrRef(), reinterpret_cast<ssize_t>(consGs), 0.0, 0, 0, 0, 0, 0,
+                  JitSlotInvalid, currentPc_, startCodeIndex_);
+          IrOpcode cmpOp = compareOp == OpId_Equal ? IR_CMP_EQ_INT : IR_CMP_NE_INT;
+          if (recordedTrue) {
+            EmitGuardCmpInt(localRef, constRef, cmpOp, jumpTarget);
+          } else {
+            EmitGuardCmpInt(localRef, constRef, InvertIrCmpInt(cmpOp), currentPc_);
+          }
+          // Same continuity contract as the numeric branches below.
+          if (!recordedTrue) {
+            expectedNextPc_ = jumpTarget;
+            hasExpectedNext_ = true;
+          }
+          if (!recording_) {
+            return false;
+          }
+          ++traceLength_;
+          return true;
         }
-        // Same continuity contract as the numeric branches below.
-        if (!recordedTrue) {
-          expectedNextPc_ = jumpTarget;
-          hasExpectedNext_ = true;
+        // Plain string local: the typed load emits the string dual-tag guard
+        // and carries the full slot bits, and the constant bakes as full
+        // slot bits under the recorded encoding, so a runtime mismatch
+        // (different object, different tag encoding, or a non-string value
+        // after a re-assignment) exits to the interpreter, which answers the
+        // compare by content. A recorded mismatch cannot assume inequality
+        // from a pointer difference - the local may hold a unique
+        // (non-interned) copy of the same content - so only a recorded
+        // equality specializes.
+        if (compareOp != OpId_Equal || !localSlot.IsString() || localSlot.GetString() != consGs) {
+          Abort("compare_local_const_jump_false.5");
+          return false;
         }
+        IrRef localRef = GetOrCreateLocalRef(localIndex, JitSlotString);
+        if (!recording_) {
+          return false;
+        }
+        uint64_t consSlotBits = localSlot.Tag() | reinterpret_cast<uint64_t>(consGs);
+        IrRef constRef = NewRef(IR_PTR);
+        AddNode(IR_LOAD_CONST_PTR, IR_PTR, IrRef(), IrRef(), static_cast<ssize_t>(consSlotBits), 0.0, 0, 0, 0, 0, 0,
+                JitSlotInvalid, currentPc_, startCodeIndex_);
+        EmitGuardCmpInt(localRef, constRef, IR_CMP_EQ_INT, jumpTarget);
         if (!recording_) {
           return false;
         }
@@ -2005,6 +2023,36 @@ bool TraceRecorder::RecordInstructionImpl(const InstCall &inst, ssize_t offset) 
       }
       JitSlotType aJitType = SlotTypeToJitSlotType(aSlot.Type());
       JitSlotType bJitType = SlotTypeToJitSlotType(bSlot.Type());
+      // String equality between two string locals: recorded as a raw-bits
+      // compare. The typed loads emit the string dual-tag guards and carry
+      // the full slot bits, so a runtime mismatch exits to the interpreter,
+      // which answers the compare by content. Only a recorded equality with
+      // a single encoding (identical tags, identical object) specializes:
+      // a recorded mismatch may be a unique non-interned copy of equal
+      // content, and a cross-encoding match (same object under the owned
+      // and the interned tag) has differing raw bits.
+      if (aJitType == JitSlotString && bJitType == JitSlotString) {
+        if (compareOp != OpId_Equal || !aSlot.IsString() || !bSlot.IsString() ||
+            aSlot.GetString() != bSlot.GetString() || aSlot.Tag() != bSlot.Tag()) {
+          Abort("compare_local_local_jump_false.7");
+          return false;
+        }
+        IrRef aRef = GetOrCreateLocalRef(aIdx, JitSlotString);
+        if (!recording_) {
+          return false;
+        }
+        IrRef bRef = GetOrCreateLocalRef(bIdx, JitSlotString);
+        if (!recording_) {
+          return false;
+        }
+        size_t jumpTarget = static_cast<size_t>(packed & 0xFFFFFFULL);
+        EmitGuardCmpInt(aRef, bRef, IR_CMP_EQ_INT, jumpTarget);
+        if (!recording_) {
+          return false;
+        }
+        ++traceLength_;
+        return true;
+      }
       if ((aJitType != JitSlotInt && aJitType != JitSlotFloat) ||
           (bJitType != JitSlotInt && bJitType != JitSlotFloat)) {
         Abort("compare_local_local_jump_false.3");

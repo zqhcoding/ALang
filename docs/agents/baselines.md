@@ -886,6 +886,77 @@ builtin/type_object is a new bench pair (type(obj).name == "Cell" over 1M iterat
 | type_annot/annot_check | 3 | 160 | 53.33x |
 | type_annot/parametric_type | 3 | 1071 | 357.00x |
 
+### Machine 3: Apple M4 (macOS)
+
+**Environment:** Apple M4, 24Gi RAM, macOS (arm64), clang (Command Line Tools)
+**Date:** 2026-12-31 (string-compare tracing) | **Binary:** output/bin/al
+**Context:** recorded after the plain-local string equality specialization landed in the trace
+recorder (typed slot loads + dual-tag guards + full-slot-bits pointer compares, recorded-equality
+form only; see docs/design/jit_coverage.md §7.7). The discriminant hot loop now compiles a trace:
+micro/str_equal 39 -> 7 ms over the same 1M 64-char local-vs-constant compares (AL/C 12.66x ->
+2.33x), the first bench row where a string-compare loop runs JIT-native. micro/cmp_jump stays at
+43 ms (int compares were already traced). The mixed-type and unique-copy loops in the new
+test_str_local_cmp_trace.al guard exit by design and answer through the interpreter, pinned
+correct in both modes.
+
+| Benchmark | C(ms) | AL(ms) | AL/C |
+|-----------|-------|--------|------|
+| arithmetic/heavy | 3 | 7 | 2.33x |
+| arithmetic/loop | 3 | 8 | 2.66x |
+| builtin/conv_int_str | 36 | 308 | 8.55x |
+| builtin/len_attr | 3 | 104 | 34.66x |
+| builtin/range_iter | 3 | 9 | 3.00x |
+| builtin/type_call | 3 | 373 | 124.33x |
+| builtin/type_object | 3 | 188 | 62.66x |
+| datastruct/dict_get_set | 107 | 426 | 3.98x |
+| datastruct/list_append_pop | 5 | 1562 | 312.40x |
+| datastruct/list_index | 3 | 68 | 22.66x |
+| datastruct/set_member | 4 | 763 | 190.75x |
+| exception/throw_propagate | 3 | 92 | 30.66x |
+| exception/try_catch_hot | 3 | 157 | 52.33x |
+| format/fstr_interpolate | 11 | 188 | 17.09x |
+| func/closure_capture | 3 | 321 | 107.00x |
+| func/default_args | 3 | 143 | 47.66x |
+| func/kw_args | 3 | 141 | 47.00x |
+| func/recursive_local | 6 | 1021 | 170.16x |
+| gc/gc_pause | 3 | 133 | 44.33x |
+| gc/gc_throughput | 3 | 377 | 125.66x |
+| loop/for_array_sum | 3 | 162 | 54.00x |
+| loop/for_range_n | 3 | 5 | 1.66x |
+| loop/while_simple | 3 | 9 | 3.00x |
+| micro/binop_float | 4 | 8 | 2.00x |
+| micro/binop_int | 3 | 9 | 3.00x |
+| micro/cmp_jump | 3 | 43 | 14.33x |
+| micro/len_call | 3 | 94 | 31.33x |
+| micro/local_load_store | 4 | 9 | 2.25x |
+| micro/str_equal | 3 | 7 | 2.33x |
+| micro/str_subscript | 3 | 14 | 4.66x |
+| micro/str_truth | 4 | 44 | 11.00x |
+| module/import_cache_hit | 3 | 340 | 113.33x |
+| oop/class_instantiate | 3 | 365 | 121.66x |
+| oop/inherit_call | 3 | 8 | 2.66x |
+| oop/method_dispatch | 3 | 20 | 6.66x |
+| oop/mro_call | 3 | 9 | 3.00x |
+| recursion/deep | 3 | 94 | 31.33x |
+| recursion/fibonacci | 4 | 7 | 1.75x |
+| recursion/mutual | 3 | 34 | 11.33x |
+| slice/multi_assign | 3 | 713 | 237.66x |
+| slice/slice_copy | 3 | 601 | 200.33x |
+| slice/slice_step | 15 | 331 | 22.06x |
+| string/char_at | 3 | 228 | 76.00x |
+| string/concat | 3 | 6 | 2.00x |
+| string/find | 3 | 6 | 2.00x |
+| string/repeat | 3 | 5 | 1.66x |
+| string/replace | 3 | 6 | 2.00x |
+| string/reverse | 3 | 5 | 1.66x |
+| string/slice | 3 | 5 | 1.66x |
+| string/split | 3 | 9 | 3.00x |
+| string/starts_ends | 3 | 181 | 60.33x |
+| string/trim_count | 18 | 430 | 23.88x |
+| string/upper | 3 | 6 | 2.00x |
+| type_annot/annot_check | 3 | 158 | 52.66x |
+| type_annot/parametric_type | 3 | 1078 | 359.33x |
+
 ## Test Baseline
 
 **Date:** 2026-12-31 | **Binary:** output/bin/al (macOS arm64 clang Release and ASan

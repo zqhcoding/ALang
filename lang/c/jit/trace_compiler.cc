@@ -1591,13 +1591,15 @@ void TraceCompiler::CompileGuardCmp(const IrNode &node) {
     X86Emitter::XmmReg srcA = GetXmmReg(node.operandA);
     X86Emitter::XmmReg srcB = GetXmmReg(node.operandB);
     emitter_.EmitUcomisdXmmXmm(srcA, srcB);
-  } else if (node.operandA.type == IR_PTR || node.operandA.type == IR_BOOL) {
+  } else if (node.operandA.type == IR_PTR || node.operandA.type == IR_BOOL || node.operandA.type == IR_STRING_SLOT) {
     // Interned-pointer equality guards (the string-subscript guard family
-    // compares interned char/const-string pointers) and bool compares: full
-    // 64-bit GP compare, mirroring the arm64 backend's
-    // IR_INT || IR_BOOL || IR_PTR handling. Without a real compare the Jcc
-    // below reads whatever flags the preceding instructions left behind and
-    // the guard never (or always) fires - silent wrong values.
+    // compares interned char/const-string pointers), bool compares, and
+    // string-local slot-bits compares (the plain-local string equality
+    // specialization loads the full slot bits and guards the tag first):
+    // full 64-bit GP compares, mirroring the arm64 backend's handling.
+    // Without a real compare the Jcc below reads whatever flags the
+    // preceding instructions left behind and the guard never (or always)
+    // fires - silent wrong values.
     X86Emitter::Reg srcA = GetGpReg(node.operandA);
     X86Emitter::Reg srcB = GetGpReg(node.operandB);
     emitter_.EmitCmpRegReg(srcA, srcB);

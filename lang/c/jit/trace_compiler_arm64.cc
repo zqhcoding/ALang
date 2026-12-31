@@ -1206,7 +1206,10 @@ static Arm64Emitter::Condition InvertCond(Arm64Emitter::Condition c) {
 void TraceCompilerArm64::CompileGuardCmp(const IrNode &node) {
   IrOpcode cmpOp = static_cast<IrOpcode>(node.guardId);
 
-  if (node.operandA.type == IR_INT || node.operandA.type == IR_BOOL || node.operandA.type == IR_PTR) {
+  if (node.operandA.type == IR_INT || node.operandA.type == IR_BOOL || node.operandA.type == IR_PTR ||
+      node.operandA.type == IR_STRING_SLOT) {
+    // IR_STRING_SLOT guards compare the full slot bits: the plain-local
+    // string equality specialization loads them and guards the tag first.
     Arm64Emitter::Reg a = GetGpReg(node.operandA);
     Arm64Emitter::Reg b = GetGpReg(node.operandB);
     emitter_.EmitCmpRegReg(a, b);
