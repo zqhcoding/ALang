@@ -224,10 +224,10 @@ void VM::ForEachRootSlot(Sink &&sink) {
   // the class init bytecode) and are held in C++ memory the graph walk does
   // not otherwise reach.
   for (auto &cd : codes_) {
-    if (cd.cachedClassInitVars == nullptr) {
+    const auto *snapVars = static_cast<const std::vector<Slot> *>(cd.cachedClassInitVars.Load());
+    if (snapVars == nullptr) {
       continue;
     }
-    const auto *snapVars = static_cast<const std::vector<Slot> *>(cd.cachedClassInitVars);
     for (const Slot &snapVar : *snapVars) {
       sink.Slot(snapVar);
     }

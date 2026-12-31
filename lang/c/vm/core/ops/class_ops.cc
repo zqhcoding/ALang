@@ -126,7 +126,7 @@ void VM::RunClassInit() {
 // into flatAttrs and RawClear'd on GC, so no refcount churn is wanted.
 bool VM::TryUseCachedClassInitVars(const Code &classCode) {
   Code &classCodeMut = const_cast<Code &>(classCode);
-  auto *cached = static_cast<std::vector<Slot> *>(classCodeMut.cachedClassInitVars);
+  auto *cached = static_cast<std::vector<Slot> *>(classCodeMut.cachedClassInitVars.Load());
   if (cached == nullptr) {
     return false;
   }
@@ -152,7 +152,7 @@ bool VM::TryUseCachedClassInitVars(const Code &classCode) {
 // otherwise the class init stays on the slow path forever.
 bool VM::BuildClassInitVarsCache(const Code &classCode) {
   Code &classCodeMut = const_cast<Code &>(classCode);
-  if (classCodeMut.cachedClassInitVars != nullptr) {
+  if (classCodeMut.cachedClassInitVars.Load() != nullptr) {
     return true;
   }
   const auto &vars = E().frame_->vars;
@@ -168,13 +168,17 @@ bool VM::BuildClassInitVarsCache(const Code &classCode) {
       return false;
     }
     Code &methodCode = codes_[static_cast<size_t>(callable->codeIndex)];
-    if (static_cast<CallableExt *>(methodCode.cachedPlainMethodClosure) != callable) {
+    if (static_cast<CallableExt *>(methodCode.cachedPlainMethodClosure.Load()) != callable) {
       // Method has free variables (fresh closure per instance) -- unsafe to cache.
       return false;
     }
   }
   auto *snapshot = new std::vector<Slot>(vars);
-  classCodeMut.cachedClassInitVars = snapshot;
+  // Two workers can build the same snapshot at once: the first complete one
+  // is published and owns its members, the other is destroyed here.
+  if (!classCodeMut.cachedClassInitVars.Publish(snapshot)) {
+    delete snapshot;
+  }
   return true;
 }
 

@@ -372,18 +372,17 @@ void VM::EmergencyReleaseAll() {
   // run ReleaseAll to free every GC heap object. Mirrors ~VM() cleanup but is
   // safe to call before exit() (no double-cleanup: ~VM() won't run after exit).
   for (auto &code : codes_) {
-    if (code.cachedPlainMethodClosure != nullptr) {
-      static_cast<CallableExt *>(code.cachedPlainMethodClosure)->release();
-      code.cachedPlainMethodClosure = nullptr;
+    auto *plainClosure = static_cast<CallableExt *>(code.cachedPlainMethodClosure.Exchange(nullptr));
+    if (plainClosure != nullptr) {
+      plainClosure->release();
     }
-    if (code.cachedClassInitVars != nullptr) {
-      delete static_cast<std::vector<Slot> *>(code.cachedClassInitVars);
-      code.cachedClassInitVars = nullptr;
+    auto *initVars = static_cast<std::vector<Slot> *>(code.cachedClassInitVars.Exchange(nullptr));
+    if (initVars != nullptr) {
+      delete initVars;
     }
-    if (code.cachedClosure != nullptr) {
-      auto *closureMap = static_cast<std::unordered_map<std::string, Slot> *>(code.cachedClosure);
+    auto *closureMap = static_cast<std::unordered_map<std::string, Slot> *>(code.cachedClosure.Exchange(nullptr));
+    if (closureMap != nullptr) {
       delete closureMap;
-      code.cachedClosure = nullptr;
     }
   }
   for (auto &[name, entry] : nativeModuleCache_) {
@@ -508,18 +507,17 @@ VM::~VM() {
   ShutdownProcessGuardian();
 #endif
   for (auto &code : codes_) {
-    if (code.cachedPlainMethodClosure != nullptr) {
-      static_cast<CallableExt *>(code.cachedPlainMethodClosure)->release();
-      code.cachedPlainMethodClosure = nullptr;
+    auto *plainClosure = static_cast<CallableExt *>(code.cachedPlainMethodClosure.Exchange(nullptr));
+    if (plainClosure != nullptr) {
+      plainClosure->release();
     }
-    if (code.cachedClassInitVars != nullptr) {
-      delete static_cast<std::vector<Slot> *>(code.cachedClassInitVars);
-      code.cachedClassInitVars = nullptr;
+    auto *initVars = static_cast<std::vector<Slot> *>(code.cachedClassInitVars.Exchange(nullptr));
+    if (initVars != nullptr) {
+      delete initVars;
     }
-    if (code.cachedClosure != nullptr) {
-      auto *closureMap = static_cast<std::unordered_map<std::string, Slot> *>(code.cachedClosure);
+    auto *closureMap = static_cast<std::unordered_map<std::string, Slot> *>(code.cachedClosure.Exchange(nullptr));
+    if (closureMap != nullptr) {
       delete closureMap;
-      code.cachedClosure = nullptr;
     }
   }
   // Detach cached native module namespace objects from the cache. They were

@@ -2314,7 +2314,7 @@ class VM {
   // cacheSlot names the per-class Code field that remembers the verdict
   // (the finalizer slot by default; the __equals slot for value equality).
   int ResolveFinalizer(Object *obj, uint32_t attrId, ssize_t &codeIndex, Object *&module, Upvalue **&upvalues,
-                       ssize_t Code::*cacheSlot = &Code::finalizeMethodIndex_);
+                       PublishedIndex Code::*cacheSlot = &Code::finalizeMethodIndex_);
 
   // Value equality. Two objects are equal when they are the same instance, or
   // when the left operand's class declares __equals and it returns true; any

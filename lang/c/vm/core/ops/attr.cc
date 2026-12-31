@@ -349,15 +349,22 @@ Slot VM::CallPropertyAccessor(Object *obj, uint32_t accessorHandle, std::vector<
                          GetCurrentColStart(), GetCurrentColLen());
     }
     Code &accCode = const_cast<Code &>(codes_[codeIdx]);
-    auto *cached = static_cast<CallableExt *>(accCode.cachedPlainMethodClosure);
+    auto *cached = static_cast<CallableExt *>(accCode.cachedPlainMethodClosure.Load());
     if (cached == nullptr) {
-      auto *callable = new CallableExt();
-      callable->codeIndex = codeIdx;
-      callable->module = accCode.definingModulePtr_ != 0 ? reinterpret_cast<Object *>(accCode.definingModulePtr_)
-                                                         : E().frame_->moduleObject;
-      callable->upvalues = nullptr;
-      accCode.cachedPlainMethodClosure = callable;
-      cached = callable;  // the constructor's initial refcount is the cache's ref
+      auto *built = new CallableExt();
+      built->codeIndex = codeIdx;
+      built->module = accCode.definingModulePtr_ != 0 ? reinterpret_cast<Object *>(accCode.definingModulePtr_)
+                                                      : E().frame_->moduleObject;
+      built->upvalues = nullptr;
+      // The first complete build becomes the shared closure; its initial
+      // refcount is the cache's ref. A build that lost the publication is
+      // released here and the shared one is used instead.
+      if (accCode.cachedPlainMethodClosure.Publish(built)) {
+        cached = built;
+      } else {
+        built->release();
+        cached = static_cast<CallableExt *>(accCode.cachedPlainMethodClosure.Load());
+      }
     }
     // Every handout owns its reference: the local slot's destructor releases
     // it (Slot::Function does not retain; the slot inherits the handout).
@@ -2524,7 +2531,7 @@ const Slot *VM::FindAttrForCall(Object *obj, uint32_t attrId) {
 }
 
 int VM::ResolveFinalizer(Object *obj, uint32_t attrId, ssize_t &codeIndex, Object *&module, Upvalue **&upvalues,
-                         ssize_t Code::*cacheSlot) {
+                         PublishedIndex Code::*cacheSlot) {
   // Dynamic attribute override: a closure (or a native-handle registration)
   // assigned to the instance at runtime.
   auto *dynAttr = obj->attrs.Find(attrId);
@@ -2549,7 +2556,7 @@ int VM::ResolveFinalizer(Object *obj, uint32_t attrId, ssize_t &codeIndex, Objec
   // one dynamic-attrs Find - exactly the pre-pipeline CallFinalizer cost.
   if (obj->classCodeIndex != 0 && obj->classCodeIndex < codes_.size()) {
     auto &classCode = codes_[obj->classCodeIndex];
-    ssize_t cached = classCode.*cacheSlot;
+    ssize_t cached = (classCode.*cacheSlot).Load();
     if (cached == -2) {
       return 0;
     }
@@ -2563,7 +2570,7 @@ int VM::ResolveFinalizer(Object *obj, uint32_t attrId, ssize_t &codeIndex, Objec
         CallableExt *c = flatSlot.GetCallable();
         if (c != nullptr && c->codeIndex >= 0 && static_cast<size_t>(c->codeIndex) < codes_.size()) {
           if (cached == -1) {
-            classCode.*cacheSlot = c->codeIndex;
+            (classCode.*cacheSlot).Store(c->codeIndex);
           }
           codeIndex = c->codeIndex;
           module = static_cast<Object *>(c->module);
@@ -2579,9 +2586,9 @@ int VM::ResolveFinalizer(Object *obj, uint32_t attrId, ssize_t &codeIndex, Objec
       auto *methodVal = classCode.methodTableFlat.Find(attrId);
       if (methodVal != nullptr && *methodVal < codes_.size() && codes_[*methodVal].type == CodeFunction) {
         cached = static_cast<ssize_t>(*methodVal);
-        classCode.*cacheSlot = cached;
+        (classCode.*cacheSlot).Store(cached);
       } else {
-        classCode.*cacheSlot = -2;
+        (classCode.*cacheSlot).Store(-2);
         return 0;
       }
     }
@@ -2614,7 +2621,7 @@ bool VM::ObjectHasEquals(Object *obj) {
   if (obj->classCodeIndex == 0 || obj->classCodeIndex >= codes_.size()) {
     return false;
   }
-  if (codes_[obj->classCodeIndex].equalsMethodIndex_ == -2) {
+  if (codes_[obj->classCodeIndex].equalsMethodIndex_.Load() == -2) {
     return false;
   }
   ssize_t codeIndex = -1;
@@ -2631,7 +2638,7 @@ bool VM::ObjectEquals(Object *lhs, Object *rhs) {
     return false;
   }
   // Classes without __equals answer by identity after one load of the cache.
-  if (codes_[lhs->classCodeIndex].equalsMethodIndex_ == -2) {
+  if (codes_[lhs->classCodeIndex].equalsMethodIndex_.Load() == -2) {
     return false;
   }
   ssize_t codeIndex = -1;

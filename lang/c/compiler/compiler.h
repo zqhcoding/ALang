@@ -37,6 +37,8 @@
 #include "parser/parser.h"
 #include "cache/bytecode_cache.h"
 
+#include <atomic>
+
 namespace lang {
 
 namespace vm {
@@ -217,6 +219,59 @@ struct CaptureSource {
   uint32_t index{0};
 };
 
+// A pointer that scheduler workers publish and read without a lock. The
+// publisher builds the pointee completely before the publication, so a reader
+// that loads the pointer also sees every field of the pointee. The first
+// publication wins; a publisher that arrives later keeps the object it built
+// for its own use. The owner alone releases the pointee: a copy of the owner
+// starts empty, and a move hands the pointer over to the destination, which
+// must be empty itself.
+class PublishedPtr {
+ public:
+  PublishedPtr() = default;
+  PublishedPtr(const PublishedPtr &) : ptr_(nullptr) {}
+  PublishedPtr(PublishedPtr &&other) noexcept : ptr_(other.Exchange(nullptr)) {}
+  PublishedPtr &operator=(const PublishedPtr &) { return *this; }
+  PublishedPtr &operator=(PublishedPtr &&other) noexcept {
+    if (this != &other) {
+      Store(other.Exchange(nullptr));
+    }
+    return *this;
+  }
+  void *Load() const { return ptr_.load(std::memory_order_acquire); }
+  void Store(void *ptr) { ptr_.store(ptr, std::memory_order_release); }
+  // Replaces the pointer and returns the previous one.
+  void *Exchange(void *ptr) { return ptr_.exchange(ptr, std::memory_order_acq_rel); }
+  // Stores `ptr` when the slot is still empty. Returns false and leaves the
+  // slot unchanged when another publisher got there first.
+  bool Publish(void *ptr) {
+    void *expected = nullptr;
+    return ptr_.compare_exchange_strong(expected, ptr, std::memory_order_acq_rel, std::memory_order_acquire);
+  }
+
+ private:
+  std::atomic<void *> ptr_{nullptr};
+};
+
+// An index that scheduler workers resolve lazily and then read without a
+// lock. Every writer stores the same value, because the resolution reads only
+// data that stays immutable after the class link; a release store publishes
+// the value and an acquire load reads it. Starts at -1 (unresolved).
+class PublishedIndex {
+ public:
+  PublishedIndex() = default;
+  PublishedIndex(const PublishedIndex &other) : index_(other.Load()) {}
+  PublishedIndex &operator=(const PublishedIndex &other) {
+    Store(other.Load());
+    return *this;
+  }
+  ssize_t Load() const { return index_.load(std::memory_order_acquire); }
+  void Store(ssize_t index) { index_.store(index, std::memory_order_release); }
+
+ private:
+  std::atomic<ssize_t> index_{-1};
+};
+
 struct Code {
   CodeType type;                                         // Type of block/function/graph/module.
   std::string name;                                      // Function, graph or module name.
@@ -263,12 +318,12 @@ struct Code {
   // method code index. Runtime-only (not serialized, same discipline as
   // methodsLinked); resolved once per class from the flat per-instance
   // closure face and the linked method table, both immutable after the
-  // one-time link, so the idempotent lazy store races benignly (aligned
-  // 64-bit stores on the supported platforms).
-  ssize_t finalizeMethodIndex_{-1};
+  // one-time link. Worker threads resolve and read it concurrently, so the
+  // stores and loads are atomic.
+  PublishedIndex finalizeMethodIndex_;
   // The same lazy per-class cache for the __equals method (see
   // VM::ObjectEquals): -1 unresolved, -2 no method, otherwise the code index.
-  ssize_t equalsMethodIndex_{-1};
+  PublishedIndex equalsMethodIndex_;
   vm::StableVector<std::string> stringPool;  // Stable string storage for Constant::value.str
   std::vector<std::string> freeVarNames;     // Free variables captured from enclosing scopes
   // Directly nested named function definitions of this code (name -> the
@@ -367,7 +422,9 @@ struct Code {
   vm::Uint64FlatMap<size_t> attrRemapCache;
   // Cached closure for inherited method calls (lazily built on first call, shared across calls).
   // Type-erased to avoid including vm.h in compiler.h; cast to std::unordered_map<std::string, vm::Slot>* in vm.cc.
-  void *cachedClosure = nullptr;
+  // Worker threads may build it at the same time: the first complete build is
+  // published and the others are discarded.
+  PublishedPtr cachedClosure;
   // Pre-interned GcString pointers for string constants (populated by VM at runtime).
   // Parallel to constants[]; null for non-string constants. Enables GcString pointer
   // comparison in CompareLocalConstJumpFalse hot path, avoiding strcmp entirely.
@@ -379,13 +436,14 @@ struct Code {
   // Cached closure for methods with NO free variables (created in InstDefineFunc).
   // Type-erased to avoid including vm.h in compiler.h; cast to vm::CallableExt* in vm.cc.
   // Shared across all instances of the defining class, so the refcount stays >= 1 for
-  // the VM's lifetime. Released once in VM::~VM. Lazy-populated on first InstDefineFunc.
-  void *cachedPlainMethodClosure = nullptr;
+  // the VM's lifetime. Released once in VM::~VM. Lazy-populated on first InstDefineFunc
+  // by whichever worker gets there first; the other workers keep the closure they built.
+  PublishedPtr cachedPlainMethodClosure;
   // Cached final values of a class's init vars (methods + constant fields), so
   // subsequent instantiations skip re-running the class init bytecode.
-  // Type-erased std::vector<vm::Slot>* (borrowed refs, refcounted on copy).
+  // Type-erased std::vector<vm::Slot>* (owning refs, released with the snapshot).
   // Lazy-populated on first instantiation; freed once in VM::~VM.
-  void *cachedClassInitVars = nullptr;
+  PublishedPtr cachedClassInitVars;
   // True when every method of this class has no free variables (cacheable), so
   // cachedClassInitVars reuse is semantically safe (all closures identical per
   // instance, matching the cachedPlainMethodClosure fast path). Compile-time set.

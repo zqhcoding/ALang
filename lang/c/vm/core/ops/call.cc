@@ -1317,31 +1317,35 @@ void VM::InstDefineFunc(ssize_t offset) {
   // Fast path: methods/functions with no free variables and no upvalues can be
   // shared across all calls. Cache the CallableExt on the method Code so class
   // instantiation does not re-allocate one per instance (hot path: class_instantiate
-  // creates Init/GetX/GetY closures for every object otherwise).
+  // creates Init/GetX/GetY closures for every object otherwise). The first
+  // worker to get there publishes the entry; it stays published until the VM
+  // is destroyed, so a worker that loads it can retain it without racing a
+  // release. A later closure built for another module (the module body ran
+  // again under a new namespace) serves only the slot its builder pushes.
   const bool cacheable = func.freeVarNames.empty();
   if (cacheable) {
     Code &funcCodeMut = const_cast<Code &>(func);
-    auto *cached = static_cast<CallableExt *>(funcCodeMut.cachedPlainMethodClosure);
-    if (cached != nullptr && cached->module == E().frame_->moduleObject) {
+    Object *frameModule = E().frame_->moduleObject;
+    auto *cached = static_cast<CallableExt *>(funcCodeMut.cachedPlainMethodClosure.Load());
+    if (cached == nullptr) {
+      auto *built = new CallableExt();  // the initial refcount is the pushed slot's
+      built->codeIndex = offset;
+      built->module = frameModule;
+      built->upvalues = nullptr;
+      if (funcCodeMut.cachedPlainMethodClosure.Publish(built)) {
+        built->retain();  // the cache's own ref
+      }
+      cached = built;
+    } else if (cached->module != frameModule) {
+      auto *built = new CallableExt();
+      built->codeIndex = offset;
+      built->module = frameModule;
+      built->upvalues = nullptr;
+      cached = built;
+    } else {
       cached->retain();
-      funcSlot = Slot::Function(cached);
-      CurrentStack().EmplaceBack(std::move(funcSlot));
-      return;
     }
-    auto *callable = new CallableExt();
-    callable->codeIndex = offset;
-    callable->module = E().frame_->moduleObject;
-    callable->upvalues = nullptr;
-    // Release the previous cache entry if it was set for a different module
-    // (cachedPlainMethodClosure holds one retain). Single-module reuse never
-    // reaches this branch; multi-module instantiation (e.g., a module imported
-    // with different initializers) does, and overwriting without release leaks.
-    if (cached != nullptr) {
-      cached->release();
-    }
-    funcCodeMut.cachedPlainMethodClosure = callable;
-    callable->retain();  // one ref for the cache, one for the pushed slot
-    funcSlot = Slot::Function(callable);
+    funcSlot = Slot::Function(cached);
     CurrentStack().EmplaceBack(std::move(funcSlot));
     return;
   }
@@ -2535,7 +2539,7 @@ void VM::InstCallMethod(ssize_t offset) {
     Code &methodCodeMut = const_cast<Code &>(methodCode);
     const Code &parentClassCode = codes_[parentClassCodeIndex];
     using ClosureMap = std::unordered_map<std::string, Slot>;
-    auto *closureMap = static_cast<ClosureMap *>(methodCodeMut.cachedClosure);
+    auto *closureMap = static_cast<ClosureMap *>(methodCodeMut.cachedClosure.Load());
     if (closureMap != nullptr) {
       // Fast path: copy cached closure directly to frame names
       for (const auto &[symName, cachedSlot] : *closureMap) {
@@ -2544,8 +2548,11 @@ void VM::InstCallMethod(ssize_t offset) {
       LOG_D << "Restored closure from cache for " << parentClassCode.name << " with " << closureMap->size()
             << " symbols";
     } else {
-      // Slow path: build closure from parent class symbols/constants, then cache it
-      closureMap = new ClosureMap();
+      // Slow path: build closure from parent class symbols/constants, then
+      // publish it. Two workers can call the same inherited method for the
+      // first time at once: the first complete map is published, the other
+      // build filled this frame's names and is destroyed here.
+      auto *built = new ClosureMap();
       for (size_t i = 0; i < parentClassCode.symbols.size(); ++i) {
         const std::string &symName = parentClassCode.symbols[i];
         Slot slot;
@@ -2573,12 +2580,17 @@ void VM::InstCallMethod(ssize_t offset) {
         }
 
         if (hasValidSlot) {
-          (*closureMap)[symName] = slot;
+          (*built)[symName] = slot;
           E().frame_->Names()[symName] = slot;
           LOG_D << "Restored closure symbol: " << symName;
         }
       }
-      methodCodeMut.cachedClosure = closureMap;
+      if (methodCodeMut.cachedClosure.Publish(built)) {
+        closureMap = built;
+      } else {
+        delete built;
+        closureMap = static_cast<ClosureMap *>(methodCodeMut.cachedClosure.Load());
+      }
       LOG_D << "Built and cached closure from parent class " << parentClassCode.name << " with " << closureMap->size()
             << " symbols";
     }

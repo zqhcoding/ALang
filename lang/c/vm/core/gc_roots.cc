@@ -1039,7 +1039,7 @@ void VM::SweepLiveScanIsland(GcHeader *victim) {
   // (untraced by GcMarkRoots before the 2a fix - a hit here names the
   // snapshot as the holder for the mark-invisible family).
   for (auto &cd : codes_) {
-    const auto *snapVars = static_cast<const std::vector<Slot> *>(cd.cachedClassInitVars);
+    const auto *snapVars = static_cast<const std::vector<Slot> *>(cd.cachedClassInitVars.Load());
     if (snapVars == nullptr) {
       continue;
     }
