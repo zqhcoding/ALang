@@ -545,6 +545,19 @@ GcString *VM::CachedTypeName(const char *name) {
   return gs;
 }
 
+GcString *VM::CachedCodeTypeName(Code &code) {
+  GcString *cached = static_cast<GcString *>(code.typeNameObject_.Load());
+  if (cached != nullptr) {
+    return cached;
+  }
+  // CachedTypeName serializes the intern and is idempotent per text: every
+  // concurrent first publisher gets the same pooled object, so whichever
+  // publication wins stores an equal pointer.
+  GcString *gs = CachedTypeName(code.name.c_str());
+  code.typeNameObject_.Publish(gs);
+  return gs;
+}
+
 GcString *VM::SlotTypeName(SlotType t) {
   std::lock_guard<std::recursive_mutex> lock(lazyCacheMutex_);
   if (slotTypeNameCache_[t] == nullptr) {

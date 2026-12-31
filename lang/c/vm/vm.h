@@ -3215,6 +3215,11 @@ class VM {
   // can re-enter from GcNew.
   mutable std::recursive_mutex lazyCacheMutex_;
   GcString *CachedTypeName(const char *name);
+  // Per-class fast path over CachedTypeName: the interned name object is
+  // cached on the class's Code entry itself, so repeated type()/isinstance()
+  // calls on instances of the same class answer with one atomic load and no
+  // mutex, temporary string or hash lookup.
+  GcString *CachedCodeTypeName(Code &code);
   // O(1) interned type-name lookup indexed by SlotType (excluding SlotObject
   // subtypes list/set/dict which are resolved via CachedTypeName). Filled lazily.
   GcString *slotTypeNameCache_[SlotEnd]{nullptr};

@@ -2144,8 +2144,9 @@ Slot VM::IntrObj(size_t argsSize, size_t posCount, size_t kwPairCount, const Slo
           } else if (obj->classCodeIndex > 0 && obj->classCodeIndex < codes_.size() &&
                      codes_[obj->classCodeIndex].type == CodeClass) {
             // User-class instance: report the class's own name (mirrors the
-            // native convention type(e).name == "Exception").
-            resultSlot = Slot::MakeTypeType(CachedTypeName(codes_[obj->classCodeIndex].name.c_str()));
+            // native convention type(e).name == "Exception"). The interned
+            // name object is cached per class code entry.
+            resultSlot = Slot::MakeTypeType(CachedCodeTypeName(codes_[obj->classCodeIndex]));
           } else if (obj->classCodeIndex > 0 && obj->classCodeIndex < codes_.size() &&
                      codes_[obj->classCodeIndex].type == CodeModule) {
             resultSlot = Slot::MakeTypeType(SlotTypeName(SlotModule));
@@ -3831,19 +3832,62 @@ Slot VM::IntrAttr(size_t argsSize, size_t posCount, size_t kwPairCount, const Sl
       const auto &typeSlot = CurrentStack()[CurrentStack().Size() - argsSize + 1];
       const char *objType = GetSlotTypeStr(obj);
       bool match = false;
-      std::string typeName;
+      const char *typeName = nullptr;
       if (typeSlot.Type() == SlotString) {
         TypeError ex("isinstance() second argument must be a type descriptor", GetCurrentFileName(), GetCurrentLineno(),
                      GetCurrentColStart(), GetCurrentColLen());
         throw ex;
       } else if (typeSlot.Type() == SlotTypeType) {
-        typeName = std::string(typeSlot.GetString()->c_str());
+        // The descriptor wraps the interned type-name object; c_str() reads
+        // it without building a temporary std::string.
+        typeName = typeSlot.GetString() != nullptr ? typeSlot.GetString()->c_str() : nullptr;
       } else if (typeSlot.Type() == SlotClass) {
-        // Class-object argument (isinstance(d, Dog)): use the class's name.
+        // Class-object argument (isinstance(d, Dog)): the class object and
+        // the instance both carry class code indexes, so exact and inherited
+        // matches resolve by index without building type-name strings. The
+        // name-based resolution below stays as the fallback for values that
+        // have no class code entry of their own.
         size_t typeCodeIdx =
           typeSlot.GetCallable() != nullptr ? static_cast<size_t>(typeSlot.GetCallable()->codeIndex) : 0;
         if (typeCodeIdx > 0 && typeCodeIdx < codes_.size() && codes_[typeCodeIdx].type == CodeClass) {
-          typeName = codes_[typeCodeIdx].name;
+          if (obj.Type() == SlotObject) {
+            Object *o = obj.GetObject();
+            if (o->classCodeIndex == typeCodeIdx) {
+              match = true;
+            } else if (o->className == codes_[typeCodeIdx].name) {
+              // Same-name records without their own class code entry (the
+              // native container/weak shapes carry a literal class name).
+              match = true;
+            } else if (o->classCodeIndex > 0 && o->classCodeIndex < codes_.size() &&
+                       codes_[o->classCodeIndex].type == CodeClass) {
+              // Subclass walk: a class instance passes isinstance of any
+              // ancestor (SPEC builtin table: "t or one of its subclasses").
+              // Walk resolved code indexes; the chain resolver is cross-module
+              // aware (base bindings live in the defining module's namespace
+              // attrs).
+              std::vector<size_t> toSearch{o->classCodeIndex};
+              std::set<size_t> visited;
+              while (!match && !toSearch.empty()) {
+                size_t cur = toSearch.back();
+                toSearch.pop_back();
+                if (!visited.insert(cur).second) {
+                  continue;
+                }
+                if (cur == typeCodeIdx) {
+                  match = true;
+                  break;
+                }
+                for (const auto &baseName : codes_[cur].baseClassNames) {
+                  size_t baseIdx = FindBaseClassCodeIndex(cur, baseName);
+                  if (baseIdx != SIZE_MAX) {
+                    toSearch.push_back(baseIdx);
+                  }
+                }
+              }
+            }
+          } else {
+            typeName = codes_[typeCodeIdx].name.c_str();
+          }
         }
       } else if (typeSlot.Type() == SlotIntrinsic) {
         // Map intrinsic type enum to type name string
@@ -3887,8 +3931,8 @@ Slot VM::IntrAttr(size_t argsSize, size_t posCount, size_t kwPairCount, const Sl
             break;
         }
       }
-      if (!typeName.empty()) {
-        match = (strcmp(objType, typeName.c_str()) == 0);
+      if (typeName != nullptr) {
+        match = (strcmp(objType, typeName) == 0);
         if (!match && obj.Type() == SlotObject) {
           Object *o = obj.GetObject();
           match = (o->className == typeName);
@@ -3906,7 +3950,7 @@ Slot VM::IntrAttr(size_t argsSize, size_t posCount, size_t kwPairCount, const Sl
               if (!visited.insert(cur).second) {
                 continue;
               }
-              if (cur != o->classCodeIndex && codes_[cur].name == typeName) {
+              if (codes_[cur].name == typeName) {
                 match = true;
                 break;
               }

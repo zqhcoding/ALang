@@ -324,6 +324,13 @@ struct Code {
   // The same lazy per-class cache for the __equals method (see
   // VM::ObjectEquals): -1 unresolved, -2 no method, otherwise the code index.
   PublishedIndex equalsMethodIndex_;
+  // Lazily interned type-name object for this class, published by the VM on
+  // the first type()/isinstance() use (runtime-only, not serialized - same
+  // discipline as the Published caches above). The name text is immutable
+  // after compilation and the VM string pool canonicalizes by content, so
+  // every concurrent publisher stores an equal pointer and the first
+  // publication wins.
+  PublishedPtr typeNameObject_;
   vm::StableVector<std::string> stringPool;  // Stable string storage for Constant::value.str
   std::vector<std::string> freeVarNames;     // Free variables captured from enclosing scopes
   // Directly nested named function definitions of this code (name -> the

@@ -812,6 +812,80 @@ buffer-address test that could never fire.
 | type_annot/annot_check | 3 | 157 | 52.33x |
 | type_annot/parametric_type | 3 | 1087 | 362.33x |
 
+### Machine 3: Apple M4 (macOS)
+
+**Environment:** Apple M4, 24Gi RAM, macOS (arm64), clang (Command Line Tools)
+**Date:** 2026-12-31 (type identity) | **Binary:** output/bin/al
+**Context:** recorded after type identity went lock-free and allocation-free: the interned name
+object of a user class is published on its Code entry (one acquire load per type() call, no
+lazyCacheMutex_ round trip, no temporary std::string, no hash probe), and isinstance() resolves
+exact-class matches by comparing code indexes instead of building and comparing type-name strings.
+Single-thread micro deltas sit at or under the day's noise band (isinstance(obj, Class) 192 -> 187 ms
+over 1M calls, type(obj).name == literal 237 -> 205 ms, single runs), so the change is justified by
+the removed lock and allocation on a hot path that every M:N worker crosses, not by single-thread
+medians. The decisive dispatch insight for the framework layer: a polymorphic method call costs
+~22 ns (oop/method_dispatch) while a type-name check costs ~200 ns (this row plus the compare), so
+framework dispatch should migrate to methods or tables, not deeper string checks.
+builtin/type_object is a new bench pair (type(obj).name == "Cell" over 1M iterations, 7 languages).
+
+| Benchmark | C(ms) | AL(ms) | AL/C |
+|-----------|-------|--------|------|
+| arithmetic/heavy | 3 | 6 | 2.00x |
+| arithmetic/loop | 3 | 7 | 2.33x |
+| builtin/conv_int_str | 36 | 301 | 8.36x |
+| builtin/len_attr | 3 | 106 | 35.33x |
+| builtin/range_iter | 3 | 9 | 3.00x |
+| builtin/type_call | 3 | 385 | 128.33x |
+| builtin/type_object | 3 | 191 | 63.66x |
+| datastruct/dict_get_set | 110 | 423 | 3.84x |
+| datastruct/list_append_pop | 5 | 1645 | 329.00x |
+| datastruct/list_index | 3 | 69 | 23.00x |
+| datastruct/set_member | 4 | 790 | 197.50x |
+| exception/throw_propagate | 3 | 94 | 31.33x |
+| exception/try_catch_hot | 3 | 164 | 54.66x |
+| format/fstr_interpolate | 11 | 190 | 17.27x |
+| func/closure_capture | 4 | 327 | 81.75x |
+| func/default_args | 3 | 147 | 49.00x |
+| func/kw_args | 3 | 142 | 47.33x |
+| func/recursive_local | 6 | 1042 | 173.66x |
+| gc/gc_pause | 3 | 138 | 46.00x |
+| gc/gc_throughput | 3 | 382 | 127.33x |
+| loop/for_array_sum | 3 | 164 | 54.66x |
+| loop/for_range_n | 3 | 6 | 2.00x |
+| loop/while_simple | 3 | 9 | 3.00x |
+| micro/binop_float | 4 | 8 | 2.00x |
+| micro/binop_int | 3 | 9 | 3.00x |
+| micro/cmp_jump | 3 | 44 | 14.66x |
+| micro/len_call | 3 | 95 | 31.66x |
+| micro/local_load_store | 3 | 9 | 3.00x |
+| micro/str_equal | 3 | 37 | 12.33x |
+| micro/str_subscript | 3 | 14 | 4.66x |
+| micro/str_truth | 3 | 44 | 14.66x |
+| module/import_cache_hit | 3 | 347 | 115.66x |
+| oop/class_instantiate | 3 | 373 | 124.33x |
+| oop/inherit_call | 3 | 8 | 2.66x |
+| oop/method_dispatch | 3 | 20 | 6.66x |
+| oop/mro_call | 3 | 9 | 3.00x |
+| recursion/deep | 3 | 94 | 31.33x |
+| recursion/fibonacci | 4 | 7 | 1.75x |
+| recursion/mutual | 3 | 34 | 11.33x |
+| slice/multi_assign | 3 | 705 | 235.00x |
+| slice/slice_copy | 3 | 607 | 202.33x |
+| slice/slice_step | 15 | 327 | 21.80x |
+| string/char_at | 4 | 230 | 57.50x |
+| string/concat | 3 | 6 | 2.00x |
+| string/find | 3 | 6 | 2.00x |
+| string/repeat | 3 | 5 | 1.66x |
+| string/replace | 3 | 6 | 2.00x |
+| string/reverse | 3 | 5 | 1.66x |
+| string/slice | 3 | 5 | 1.66x |
+| string/split | 3 | 9 | 3.00x |
+| string/starts_ends | 3 | 184 | 61.33x |
+| string/trim_count | 18 | 426 | 23.66x |
+| string/upper | 3 | 6 | 2.00x |
+| type_annot/annot_check | 3 | 160 | 53.33x |
+| type_annot/parametric_type | 3 | 1071 | 357.00x |
+
 ## Test Baseline
 
 **Date:** 2026-12-31 | **Binary:** output/bin/al (macOS arm64 clang Release and ASan
