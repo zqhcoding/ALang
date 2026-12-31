@@ -86,8 +86,16 @@ function Main() {
     # packed app reports the pick-up on stderr for the host to confirm.
     fixture = path.dirName(sys.argv[0]) + "/pack_entry_governed_parent.al"
 
+    # A governed run withholds HOME from its children, so the packed app
+    # started by the fixture cannot locate the platform cache directory and
+    # would extract its payload under the working directory. The branch
+    # grants the cache root variable instead and points it at a scratch
+    # directory, which is removed with the rest.
+    sfxRoot = os.mkTmpDir()
+    os.setEnv("AL_SFX_CACHE_DIR", sfxRoot)
     targetC = scratch + "/target_c.txt"
-    outC = AssertReport(RunWithEnv("", "", "\"" + bin + "\" --permission --allow-run \"" + fixture + "\" \"" + artifact + "\" \"" + targetC + "\""))
+    outC = AssertReport(RunWithEnv("", "", "\"" + bin + "\" --permission --allow-run --allow-env=AL_SFX_CACHE_DIR \"" + fixture + "\" \"" + artifact + "\" \"" + targetC + "\""))
+    os.unsetEnv("AL_SFX_CACHE_DIR")
     assert(outC.find("WRITE-DENIED") >= 0, "packed app must apply the inherited policy baseline: " + outC)
     assert(outC.find("Picked up AL_INHERITED_OPTIONS=") >= 0, "packed app must report the inherited policy on stderr: " + outC)
 
@@ -105,6 +113,7 @@ function Main() {
 
     rc = os.system("\"" + artifact + "\" --uninstall > /dev/null 2>&1")
     assert(rc == 0, "the packed uninstall action must stay idempotent")
+    fs.removeTree(sfxRoot)
     fs.removeTree(scratch)
     print("PASS pack entry policy")
 }
