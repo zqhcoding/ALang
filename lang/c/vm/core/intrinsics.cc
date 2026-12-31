@@ -1009,7 +1009,7 @@ Slot VM::IntrConv(size_t argsSize, size_t posCount, size_t kwPairCount, const Sl
         // The string result depends on the container's whole content: a
         // tracked top-level container fires per-element read events here.
         // (Nested rendering goes through a non-member formatter, so only the
-        // top level notifies - SPEC 12.4 documents the difference to repr,
+        // top level notifies - the container observation rules document the difference to repr,
         // which notifies every tracked container it renders.)
         if (arg.Type() == SlotObject) {
           NotifyContainerContentRead(static_cast<Object *>(arg.GetPtr()));
@@ -1106,7 +1106,7 @@ Slot VM::IntrConv(size_t argsSize, size_t posCount, size_t kwPairCount, const Sl
         // Not an iterator-expansion path: build the list from the args.
         // A single container argument becomes the result's element 0: the
         // wrapper read touches the container (identity), so a tracked
-        // container fires one read event keyed 0 (SPEC 12.4).
+        // container fires one read event keyed 0 (the container observation rules).
         if (argsSize == 1) {
           const auto &wrapArg = CurrentStack()[CurrentStack().Size() - 1];
           if (wrapArg.Type() == SlotObject) {

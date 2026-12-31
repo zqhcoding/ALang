@@ -436,9 +436,9 @@ void SysMon::Start(uint64_t timeoutMs, VM *vm) {
   // concurrent os.setEnv from a mutator (the TSan setenv/getenv pair the
   // upvalue-trigger guard surfaced). One call each here pins the statics
   // before a second thread can reach them.
-  (void)WatchdogEnabled();
-  (void)WatchdogFull();
-  (void)WatchdogTimeoutSec();
+  [[maybe_unused]] const bool watchdogEnabledWarm = WatchdogEnabled();
+  [[maybe_unused]] const bool watchdogFullWarm = WatchdogFull();
+  [[maybe_unused]] const uint64_t watchdogTimeoutWarm = WatchdogTimeoutSec();
 
   running_.store(true, std::memory_order_relaxed);
   active_.store(true, std::memory_order_relaxed);

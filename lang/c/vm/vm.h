@@ -1661,7 +1661,7 @@ class VM {
   void NotifyContainerRead(Object *container, const Slot &key);
   // One read event for a length/size dependency, keyed "#len": len(c) and
   // c.len depend on the container's size without reading any element, and a
-  // dependent must still observe that dependency (SPEC 12.4).
+  // dependent must still observe that dependency (the container observation rules).
   void NotifyContainerLen(Object *container);
   // Per-element read events for every element the container currently holds
   // (list indexes, dict keys, set members). Callers that consume the whole

@@ -207,8 +207,8 @@ void VM::NotifyContainerElementRead(Object *container, const Slot &key, const Sl
 }
 
 void VM::NotifyContainerLen(Object *container) {
-  // A length read depends on the container as a whole: the "#len" key
-  // (SPEC 12.4) lets a dependency tracker express "depends on the size".
+  // A length read depends on the container as a whole: the "#len" key (the
+  // container observation rules) lets a dependency tracker express "depends on the size".
   NotifyContainerRead(container, Slot::String(InternString("#len")));
 }
 

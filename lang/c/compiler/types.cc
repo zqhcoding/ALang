@@ -651,8 +651,8 @@ InferredType Compiler::InferTypeFromExpr(ExprConstPtr expr) {
           }
           break;
         case OpId_Div:
-          // Division is always true division in ALang (int / int -> float,
-          // SPEC 4.1.4) - the result is a float for any numeric operand pair.
+          // Division is always true division in ALang: int / int -> float, and
+          // the result is a float for any numeric operand pair.
           if (lNum && rNum) {
             result.kind = InferredType::Float;
           }

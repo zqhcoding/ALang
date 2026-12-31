@@ -61,7 +61,7 @@ constexpr int kItemKindKeyword = 14;
 constexpr int kItemKindConstant = 21;
 
 // Default-context cap: the scope table plus keywords stays well under
-// the response-size budget of the app-kernel pipe (issue 262).
+// the response-size budget of the app-kernel pipe.
 constexpr size_t kCompletionCap = 120;
 
 // One completion candidate before JSON assembly.
