@@ -2128,7 +2128,8 @@ void TraceCompilerArm64::EmitAttrRedoStubs() {
       emitter_.EmitBcond(Arm64Emitter::COND_EQ, 0);
       emitter_.EmitMovRegImm64(Arm64Emitter::X17, lang::vm::Slot::kTagObject);
       emitter_.EmitOrrRegReg(Arm64Emitter::X0, Arm64Emitter::X0, Arm64Emitter::X17);
-      emitter_.PatchBcondOffset(nullPatch, static_cast<int32_t>(codeBuf_.size()));
+      // The patch helpers take a byte offset for the target.
+      emitter_.PatchBcondOffset(nullPatch, static_cast<int32_t>(emitter_.CurrentOffset()));
     } else {
       emitter_.EmitMovRegImm64(Arm64Emitter::X0, 0);
     }
