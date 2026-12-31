@@ -147,10 +147,13 @@ inline bool FilterInheritedEnv(std::vector<std::string> &envStrings,
 // the run's env.read rules say about them. Windows resolves its system
 // directories and loads Winsock through SystemRoot; an interpreter started
 // without it cannot bring up its event loop, and every blocking native
-// call then stalls.
+// call then stalls. The Windows shell components derive the location of
+// ProgramData from SystemDrive; a process started without it resolves that
+// location to the literal text "%SystemDrive%\ProgramData" and writes a
+// directory of that name under its working directory.
 inline bool IsPlatformRequiredEnv(const std::string &name) {
 #ifdef _WIN32
-  return _stricmp(name.c_str(), "SystemRoot") == 0;
+  return _stricmp(name.c_str(), "SystemRoot") == 0 || _stricmp(name.c_str(), "SystemDrive") == 0;
 #else
   (void)name;
   return false;
@@ -162,17 +165,28 @@ inline bool IsPlatformRequiredEnv(const std::string &name) {
 // inherited set did not carry them (a clean environment, or a governed run
 // whose rules withhold them).
 inline void KeepPlatformRequiredEnv(std::vector<std::wstring> &envEntries) {
-  const char *systemRoot = std::getenv("SystemRoot");
-  if (systemRoot == nullptr || systemRoot[0] == '\0') {
-    return;
-  }
-  for (const std::wstring &entry : envEntries) {
-    if (entry.size() >= 11 && _wcsnicmp(entry.c_str(), L"SystemRoot=", 10) == 0) {
-      return;
+  for (const char *name : {"SystemRoot", "SystemDrive"}) {
+    const char *value = std::getenv(name);
+    if (value == nullptr || value[0] == '\0') {
+      continue;
+    }
+    const std::string narrowName(name);
+    const std::string narrowValue(value);
+    std::wstring prefix(narrowName.begin(), narrowName.end());
+    prefix += L'=';
+    bool present = false;
+    for (const std::wstring &entry : envEntries) {
+      if (entry.size() > prefix.size() && _wcsnicmp(entry.c_str(), prefix.c_str(), prefix.size()) == 0) {
+        present = true;
+        break;
+      }
+    }
+    if (!present) {
+      std::wstring entry = prefix;
+      entry.insert(entry.end(), narrowValue.begin(), narrowValue.end());
+      envEntries.push_back(entry);
     }
   }
-  const std::string narrow(systemRoot);
-  envEntries.push_back(L"SystemRoot=" + std::wstring(narrow.begin(), narrow.end()));
 }
 #endif
 
