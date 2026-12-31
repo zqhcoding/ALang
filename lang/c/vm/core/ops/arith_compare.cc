@@ -552,10 +552,33 @@ COMPARE_OP(>)                            // NOLINT(whitespace/operators)
     }
   }
   if (lhs.IsString() && rhs.IsString()) {
+    GcString *ls = lhs.GetString();
+    GcString *rs = rhs.GetString();
+    // Same immutable string object: one pointer test answers equality and
+    // ordering with no byte scan. This covers interned-vs-interned compares
+    // of equal literals and any aliased runtime string.
+    if (ls == rs) {
+      switch (compareOp) {
+        case OpId_Equal:
+          return true;
+        case OpId_NotEqual:
+          return false;
+        case OpId_GreaterThan:
+          return false;
+        case OpId_LessThan:
+          return false;
+        case OpId_GreaterEqual:
+          return true;
+        case OpId_LessEqual:
+          return true;
+        default:
+          return false;
+      }
+    }
     // NUL-safe: compare the full byte ranges. string_view over
     // c_str() truncated at the first NUL, making chr(0) == "" true.
-    std::string_view l(lhs.GetString()->data.data(), lhs.GetString()->data.size());
-    std::string_view r(rhs.GetString()->data.data(), rhs.GetString()->data.size());
+    std::string_view l(ls->data.data(), ls->data.size());
+    std::string_view r(rs->data.data(), rs->data.size());
     switch (compareOp) {
       case OpId_Equal:
         return l == r;

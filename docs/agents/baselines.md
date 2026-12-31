@@ -741,6 +741,77 @@ string/upper                   | 3          | 6          | 2.00x
 type_annot/annot_check         | 3          | 124        | 41.33x    
 type_annot/parametric_type     | 3          | 974        | 324.66x
 
+### Machine 3: Apple M4 (macOS)
+
+**Environment:** Apple M4, 24Gi RAM, macOS (arm64), clang (Command Line Tools)
+**Date:** 2026-12-31 | **Binary:** output/bin/al
+**Context:** recorded after the string-compare pointer fast path was unified across the cold
+fused local-vs-const handler, CompareSlots and the dict/set key equality (the coroutine hot-loop
+copies already answered equality by identity, so loop benches move nothing: micro/str_equal
+38 -> 39 ms over 1M 64-char compares, micro/cmp_jump 44 -> 43 ms, all within noise). micro/str_equal
+is a new bench pair (local string vs constant tag, 7 languages). Absolute rows read higher than the
+12-15 table (same machine, day-variance noted there); the same-day A/B against the stashed
+pre-change build is the reference for this change, and it shows no interpreter-side regression.
+The recorded constant-object pointer the fused handler now reads also removes a dead
+buffer-address test that could never fire.
+
+| Benchmark | C(ms) | AL(ms) | AL/C |
+|-----------|-------|--------|------|
+| arithmetic/heavy | 4 | 6 | 1.50x |
+| arithmetic/loop | 3 | 8 | 2.66x |
+| builtin/conv_int_str | 36 | 309 | 8.58x |
+| builtin/len_attr | 3 | 105 | 35.00x |
+| builtin/range_iter | 3 | 9 | 3.00x |
+| builtin/type_call | 3 | 382 | 127.33x |
+| datastruct/dict_get_set | 110 | 438 | 3.98x |
+| datastruct/list_append_pop | 5 | 1578 | 315.60x |
+| datastruct/list_index | 4 | 71 | 17.75x |
+| datastruct/set_member | 5 | 783 | 156.60x |
+| exception/throw_propagate | 3 | 93 | 31.00x |
+| exception/try_catch_hot | 3 | 157 | 52.33x |
+| format/fstr_interpolate | 11 | 192 | 17.45x |
+| func/closure_capture | 3 | 334 | 111.33x |
+| func/default_args | 3 | 145 | 48.33x |
+| func/kw_args | 3 | 137 | 45.66x |
+| func/recursive_local | 6 | 1050 | 175.00x |
+| gc/gc_pause | 3 | 141 | 47.00x |
+| gc/gc_throughput | 3 | 384 | 128.00x |
+| loop/for_array_sum | 3 | 164 | 54.66x |
+| loop/for_range_n | 4 | 6 | 1.50x |
+| loop/while_simple | 3 | 9 | 3.00x |
+| micro/binop_float | 4 | 8 | 2.00x |
+| micro/binop_int | 4 | 10 | 2.50x |
+| micro/cmp_jump | 4 | 43 | 10.75x |
+| micro/len_call | 3 | 98 | 32.66x |
+| micro/local_load_store | 3 | 9 | 3.00x |
+| micro/str_equal | 3 | 39 | 13.00x |
+| micro/str_subscript | 3 | 14 | 4.66x |
+| micro/str_truth | 3 | 45 | 15.00x |
+| module/import_cache_hit | 3 | 344 | 114.66x |
+| oop/class_instantiate | 3 | 387 | 129.00x |
+| oop/inherit_call | 3 | 8 | 2.66x |
+| oop/method_dispatch | 3 | 22 | 7.33x |
+| oop/mro_call | 3 | 9 | 3.00x |
+| recursion/deep | 3 | 94 | 31.33x |
+| recursion/fibonacci | 5 | 7 | 1.40x |
+| recursion/mutual | 3 | 34 | 11.33x |
+| slice/multi_assign | 3 | 702 | 234.00x |
+| slice/slice_copy | 3 | 606 | 202.00x |
+| slice/slice_step | 14 | 330 | 23.57x |
+| string/char_at | 3 | 231 | 77.00x |
+| string/concat | 3 | 6 | 2.00x |
+| string/find | 3 | 6 | 2.00x |
+| string/repeat | 3 | 5 | 1.66x |
+| string/replace | 3 | 6 | 2.00x |
+| string/reverse | 3 | 6 | 2.00x |
+| string/slice | 3 | 5 | 1.66x |
+| string/split | 3 | 10 | 3.33x |
+| string/starts_ends | 3 | 184 | 61.33x |
+| string/trim_count | 18 | 426 | 23.66x |
+| string/upper | 3 | 6 | 2.00x |
+| type_annot/annot_check | 3 | 157 | 52.33x |
+| type_annot/parametric_type | 3 | 1087 | 362.33x |
+
 ## Test Baseline
 
 **Date:** 2026-12-31 | **Binary:** output/bin/al (macOS arm64 clang Release and ASan

@@ -744,27 +744,32 @@ void VM::InstCompareLocalConstJumpFalse(ssize_t offset) {
     }
   } else if (lhs.IsString() && cons.type == ConstType_str) {
     GcString *lhsStr = lhs.GetString();
-    const char *rhsCStr = cons.value.str;
-    // Constant length: strLen when recorded, strlen otherwise (identifier
-    // constants cannot carry NUL, so the fallback is exact).
-    const size_t rhsCLen = cons.strLen != 0 ? cons.strLen : (rhsCStr != nullptr ? std::strlen(rhsCStr) : 0);
+    // The import path interns every string constant and records the pooled
+    // object per constant index, so a pointer test against that object
+    // answers equality without a byte scan (same object always has equal
+    // content).
+    const void *rhsGcPtr = (static_cast<size_t>(constIndex) < codes_[E().frame_->code].constInternedGcStrings.size())
+                             ? codes_[E().frame_->code].constInternedGcStrings[constIndex]
+                             : nullptr;
     int cmp_res;
-    if (lhsStr == nullptr && rhsCStr == nullptr) {
+    if (lhsStr == nullptr && rhsGcPtr == nullptr) {
       cmp_res = 0;
-    } else if (lhsStr == nullptr || rhsCStr == nullptr) {
+    } else if (lhsStr == nullptr || rhsGcPtr == nullptr) {
       cmp_res = (lhsStr == nullptr) ? -1 : 1;
-    } else if (lhsStr->data.data() == rhsCStr) {
+    } else if (lhsStr == rhsGcPtr) {
       cmp_res = 0;
     } else {
+      const GcString *rhsStr = static_cast<const GcString *>(rhsGcPtr);
       // Full lexicographic ordering (the base Slot string compare's
       // std::string::compare semantics): compare the common prefix, break
       // ties by length. A length-first rule gave "b" < "aa" true in this
       // fused form and false in the expression form.
       const size_t lhsLen = lhsStr->data.size();
-      const size_t commonLen = (lhsLen < rhsCLen) ? lhsLen : rhsCLen;
-      cmp_res = (commonLen != 0) ? memcmp(lhsStr->data.data(), rhsCStr, commonLen) : 0;
-      if (cmp_res == 0 && lhsLen != rhsCLen) {
-        cmp_res = (lhsLen < rhsCLen) ? -1 : 1;
+      const size_t rhsLen = rhsStr->data.size();
+      const size_t commonLen = (lhsLen < rhsLen) ? lhsLen : rhsLen;
+      cmp_res = (commonLen != 0) ? memcmp(lhsStr->data.data(), rhsStr->data.data(), commonLen) : 0;
+      if (cmp_res == 0 && lhsLen != rhsLen) {
+        cmp_res = (lhsLen < rhsLen) ? -1 : 1;
       }
     }
     switch (compareOp) {

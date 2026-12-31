@@ -979,6 +979,11 @@ struct SlotEqual {
       if (a == nullptr || b == nullptr) {
         return false;
       }
+      // Same immutable object across the owned/interned slot encodings:
+      // one pointer test instead of a content compare.
+      if (a == b) {
+        return true;
+      }
       return a->data == b->data;
     }
     if (lhs.Type() == SlotBytes) {
