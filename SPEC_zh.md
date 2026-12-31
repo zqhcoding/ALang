@@ -53,8 +53,8 @@ ALang 是一门字节码解释型语言：源代码先被编译为字节码，�
 | 第一部分 · 语言核心 | 1 注释 · 2 字面量 · 3 变量与类型 · 4 运算符与表达式 · 5 控制流 · 6 函数 · 7 类 · 8 异常与错误处理 |
 | 第二部分 · 程序组织 | 9 列表 · 10 字符串 · 11 字典 · 12 集合 · 13 模块与包 · 14 协程与并发 |
 | 第三部分 · 标准库 | 15 内置函数 · 16 标准库模块 |
-| 第四部分 · 工具与运行时 | 17 内存与泄漏治理 · 18 CLI 与运行方式 · 19 环境变量 · 20 实现架构 · 21 原生模块开发 · 25 语言服务（als） |
-| 第五部分 · 参考与附录 | 22 语法速查 · 23 命名约定 · 24 附录：完整示例 · 26 版本信息 |
+| 第四部分 · 工具与运行时 | 17 内存与泄漏治理 · 18 CLI 与运行方式 · 19 环境变量 · 20 执行管控 · 21 语言底层设计与运行时架构 · 22 原生模块开发 · 26 语言服务（als） |
+| 第五部分 · 参考与附录 | 23 语法速查 · 24 命名约定 · 25 附录：完整示例程序 · 27 版本信息 · 28 判别值与分派惯用法 |
 
 ---
 
@@ -18241,3 +18241,135 @@ als 的一致性测试位于 `tests/lsp/`（用 ALang 脚本通过真实 stdio �
 
 ---
 
+
+## 28. 判别值与分派惯用法
+
+本章定义判别值（状态、动作、协议标签这类有限词汇）与分派逻辑的推荐写法。这些惯用法是
+现有语法的组合，不引入新语义；动机是两个实测事实：裸字符串判别式的拼写错误会静默通过，
+且词表只存在于各比较点的重复字面量里；同时类型名判别的成本比方法分派高约一个数量级
+（一次内建 `type()` 调用约 190 ns，一次方法调用约 22 ns，见 §21.6）。
+
+### 28.1 判别值用模块级 const 词汇表
+
+有限词表（状态机状态、事件动作、协议 kind）定义为模块级 `const` 命名常量，比较点引用
+常量名而不写字面量：
+
+```
+# lexer states (closed vocabulary)
+const ST_GROUND = 0
+const ST_ESC = 1
+const ST_CSI = 2
+
+# mouse event kinds (string-valued: the value crosses a wire boundary)
+const MK_DOWN = "down"
+const MK_MOVE = "move"
+```
+
+规则：
+
+- 常量必须声明在模块级。`class` 体内的 `const` 会被忽略（§3.5），模块普通变量可被外部
+  改写（§13.1.9），只有 `const` 提供只读保证。
+- 命名用 UPPER_SNAKE_CASE（§24）。
+- 取值分层：值需要跨线格式（JSON、协议解析）的词表保持字符串值，并在解析边界处把外部
+  字符串转换为词表常量、只转换一次；纯内部的 hot path 词表用 int 值（int 比较走解释器
+  与 JIT 的最快路径，见 §21.6.4）。
+- 比较点一律引用常量名。字面量只允许出现在两个位置：常量定义处，以及线格式解析边界。
+
+### 28.2 长分派链用 dict 表驱动
+
+同一个变量上的比较链超过 4 个分支时，改写为 dict 查表。函数是一等值（函数可赋给变量、
+存入容器、作为参数传递；闭包见 §6.5，`function` 是合法的注解类型名，见 §3.3.5），可以直接
+作为表项：
+
+```
+# module-level table, built once
+_HANDLERS = {
+    "open": HandleOpen,
+    "save": HandleSave,
+    "close": HandleClose,
+}
+
+function Dispatch(action) {
+    fn = _HANDLERS.get(action)
+    if fn != void {
+        return fn()
+    }
+    throw ValueError(%"unknown action: {action}")
+}
+```
+
+dict 查询一次哈希定位（§11），代价不随分支数增长；比较链是逐分支比较，代价线性增长。
+表驱动同时把"全部合法动作"收敛为一张可枚举的表。
+
+### 28.3 类型判别用 isinstance 或多态
+
+`type(x).name == "ClassName"` 形态有两个问题：子类实例不匹配（名字精确比较，不走继承
+链）；每次 `type()` 调用付出约 190 ns 的内建分派成本。替代写法按优先级：
+
+1. **多态**：分派逻辑写成基类方法，子类各自实现。一次方法调用约 22 ns，且新增子类
+   不需要修改分派方（§7）。
+2. **isinstance**：需要按类型分支但无法改造成方法时使用。它按继承链（MRO）匹配子类
+   （§15 内置函数表）。
+3. `type(x).name` 只用于日志与诊断输出，不做逻辑判别。
+
+```
+# polymorphic form (preferred)
+class Shape {
+    function Draw(canvas) {
+        throw NotImplementedError("Shape.Draw")
+    }
+}
+class Circle(Shape) {
+    function Draw(canvas) {
+        canvas.DrawCircle(...)
+    }
+}
+for s in shapes {
+    s.Draw(canvas)          # one virtual call per shape
+}
+
+# isinstance form (when methods do not fit)
+if isinstance(ev, MouseEvent) {
+    ...
+} elif isinstance(ev, KeyEvent) {
+    ...
+}
+```
+
+### 28.4 错误传播抛异常，不返回状态字符串
+
+`return "ok"` / `return "error: too large"` 形态的问题：调用方必须在每个调用点比较字符串；
+错误消息与状态判定耦合；拼错的状态串静默通过。替代写法：
+
+- 二元结果返回 bool；
+- 失败抛异常（§8），错误消息随异常对象传播；
+- 多态状态（如 loading/ok/empty）用 int 常量（§28.1）。
+
+```
+# before
+function Load(path) {
+    ...
+    return "ok"              # caller: if r == "ok" { ... }
+}
+
+# after
+function Load(path) {
+    ...
+    return data              # failure throws
+}
+# caller wraps with try/catch where failure is expected
+```
+
+原生模块 API 已按此惯例执行（§16.1：失败抛对应异常子类，不返回 `void`/`""`/`-1` 之类
+哨兵值）；本章把它推广到 ALang 层。
+
+### 28.5 性能语义注记
+
+- 字面量在编译期驻留：同一字面量文本在运行期是同一对象，比较路径对相同对象走指针
+  捷径（§21.5）。运行期构造的字符串（f-string 插值、`str()`、`readLine`）不驻留。
+- dict/set 的字符串键查询每次重算哈希（§11）。大词表的高频查询可考虑 int 键或预建
+  索引结构。
+- 开放词表（canonical key names 这类可扩展集合）不适用本章：保持字符串字面量，并在
+  词表定义处注明开放性。
+
+---

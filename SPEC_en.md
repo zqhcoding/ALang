@@ -52,8 +52,8 @@ Private member convention: an identifier that starts with `_` is a private membe
 | Part 1 · Language Core | 1 Comments · 2 Literals · 3 Variables and Types · 4 Operators and Expressions · 5 Control Flow · 6 Functions · 7 Classes · 8 Exceptions and Errors |
 | Part 2 · Program Organization | 9 Lists · 10 Strings · 11 Dicts · 12 Sets · 13 Modules and Packages · 14 Coroutines and Concurrency |
 | Part 3 · Standard Library | 15 Built-in Functions · 16 Standard Library Modules |
-| Part 4 · Tooling and Runtime | 17 Memory and Leak Governance · 18 CLI and Execution Modes · 19 Environment Variables · 20 Implementation Architecture · 21 Native Module Development · 25 Language Server (als) |
-| Part 5 · Reference and Appendix | 22 Syntax Reference · 23 Naming Conventions · 24 Appendix: Full Examples · 26 Version Information |
+| Part 4 · Tooling and Runtime | 17 Memory and Leak Governance · 18 CLI and Execution Modes · 19 Environment Variables · 20 Execution Governance · 21 Language Internals and Runtime Architecture · 22 Native Module Development · 26 Language Server (als) |
+| Part 5 · Reference and Appendix | 23 Syntax Reference · 24 Naming Conventions · 25 Appendix: Complete Example Programs · 27 Version Information · 28 Discriminant and Dispatch Idioms |
 
 ---
 
@@ -18047,3 +18047,148 @@ reusable frontend layer (`Frontend::Parse`) is covered by
 
 ---
 
+
+## 28. Discriminant and Dispatch Idioms
+
+This chapter defines the recommended forms for discriminants (finite vocabularies such as
+states, actions, and protocol tags) and dispatch logic. The idioms are combinations of existing
+syntax and introduce no new semantics. Two measured facts motivate them: a misspelled bare
+string literal in a discriminant comparison passes silently, and the vocabulary exists only as
+literals repeated at every comparison site; and type-name discrimination costs about an order
+of magnitude more than method dispatch (one builtin `type()` call is ~190 ns, one method call
+~22 ns, see §21.6).
+
+### 28.1 Discriminant vocabularies as module-level const tables
+
+Define a finite vocabulary (state-machine states, event actions, protocol kinds) as module-level
+`const` named constants, and reference the constant at every comparison site instead of writing
+the literal:
+
+```
+# lexer states (closed vocabulary)
+const ST_GROUND = 0
+const ST_ESC = 1
+const ST_CSI = 2
+
+# mouse event kinds (string-valued: the value crosses a wire boundary)
+const MK_DOWN = "down"
+const MK_MOVE = "move"
+```
+
+Rules:
+
+- Constants must be declared at module level. `const` inside a `class` body is ignored (§3.5),
+  a plain module variable can be rewritten from outside (§13.1.9), and only `const` is read-only.
+- Use UPPER_SNAKE_CASE names (§24).
+- Tier the values: vocabularies whose values cross a wire format (JSON, protocol parsing) keep
+  string values, and the boundary converts the external string into the vocabulary constant
+  exactly once; purely internal hot-path vocabularies use int values (int compares ride the
+  fastest interpreter and JIT paths, see §21.6.4).
+- Comparison sites always reference the constant name. Literals are allowed in exactly two
+  places: the constant definition and the wire-format parsing boundary.
+
+### 28.2 Long dispatch chains as dict tables
+
+When a comparison chain over one variable grows past 4 branches, rewrite it as a dict lookup.
+Functions are first-class values (a function can be assigned to a variable, stored in a
+container, and passed as an argument; closures in §6.5, `function` is a legal annotation type
+name in §3.3.5) and can serve as table entries:
+
+```
+# module-level table, built once
+_HANDLERS = {
+    "open": HandleOpen,
+    "save": HandleSave,
+    "close": HandleClose,
+}
+
+function Dispatch(action) {
+    fn = _HANDLERS.get(action)
+    if fn != void {
+        return fn()
+    }
+    throw ValueError(%"unknown action: {action}")
+}
+```
+
+A dict lookup locates the entry with one hash (§11); its cost does not grow with the branch
+count, while a comparison chain pays per branch. The table also collapses "every legal action"
+into one enumerable place.
+
+### 28.3 Type discrimination through isinstance or polymorphism
+
+The `type(x).name == "ClassName"` form has two problems: a subclass instance does not match
+(the comparison is an exact name match, ignoring the inheritance chain), and every `type()`
+call pays about 190 ns of builtin dispatch. Preferred forms, in order:
+
+1. **Polymorphism**: write the dispatch as a base-class method that subclasses override. One
+   method call costs about 22 ns, and adding a subclass requires no change to the dispatcher
+   (§7).
+2. **isinstance**: use it when code must branch on type but a method does not fit. It matches
+   subclasses through the inheritance chain (MRO, see §15 builtin table).
+3. Use `type(x).name` only for logging and diagnostics, never for logic.
+
+```
+# polymorphic form (preferred)
+class Shape {
+    function Draw(canvas) {
+        throw NotImplementedError("Shape.Draw")
+    }
+}
+class Circle(Shape) {
+    function Draw(canvas) {
+        canvas.DrawCircle(...)
+    }
+}
+for s in shapes {
+    s.Draw(canvas)          # one virtual call per shape
+}
+
+# isinstance form (when methods do not fit)
+if isinstance(ev, MouseEvent) {
+    ...
+} elif isinstance(ev, KeyEvent) {
+    ...
+}
+```
+
+### 28.4 Errors are thrown, not returned as status strings
+
+The `return "ok"` / `return "error: too large"` form forces every caller to compare strings,
+couples the status decision to the message text, and lets a misspelled status string pass
+silently. Instead:
+
+- return a bool for binary outcomes;
+- throw on failure (§8) and let the error message travel with the exception object;
+- for multi-valued states (loading/ok/empty), use int constants (§28.1).
+
+```
+# before
+function Load(path) {
+    ...
+    return "ok"              # caller: if r == "ok" { ... }
+}
+
+# after
+function Load(path) {
+    ...
+    return data              # failure throws
+}
+# the caller wraps the call in try/catch where failure is expected
+```
+
+The native module API already follows this convention (§16.1: a failure throws the matching
+exception subclass instead of returning a `void`/`""`/`-1` sentinel); this chapter extends the
+convention to ALang code.
+
+### 28.5 Performance notes
+
+- Literals are interned at compile time: the same literal text is one runtime object, and the
+  compare paths answer equality on the same object with a pointer shortcut (§21.5). Strings
+  built at runtime (f-string interpolation, `str()`, `readLine`) are not interned.
+- A dict/set lookup with string keys recomputes the hash on every query (§11). High-frequency
+  lookups over a large vocabulary may use int keys or a prebuilt index instead.
+- Open vocabularies (extensible sets such as canonical key names) are out of scope for this
+  chapter: keep the string literals and document the openness at the definition site.
+
+---
