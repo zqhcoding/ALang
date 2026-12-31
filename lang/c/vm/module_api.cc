@@ -2240,9 +2240,14 @@ static LangStatus CallImpl(LangModuleApi *api, LangSlot func, const LangSlot *ar
       } catch (const Exception &e) {
         pendingRestore.failed = true;
         StashExceptionAsPending(state, e);
+        // The nested scope closes on this return: release the argument
+        // clones it registered before the scope pops, otherwise their pins
+        // and buffers outlive the call as native-held references.
+        CleanupUnconsumedArgs(nullptr, 0);
         return LANG_EXCEPTION_PENDING;
       }
       if (yielded) {
+        CleanupUnconsumedArgs(nullptr, 0);
         return LANG_OK;
       }
     } else {
@@ -2269,6 +2274,9 @@ static LangStatus CallImpl(LangModuleApi *api, LangSlot func, const LangSlot *ar
         // call.
         pendingRestore.failed = true;
         StashExceptionAsPending(state, e);
+        // Same as the nested-native arm above: the scope pops on this
+        // return, so the argument clones release here.
+        CleanupUnconsumedArgs(nullptr, 0);
         return LANG_EXCEPTION_PENDING;
       }
     }
@@ -2428,7 +2436,7 @@ static LangStatus ApiRetain(LangModuleApi *api, LangSlot slot, LangSlot *out) {
     case LANG_SLOT_CLASS:
     case LANG_SLOT_FUNCTION: {
       auto *ref = static_cast<LangFuncRef *>(slot.value.ptrVal);
-      if (ref == nullptr) {
+      if (ref == nullptr || out == nullptr) {
         return LANG_INVALID_ARG;
       }
       // The persistent handle owns a fresh ref clone (its own callable
@@ -2522,7 +2530,8 @@ static LangStatus ApiRelease(LangModuleApi *api, LangSlot slot) {
         free(handle.value.ptrVal);
         break;
       }
-      case LANG_SLOT_FUNCTION: {
+      case LANG_SLOT_FUNCTION:
+      case LANG_SLOT_CLASS: {
         LangFreeFunctionRef(static_cast<LangFuncRef *>(handle.value.ptrVal));
         break;
       }
@@ -2922,14 +2931,19 @@ static bool ApiPendingError(LangModuleApi *api, LangErrorInfo *out) {
     pendingMsgCopy = state->pendingErrorMsgOwned;
     out->typeName = state->pendingErrorTypeName != nullptr ? pendingTypeNameCopy.c_str() : nullptr;
     out->msg = pendingMsgCopy.c_str();
-    // Present the owned attr storage through borrowed parallel arrays; the
-    // static vectors keep the names alive until the next call entry.
+    // Present the owned attr storage through borrowed parallel arrays. The
+    // name strings are copies held in thread_local storage: the consumed
+    // report's own storage is cleared below, and a pointer into it would
+    // dangle for every name longer than the small-string buffer.
+    static thread_local std::vector<std::string> pendingAttrNameCopies;
     static thread_local std::vector<const char *> pendingAttrNamePtrs;
     static thread_local std::vector<LangSlot> pendingAttrSlots;
+    pendingAttrNameCopies.clear();
     pendingAttrNamePtrs.clear();
     pendingAttrSlots.clear();
     for (const auto &attr : state->pendingErrorAttrs) {
-      pendingAttrNamePtrs.push_back(attr.first.c_str());
+      pendingAttrNameCopies.push_back(attr.first);
+      pendingAttrNamePtrs.push_back(pendingAttrNameCopies.back().c_str());
       const ExceptionAttrValue &v = attr.second;
       LangSlot slot = {};
       if (v.kind == ExceptionAttrValue::INT) {

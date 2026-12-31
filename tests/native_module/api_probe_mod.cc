@@ -268,6 +268,95 @@ static LangSlot ProbeRaiseEx(LangModuleApi *api, void *, const LangSlot *, int) 
   return api->MakeVoid(api);
 }
 
+// raiseLongAttr() -- raises with one extension attribute whose name is
+// longer than a small-string buffer, so its storage is a heap allocation.
+static LangSlot ProbeRaiseLongAttr(LangModuleApi *api, void *, const LangSlot *, int) {
+  static const char *kNames[] = {"aVeryLongExtensionAttributeName"};
+  LangSlot vals[1];
+  vals[0].type = LANG_SLOT_STRING;
+  vals[0].value.strVal = "long-attr-value";
+  RaiseErrEx(api, "ProbeError", "probe-long-attr", kNames, vals, 1);
+  return api->MakeVoid(api);
+}
+
+// pendingAttrName(fn) -- calls fn through Call (fn raises with an extension
+// attribute), consumes the pending report and returns the attribute name as
+// the report presents it. Small allocations churn the heap between the
+// report's consumption and the read, so a name handed out as a pointer into
+// the consumed report's storage comes back corrupted.
+static LangSlot ProbePendingAttrName(LangModuleApi *api, void *, const LangSlot *args, int argc) {
+  if (argc < 1 || args[0].type != LANG_SLOT_FUNCTION) {
+    return api->MakeString(api, "", 0);
+  }
+  LangSlot r = api->MakeVoid(api);
+  api->Call(api, args[0], nullptr, 0, &r);
+  LangErrorInfo info;
+  LANG_STRUCT_INIT(info);
+  if (!api->PendingError(api, &info) || info.attrCount < 1 || info.attrNames == nullptr ||
+      info.attrNames[0] == nullptr) {
+    return api->MakeString(api, "", 0);
+  }
+  void *junk[64];
+  int churned = 0;
+  for (int i = 0; i < 64; ++i) {
+    junk[i] = malloc(40);
+    if (junk[i] != nullptr) {
+      memset(junk[i], 'X', 40);
+      ++churned;
+    }
+  }
+  const char *name = info.attrNames[0];
+  LangSlot out = api->MakeString(api, name, strlen(name));
+  for (int i = 0; i < churned; ++i) {
+    free(junk[i]);
+  }
+  return out;
+}
+
+// callThrowing(cb, obj) -- calls cb with obj through Call; cb throws. Returns
+// the call status when the pending report was consumed, or -1 when it was not.
+static LangSlot ProbeCallThrowing(LangModuleApi *api, void *, const LangSlot *args, int argc) {
+  if (argc < 2 || args[0].type != LANG_SLOT_FUNCTION) {
+    return api->MakeInt(api, -2);
+  }
+  LangSlot fn{};
+  if (api->Retain(api, args[0], &fn) != LANG_OK) {
+    return api->MakeInt(api, -3);
+  }
+  LangSlot r = api->MakeVoid(api);
+  LangStatus st = api->Call(api, fn, &args[1], 1, &r);
+  api->Release(api, fn);
+  LangErrorInfo info;
+  LANG_STRUCT_INIT(info);
+  if (!api->PendingError(api, &info)) {
+    return api->MakeInt(api, -1);
+  }
+  return api->MakeInt(api, static_cast<int64_t>(st));
+}
+
+// retainRelease(slot) -- Retain followed by Release; returns the Release status.
+static LangSlot ProbeRetainRelease(LangModuleApi *api, void *, const LangSlot *args, int argc) {
+  if (argc < 1) {
+    return api->MakeInt(api, -1);
+  }
+  LangSlot handle{};
+  LangStatus st = api->Retain(api, args[0], &handle);
+  if (st != LANG_OK) {
+    return api->MakeInt(api, 100 + static_cast<int64_t>(st));
+  }
+  st = api->Release(api, handle);
+  return api->MakeInt(api, static_cast<int64_t>(st));
+}
+
+// retainNullOut(fn) -- Retain a function value with no out slot; the status
+// must report the misuse instead of dereferencing the missing slot.
+static LangSlot ProbeRetainNullOut(LangModuleApi *api, void *, const LangSlot *args, int argc) {
+  if (argc < 1) {
+    return api->MakeInt(api, -1);
+  }
+  return api->MakeInt(api, static_cast<int64_t>(api->Retain(api, args[0], nullptr)));
+}
+
 static LangSlot ProbeCallCb(LangModuleApi *api, void *data, const LangSlot *args, int argc) {
   if (argc < 1 || args[0].type != LANG_SLOT_FUNCTION) {
     return api->MakeVoid(api);
@@ -1547,6 +1636,11 @@ static const LangFunctionReg kApiProbeModFunctions[] = {
   LANG_FUNC("raisePlain", ProbeRaisePlain, nullptr, 0, nullptr),
   LANG_FUNC("raiseTyped", ProbeRaiseTyped, nullptr, 0, nullptr),
   LANG_FUNC("raiseEx", ProbeRaiseEx, nullptr, 0, nullptr),
+  LANG_FUNC("raiseLongAttr", ProbeRaiseLongAttr, nullptr, 0, nullptr),
+  LANG_FUNC("pendingAttrName", ProbePendingAttrName, nullptr, 1, nullptr),
+  LANG_FUNC("callThrowing", ProbeCallThrowing, nullptr, 2, nullptr),
+  LANG_FUNC("retainRelease", ProbeRetainRelease, nullptr, 1, nullptr),
+  LANG_FUNC("retainNullOut", ProbeRetainNullOut, nullptr, 1, nullptr),
   LANG_FUNC("callCb", ProbeCallCb, nullptr, 1, nullptr),
   LANG_FUNC("cbIntoGcChurn", ProbeCbIntoGcChurn, nullptr, 1, nullptr),
   LANG_FUNC("holdObject", ProbeHoldObject, nullptr, 0, nullptr),
