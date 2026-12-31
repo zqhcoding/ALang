@@ -554,7 +554,7 @@ void GcCollector::ReleaseAll() {
   for (;;) {
     DrainPendingDataReleases();
     DrainDeferredDestroys();
-    if (!HasPendingDataReleases() && deferredFrees_.empty()) {
+    if (!HasPendingDataReleases() && !HasDeferredDestroys()) {
       break;
     }
   }

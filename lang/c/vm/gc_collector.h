@@ -1011,6 +1011,11 @@ class GcCollector {
   // deferred data-child releases (nested structures cascade one level per
   // drain - the ledger report loops on this until the books are closed).
   bool HasPendingDataReleases();
+  // True when the deferred-destroy queue still holds entries. The queue is
+  // guarded by its own mutex (a thread inside a native call may defer a
+  // destroy while the collector drains), so the pipeline exit tests read it
+  // through this accessor.
+  bool HasDeferredDestroys();
   // Mutex-consistent size of the deferred data-child release queue (the
   // barrier-request pressure signal; see HandleGcThreshold's bypass) - true
   // once the volume passes the drain-request cap.

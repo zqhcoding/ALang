@@ -50,6 +50,11 @@ void GcCollector::DeferFree(GcHeader *h) {
   deferredFrees_.push_back(DeferredFreeEntry{h, CandidateGenOf(h)});
 }
 
+bool GcCollector::HasDeferredDestroys() {
+  std::lock_guard<std::mutex> lock(deferMutex_);
+  return !deferredFrees_.empty();
+}
+
 // EndSweep's deferred-destroy drain sets this to the round's swept set: a
 // deferred object's slot values may reference partners the sweep already
 // freed this round (the value took grace/verdict and joined toFree while the
@@ -73,7 +78,7 @@ void GcCollector::DrainPipelinesToFixpoint() {
     // release or a destroy of this pass cascades into new data-child
     // detaches, which land in that batch and would otherwise wait for a
     // drain that never comes.
-    if (!HasPendingDataReleases() && deferredFrees_.empty()) {
+    if (!HasPendingDataReleases() && !HasDeferredDestroys()) {
       break;
     }
   }
