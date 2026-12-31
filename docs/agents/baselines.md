@@ -959,70 +959,6 @@ correct in both modes.
 
 ## Test Baseline
 
-**Date:** 2026-12-31 | **Binary:** output/bin/al (macOS arm64 clang Release and ASan
-builds; Linux x86_64 gcc 12 Release, ASan and TSan builds; Windows x64 MSVC 2022
-Release) | **Heads:** ad60f77b (the development batch for the 2026-12-30 audit
-report) and 02eb0132a (the runtime cache publication fix and its guard on top)
-
-**Windows at ad60f77b.** The full suite passed in all four rounds: main 1808/1808,
-single-worker 1773/1773, forced-parallel 1773/1773, stress 344/344; SPEC 476/476 in
-the three mode rounds; the memory suite passed. The guards of the platform-blocked
-tickets passed inside the suite: the sandbox display guard (ticket 581), the child
-environment guard (ticket 602) and the module API guard (ticket 604).
-
-**macOS at ad60f77b.** Seven rounds green: 1812, 1774, 1773, 345, 95, 95, 95; SPEC
-476/476. The ASan build ran dict, module, coroutine, gc and native_module in the
-default round (387/387) and the GC cycle and full-forensics rounds (92/92 each).
-
-**Linux at ad60f77b.** The six parser fatal-path cases of ticket 494 exit 1 with no
-sanitizer line under the ASan build. The TSan build ran the basic category (37/37 in
-the main and single-worker rounds) and nine targeted guards: eight reported nothing;
-tests/dict/test_dict_observer_gc_barrier.al reported three data races in
-VM::InstDefineFunc, which became ticket 609. A standalone probe with the same shape
-(15 runs under AL_CO_MN=2) reported 57 races over the lazily built caches of a code
-entry.
-
-**Publication fix (ticket 609, 02eb0132a).** macOS: seven rounds green: 1813, 1775,
-1774, 345, 95, 95, 95; SPEC 476/476; the ASan build ran native_module, gc, class,
-coroutine and jit in the default round (497/497) and the two GC mode rounds (92/92
-each). Linux release: seven rounds green: 1812, 1775, 1774, 345, 95, 95, 95; SPEC
-476/476. Linux TSan: the new guard tests/class/test_class_shared_cache_parallel_first_use.al
-exited 66 with three to four reports in each of five runs before the fix, and exited
-0 with no report in five runs after it; the observer barrier guard and the int64
-boundary test under AL_CO_MN=2 report nothing as well. Windows: the guard passed in
-the three rounds that include the class category; the forced-parallel round
-(1773/1774) and the stress round (343/344) each lost one unrelated test:
-tests/coroutine/test_co_intrinsic_direct.al (ticket 610, the guard fed its coroutine
-after spawning it) and tests/codec/test_codec_raw_invalid_family.al (one failure in
-eight standalone runs under the stress environment; a probe with the same shape did
-not reproduce it in 600 runs). The benchmark rows class_instantiate (372 to 385 ms
-against 350 ms in the last table) and inherit_call (8 ms against 7 ms) stay within
-run-to-run noise; the head without the fix measures 369 ms and 8 ms in the same
-session.
-
-**Guard fix (ticket 610, 02eb0132a).** The ninth case of
-tests/coroutine/test_co_intrinsic_direct.al passed 160 consecutive runs under the
-Windows stress environment; before the change two builds failed 5 of 128 and 1 of
-160 runs. macOS passed it in four environments (stress scheduling, AL_CO_MN=2,
-AL_CO_MN=0, default) at ten runs each; Linux passed it in three environments
-(default, AL_CO_MN=2, stress) at ten runs each.
-
-**Final regression at 02eb0132a.** The full suite passed on all three platforms.
-macOS release: main 1813/1813, single-worker 1775/1775, forced-parallel
-1774/1774, stress 345/345, GC cycle 95/95, GC full-forensics 95/95, GC stress
-95/95; SPEC 476/476. Linux release: main 1812/1812, single-worker 1775/1775,
-forced-parallel 1774/1774, stress 345/345, GC cycle 95/95, GC full-forensics
-95/95, GC stress 95/95; SPEC 476/476 in the main and cache-load rounds. Windows
-x64 release (SYSTEM job): main 1809/1809, single-worker 1774/1774, forced-parallel
-1774/1774, stress 344/344; SPEC 476/476 in the three mode rounds; the memory suite
-passed; an earlier attempt was discarded because two suite instances overlapped
-and the recorded failures were overlap artifacts.
-
-**Build note.** An incremental `bash build.sh -i` keeps the sanitizer configuration
-of the build cache: on the Linux host a TSan build for the ticket 609 record was
-followed by an incremental build, and the binary stayed a 90 MB TSan debug build
-(CMAKE_BUILD_TYPE Debug, 39 `__tsan` symbols). A full `bash build.sh` restores the
-release binary; the release rounds of this entry ran on full builds.
 
 **Date:** 2026-12-29 | **Binary:** output/bin/al (macOS arm64 Release; Windows x64 release and ASan)
 **Commits:** the upstream batch the operator landed on 2026-12-29 (managed
@@ -2830,3 +2766,85 @@ where it still carried earlier fixes of the same two flakes that 95ee51768 and
 | macOS arm64 (M4) | Focused (os, safety, pty, cli) 125x3 green; display UT PASS (withheld=0 granted=1, real AppKit window); canary precheck PASS (net:none); full suite green at 5af4d521b (default 1793/1793, SPEC 475/475, single-worker 1755/1755, forced-parallel 1754/1754, stress 345/345, GC-stress 94/94, exit 0); benchmark al-only+c-only completed, all rows match the C reference |
 | Linux x86_64 (Debian 12 cloud VM, kernel 6.1.0-59-cloud, Landlock ABI 2) | Focused (safety, os, pty, cli) 125x3 green with every Landlock runtime assertion executing (net none/loopback/all, display granted/withheld, pty in sandbox, unix control channel, guardian); SPEC 475/475; canary precheck PASS (net:none and net:loopback); full suite: default 1792/1792, SPEC 475/475, GC mem + cache suites PASS, single-worker 1754/1755 and forced-parallel 1753/1754 with the sole failure being the wait-point storm's fixed 12M-iteration churn crossing the 90s per-test budget on that host (both wait-point guards are wall-clock bounded by 95ee51768), stress 345/345, GC-stress/cycle/forensics 94/94 each; benchmark exit 0, all rows match the C reference (gc/gc_pause 618 ms, gc/gc_throughput 1815 ms) |
 | Windows x64 (BuildTools 2022, elevated task session) | Focused (os, safety, pty, cli) 125x3 green; display UT PASS in the interactive session via a temporary elevated scheduled task (withheld=0 granted=1); canary precheck PASS (AppContainer, net:none); the five formerly failing main-round tests (CRT text-mode CRLF on pipe stdout) green in two re-runs after 204f05646; full suite: Overall PASS, main round 1788/1788 including the SPEC suite and the C++ UTs (33 PASS, 5 platform skips, 0 fail — the prior run's 12 heavy-UT link failures were a concurrent-suite race on shared %TEMP% artifacts, fixed by the per-tree temp prefix), GC mem suite PASS, cache suites PASS, single-worker 1754/1754, forced-parallel 1754/1754, stress 344/344 |
+**Date:** 2026-12-31 | **Binary:** output/bin/al (macOS arm64 Release)
+**Commits:** the string-compare compare-path fast path (arith_compare/fused/slot.h), the
+lock-free type-identity paths (Code typeNameObject_ + isinstance code indexes), the static
+typing registration docs (issue_611 + SPEC chapter 28), and the plain-local string-equality
+trace specialization, through the trace-specialization commit.
+
+Fresh full suite on the final tree: main 1816/1817, single-worker 1778/1779, forced-parallel
+1777/1778, stress and the three GC rounds green. The single failing test across three rounds
+is class/test_member_assignment_slot_mismatch.al, a red-first guard filed by a concurrent
+session (issue_105, its fix is that session's in-flight work); every commit of this series
+verifies green around it, including the new guards test_string_compare_semantics.al,
+test_isinstance_semantics.al and tests/jit/test_str_local_cmp_trace.al (dual-mode with the
+traced-coverage marker).
+
+Benchmark `--al-only --c-only` on the final tree is the 2026-12-31 string-compare-tracing
+table above (micro/str_equal 7 ms is the series headline; every other row sits in the
+day's noise band against the two earlier 12-31 tables).
+
+**Date:** 2026-12-31 | **Binary:** output/bin/al (macOS arm64 clang Release and ASan
+builds; Linux x86_64 gcc 12 Release, ASan and TSan builds; Windows x64 MSVC 2022
+Release) | **Heads:** ad60f77b (the development batch for the 2026-12-30 audit
+report) and 02eb0132a (the runtime cache publication fix and its guard on top)
+
+**Windows at ad60f77b.** The full suite passed in all four rounds: main 1808/1808,
+single-worker 1773/1773, forced-parallel 1773/1773, stress 344/344; SPEC 476/476 in
+the three mode rounds; the memory suite passed. The guards of the platform-blocked
+tickets passed inside the suite: the sandbox display guard (ticket 581), the child
+environment guard (ticket 602) and the module API guard (ticket 604).
+
+**macOS at ad60f77b.** Seven rounds green: 1812, 1774, 1773, 345, 95, 95, 95; SPEC
+476/476. The ASan build ran dict, module, coroutine, gc and native_module in the
+default round (387/387) and the GC cycle and full-forensics rounds (92/92 each).
+
+**Linux at ad60f77b.** The six parser fatal-path cases of ticket 494 exit 1 with no
+sanitizer line under the ASan build. The TSan build ran the basic category (37/37 in
+the main and single-worker rounds) and nine targeted guards: eight reported nothing;
+tests/dict/test_dict_observer_gc_barrier.al reported three data races in
+VM::InstDefineFunc, which became ticket 609. A standalone probe with the same shape
+(15 runs under AL_CO_MN=2) reported 57 races over the lazily built caches of a code
+entry.
+
+**Publication fix (ticket 609, 02eb0132a).** macOS: seven rounds green: 1813, 1775,
+1774, 345, 95, 95, 95; SPEC 476/476; the ASan build ran native_module, gc, class,
+coroutine and jit in the default round (497/497) and the two GC mode rounds (92/92
+each). Linux release: seven rounds green: 1812, 1775, 1774, 345, 95, 95, 95; SPEC
+476/476. Linux TSan: the new guard tests/class/test_class_shared_cache_parallel_first_use.al
+exited 66 with three to four reports in each of five runs before the fix, and exited
+0 with no report in five runs after it; the observer barrier guard and the int64
+boundary test under AL_CO_MN=2 report nothing as well. Windows: the guard passed in
+the three rounds that include the class category; the forced-parallel round
+(1773/1774) and the stress round (343/344) each lost one unrelated test:
+tests/coroutine/test_co_intrinsic_direct.al (ticket 610, the guard fed its coroutine
+after spawning it) and tests/codec/test_codec_raw_invalid_family.al (one failure in
+eight standalone runs under the stress environment; a probe with the same shape did
+not reproduce it in 600 runs). The benchmark rows class_instantiate (372 to 385 ms
+against 350 ms in the last table) and inherit_call (8 ms against 7 ms) stay within
+run-to-run noise; the head without the fix measures 369 ms and 8 ms in the same
+session.
+
+**Guard fix (ticket 610, 02eb0132a).** The ninth case of
+tests/coroutine/test_co_intrinsic_direct.al passed 160 consecutive runs under the
+Windows stress environment; before the change two builds failed 5 of 128 and 1 of
+160 runs. macOS passed it in four environments (stress scheduling, AL_CO_MN=2,
+AL_CO_MN=0, default) at ten runs each; Linux passed it in three environments
+(default, AL_CO_MN=2, stress) at ten runs each.
+
+**Final regression at 02eb0132a.** The full suite passed on all three platforms.
+macOS release: main 1813/1813, single-worker 1775/1775, forced-parallel
+1774/1774, stress 345/345, GC cycle 95/95, GC full-forensics 95/95, GC stress
+95/95; SPEC 476/476. Linux release: main 1812/1812, single-worker 1775/1775,
+forced-parallel 1774/1774, stress 345/345, GC cycle 95/95, GC full-forensics
+95/95, GC stress 95/95; SPEC 476/476 in the main and cache-load rounds. Windows
+x64 release (SYSTEM job): main 1809/1809, single-worker 1774/1774, forced-parallel
+1774/1774, stress 344/344; SPEC 476/476 in the three mode rounds; the memory suite
+passed; an earlier attempt was discarded because two suite instances overlapped
+and the recorded failures were overlap artifacts.
+
+**Build note.** An incremental `bash build.sh -i` keeps the sanitizer configuration
+of the build cache: on the Linux host a TSan build for the ticket 609 record was
+followed by an incremental build, and the binary stayed a 90 MB TSan debug build
+(CMAKE_BUILD_TYPE Debug, 39 `__tsan` symbols). A full `bash build.sh` restores the
+release binary; the release rounds of this entry ran on full builds.
