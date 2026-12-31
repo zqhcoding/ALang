@@ -803,9 +803,19 @@ LangSlot SocketUnixConnect(LangModuleApi *api, void *data, const LangSlot *args,
     ctx->timerHandle = SocketArmTimer(api, ctx, delayMs);
   }
   int resumed = LANG_RESUMED;
-  // A nested-native park refusal raises the pending RuntimeError at the call
-  // boundary: return MakeVoid without further VM calls.
-  (void)SocketPark(api, ctx, SocketCoroContextCleanup, SocketCoroContextCleanup, &resumed);
+  LangStatus parkStatus = SocketPark(api, ctx, SocketCoroContextCleanup, SocketCoroContextCleanup, &resumed);
+  if (parkStatus == LANG_OK && resumed == LANG_RESUMED) {
+    // Same synchronous fallback as the TCP connect: without a coroutine
+    // frame the park never happened and the async connect has no resume
+    // path, so cancel it, release the owner reference and report a typed
+    // failure instead of silently returning void. The nested-native park
+    // refusal (LANG_EXCEPTION_PENDING) raises at the call boundary.
+    ctx->cancelled = 1;
+    CancelSocketTimer(api, ctx);
+    SocketContextRelease(ctx);
+    RaiseErr(api, "OSError", "unixConnect requires a coroutine context");
+    return api->MakeVoid(api);
+  }
   return api->MakeVoid(api);
 }
 // Connect-completion dispatch (EPOLLOUT on the in-progress socket). Same ctx
