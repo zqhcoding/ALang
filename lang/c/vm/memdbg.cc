@@ -50,6 +50,7 @@
 
 #if defined(_MSC_VER)
 #include <intrin.h>
+#include <windows.h>  // RtlCaptureStackBackTrace(): the bust backtraces of the MSVC build
 #pragma intrinsic(_ReturnAddress)
 #endif
 
@@ -1469,6 +1470,35 @@ void RecordRealOverUnref(uint64_t node) {
 
 }  // namespace memdbg
 
+namespace {
+
+// Live native stack of the thread hitting a dead-object bust, printed as
+// raw PCs starting at the bust function itself. The return-address chain in
+// the ref ring stops at the out-of-line Slot helpers; the live stack names
+// the over-releaser (the frames between the bust and the GcRef or GcUnref
+// call site). POSIX captures through backtrace(), the MSVC build through the
+// Win32 capture; the image slide or the map file resolves the PCs.
+void EmitKillingBacktrace(const char *title) {
+  void *killFrames[24];
+#if defined(_MSC_VER)
+  const int killN = static_cast<int>(RtlCaptureStackBackTrace(1, 24, killFrames, nullptr));
+  const int first = 0;
+#else
+  const int killN = backtrace(killFrames, 24);
+  const int first = 1;
+#endif
+  char buf[256];
+  std::snprintf(buf, sizeof(buf), "[CRASH] %s backtrace (raw pc, symbolize with the image slide):\n", title);
+  CrashEmitStr(buf);
+  for (int i = first; i < killN; ++i) {
+    std::snprintf(buf, sizeof(buf), "[CRASH]  kill[%d] pc=0x%011llx\n", i - first,
+                  (unsigned long long)reinterpret_cast<uintptr_t>(killFrames[i]));
+    CrashEmitStr(buf);
+  }
+}
+
+}  // namespace
+
 // Dead-object unref bust: a GcUnref (or a finalizer dispatch) reached memory
 // the slab already freed - the offset-0 qword is the freelist linkage, so
 // the unref would silently fetch_sub the freelist pointer (freelist
@@ -1507,20 +1537,7 @@ void SlabAllocator::BustDeadUnref(void *obj, uint64_t loadedCount) {
   // Native backtrace of the KILLING unref: the RA chain in the ref ring
   // stops at out-of-line Slot helpers; the live stack names the exact
   // over-releaser (the frames between here and the GcUnref call site).
-  // POSIX-only (backtrace()): the MSVC build skips the raw-PC capture, the
-  // rest of the dump (frame rec, rings) stays platform-independent.
-#if !defined(_MSC_VER)
-  {
-    void *killFrames[24];
-    int killN = backtrace(killFrames, 24);
-    CrashEmitStr("[CRASH] killing-unref backtrace (raw pc, symbolize with the image slide):\n");
-    for (int i = 0; i < killN; ++i) {
-      std::snprintf(buf, sizeof(buf), "[CRASH]  kill[%d] pc=0x%011llx\n", i,
-                    (unsigned long long)reinterpret_cast<uintptr_t>(killFrames[i]));
-      CrashEmitStr(buf);
-    }
-  }
-#endif
+  EmitKillingBacktrace("killing-unref");
   DumpCurrentThreadFrameRec("slabdead-unref");
   EmitSlabCrashTrace();
   EmitGcRoundCrashTrace();
@@ -1566,18 +1583,7 @@ void SlabAllocator::BustDeadRef(void *obj, uint64_t loadedCount) {
     CrashDumpMemory(reinterpret_cast<uintptr_t>(obj) - 64, 64);
     CrashEmitStr("[CRASH] next neighbor (first 64 bytes):\n");
     CrashDumpMemory(reinterpret_cast<uintptr_t>(obj) + 256, 64);
-#if !defined(_MSC_VER)
-    {
-      void *killFrames[24];
-      int killN = backtrace(killFrames, 24);
-      CrashEmitStr("[CRASH] killing-ref backtrace (raw pc, symbolize with the image slide):\n");
-      for (int i = 0; i < killN; ++i) {
-        std::snprintf(buf, sizeof(buf), "[CRASH]  kill[%d] pc=0x%011llx\n", i,
-                      (unsigned long long)reinterpret_cast<uintptr_t>(killFrames[i]));
-        CrashEmitStr(buf);
-      }
-    }
-#endif
+    EmitKillingBacktrace("killing-ref");
     DumpCurrentThreadFrameRec("slabdead-ref");
     EmitSlabCrashTrace();
     EmitGcRoundCrashTrace();
