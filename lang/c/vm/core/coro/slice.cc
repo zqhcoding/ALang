@@ -1833,12 +1833,13 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
   GcCollector::instance().DrainDeferredTempRoots();
   // Save coroutine stack before restoring main
   if (exceptionHit) {
-    hf->ForceState(CORO_DONE);
-    // Open the DONE-path ownership window (see HeapFrame::sliceFinishing):
-    // cross-thread finishers defer until the window closes at the end of
-    // this path, so the ownership unref cannot free the frame under the
-    // remaining DONE-path writes.
+    // Open the DONE-path ownership window (see HeapFrame::sliceFinishing)
+    // BEFORE the DONE publish: a cross-thread finisher that observes DONE
+    // must also observe the open window, otherwise it could run the
+    // ownership unref and free the frame under the remaining DONE-path
+    // writes below. The window closes at the end of this path.
     hf->sliceFinishing.store(true, std::memory_order_release);
+    hf->ForceState(CORO_DONE);
     E().frameStack_.clear();
     // The coroutine stack stays swapped-out (empty): keep the (stack, depth)
     // pair self-consistent so a late slice attempt on the finished frame is
@@ -1890,10 +1891,10 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
     if (!E().frameStack_.empty() && !E().frameStack_[0].slots.Empty()) {
       hf->result = std::move(E().frameStack_[0].slots.Back());
     }
-    hf->ForceState(CORO_DONE);
-    // Open the DONE-path ownership window (see HeapFrame::sliceFinishing) -
-    // same contract as the fault path above.
+    // Open the DONE-path ownership window before the DONE publish - same
+    // contract as the fault path above.
     hf->sliceFinishing.store(true, std::memory_order_release);
+    hf->ForceState(CORO_DONE);
     // Honest cancel delivery: a cancel() that landed after the body finished
     // computing but before DONE would otherwise never inject (no dispatch
     // point remains) while cancel() already returned true - the caller would
