@@ -39,4 +39,5 @@ then 分支的 `Jump` 原本落在参数装载上，也就是融合窗口的内�
 - 聚焦回归：`bash tests/run.sh --only operators,jit,class,functions --fresh` 主轮、单 worker 轮、强制并行轮各 277/277，
   两个守卫在三轮中都实际执行并通过。
 - 没有跳转进入窗口的调用照常融合：`b.Add(n)` 与 `b.Add(n + 1)` 仍编译为 `LoadLocalCallMethodImm`。
-- Linux 构建主机与 Windows 构建主机上的验证记录在提交后的回归记录中。
+- Linux 构建主机与 Windows 构建主机：在提交后的树上增量构建，运行同一组类目（Windows 用 `tests\run.ps1 -only
+  operators,jit,class,functions -fresh`），两个平台都是三轮各 277/277，两个守卫在三轮中都实际执行并通过。

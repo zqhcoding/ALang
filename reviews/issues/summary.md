@@ -1419,12 +1419,17 @@ SPEC 各 476/476，内存套件通过（此前一次运行因两个套件实例�
 会合之后的 `waiting` 状态确认等待者已停在互斥量上，而会合唤醒在并行调度下可能被推迟，读到的 `waiting` 是通道发送的停车。
 守卫改为逐个生成等待者并以单调时钟为轮询上界，提交 `a65e63aef`。
 
+#614 是盘点期间审计方新立的编译器单：`(cond ? a : b).Method(x)` 的接收者总是 `b`。根因在字节码优化 pass
+`CallMethodImmFusionPass`，它把 else 分支的 `LoadLocal` 与 `CallMethodImm` 融合，没有检查窗口内是否有跳转目标。修复为融合前检查
+窗口内的跳转目标，没有跳转进入窗口的调用照常融合，提交 `83688ec35`。
+
 验证（release 构建，三个平台各自构建后运行，`--fresh`）：
 
 | 树 | 类目 | macOS | Linux | Windows |
 |---|---|---|---|---|
 | `84eeb06f` | class、module、functions | 主轮、单 worker 轮、强制并行轮各 204/204 | 同左，各 204/204 | 同左，各 204/204 |
 | `a65e63aef` | coroutine | 主轮、单 worker 轮、强制并行轮、stress 轮各 194/194 | 同左，各 194/194 | 同左，各 194/194 |
+| `83688ec35` | operators、jit、class、functions | 主轮、单 worker 轮、强制并行轮各 277/277 | 同左，各 277/277 | 同左，各 277/277 |
 
 Windows 构建主机上的复核（树 `84eeb06f`）：
 
