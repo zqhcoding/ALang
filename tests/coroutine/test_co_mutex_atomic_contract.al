@@ -36,46 +36,33 @@ try {
 }
 assert(h.wait(3000) == "held", "holder finished")
 
-# FIFO transfer with pinned arrival order: each waiter announces readiness on
-# its own unbuffered channel (rendezvous), then parks on lock(); the main
-# coroutine polls the waiter's state to "waiting" before releasing the next
-# announcement, so lock registration order equals wake order (D7-conformant)
+# FIFO transfer with pinned arrival order: each waiter is spawned only after
+# the previous waiter is parked on lock(), so lock registration order equals
+# spawn order and wake order. A waiter's only wait is the lock, so its
+# "waiting" state is the lock park. The poll is bounded by a monotonic
+# deadline and not by a count of the main coroutine's yields: the dispatch
+# latency of a spawned waiter depends on machine load.
 mf = mutex()
 mf.lock()
 seq = []
-ann1 = channel(0)
-ann2 = channel(0)
-ann3 = channel(0)
-function OrderedWaiter(n, ann) {
+function OrderedWaiter(n) {
     extern seq
-    ann.send(n)
     mf.lock()
     seq.append(n)
     mf.unlock()
     return n
 }
-w1 = co OrderedWaiter(1, ann1)
-w2 = co OrderedWaiter(2, ann2)
-w3 = co OrderedWaiter(3, ann3)
-ann1.recv()
-spins = 0
-while w1.state != "waiting" && spins < 500 {
-    yield
-    spins = spins + 1
+waiters = []
+for n : range(1, 4) {
+    waiters.append(co OrderedWaiter(n))
+    deadline = time.monotonicMs() + 3000
+    while waiters[n - 1].state != "waiting" && time.monotonicMs() < deadline {
+        yield
+    }
+    assert(waiters[n - 1].state == "waiting", "waiter " + str(n) + " must park on lock(), got " + waiters[n - 1].state)
 }
-ann2.recv()
-while w2.state != "waiting" && spins < 1000 {
-    yield
-    spins = spins + 1
-}
-ann3.recv()
-while w3.state != "waiting" && spins < 1500 {
-    yield
-    spins = spins + 1
-}
-assert(w1.state == "waiting" && w2.state == "waiting" && w3.state == "waiting", "all waiters parked")
 mf.unlock()
-waitAll([w1, w2, w3])
+waitAll(waiters)
 assert(seq.len == 3, "all waiters ran")
 assert(seq[0] == 1 && seq[1] == 2 && seq[2] == 3, "FIFO wake order: " + str(seq[0]) + str(seq[1]) + str(seq[2]))
 

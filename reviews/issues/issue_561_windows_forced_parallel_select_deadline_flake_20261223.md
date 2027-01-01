@@ -51,3 +51,12 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\tests\run.ps1 -only corout
   同族单次翻转第 4 例（此前 FP×2、Single-Worker×1）。本轮起 Windows 套件的失败现场改由
   `tests/.run_state/failures_r<N>.txt` 捕获（`9776adc32` 落库的输出镜像兜底），断言现场
   可回读；该例的现场在 failures_r4.txt。
+
+## 2027-01-01 复核（Windows 构建主机，当前树）
+
+`tests\run.ps1 -only coroutine -fresh`：主轮 194/194，单 worker 轮 194/194，强制并行轮 193/194，stress 轮 194/194。
+`test_channel_select_fifo_deadline.al` 在四轮中都通过。强制并行轮的判负是另一个守卫
+`tests/coroutine/test_co_mutex_atomic_contract.al`（`all waiters parked` 断言，第 76 行），断言现场在
+`tests/.run_state/failures_r3.txt`。这次的翻转已经定位：守卫用会合之后的 `waiting` 状态确认等待者已停在互斥量上，而会合
+唤醒在并行调度下可能被推迟，读到的 `waiting` 是通道发送的停车。根因、实测与修复记录在 #613。本单继续收集其余的
+单次翻转。
