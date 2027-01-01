@@ -209,3 +209,7 @@ AL_PROBE_ONEWRITE=1 output/bin/al.exe tests/pty/test_pty_conpty_repaint_key_deli
 
 关键判据：以"按键注入后的应用输入响应"为活性判据（对齐 #133 固化的
 `tests/pty/test_pty_liveness_key_response.al`）；输出增长不构成判据（pty 流控）。
+## 2027-01-01 复核（Windows 构建主机，当前树）
+
+本单的两个套件守卫各连续运行 10 轮，全部通过（退出码 0）：`tests/pty/test_pty_conpty_startup_key_delivery.al` 0/10 判负，
+`tests/pty/test_pty_conpty_repaint_key_delivery.al` 0/10 判负。本单的最终结论仍待下游端到端测试会话，状态不变。

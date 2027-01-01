@@ -32,4 +32,6 @@
 - macOS：守卫在默认调度、`AL_CO_MN=2`、`AL_CO_MN=0`、`AL_CO_SCHED_STRESS=on AL_CO_MN=2` 四种环境下直跑都通过。
 - macOS：`bash tests/run.sh --only coroutine --fresh` 主轮、单 worker 轮、强制并行轮、stress 轮各 194/194，守卫在四轮中都实际
   执行并通过。
-- Linux 构建主机与 Windows 构建主机：在提交后的树上运行同一类目，结果记录在提交后的回归记录中。
+- Linux 构建主机与 Windows 构建主机：在提交后的树上运行同一类目（Windows 用 `tests\run.ps1 -only coroutine -fresh`），
+  两个平台都是主轮、单 worker 轮、强制并行轮、stress 轮各 194/194，守卫在四轮中都实际执行并通过。
+- 修复前的守卫在同一台 Windows 构建主机的强制并行轮判负过一次（发现单的现场），修复后的强制并行轮通过。

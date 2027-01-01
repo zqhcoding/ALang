@@ -57,3 +57,9 @@ output\bin\al.exe tests\gc\test_gc_slab_trap_churn.al
 验证树 c7ac714d（release）`AL_SLAB_TRAP=1 AL_GC_THRESHOLD=1 AL_SLAB_TRAP_ROUNDS=3`
 下 test_gc_slab_trap_churn.al 连续 10 轮全部 PASS（seen=300），槽位覆写形态继续
 未复现；金丝雀按设计工作。维持 open。
+
+## 2027-01-01 复核（Windows 构建主机，当前树）
+
+`AL_SLAB_TRAP=1 AL_GC_THRESHOLD=1 AL_SLAB_TRAP_ROUNDS=3` 下 `tests/gc/test_gc_slab_trap_churn.al` 连续 10 轮全部通过
+（退出码 0），输出中没有 `SLABCANARY`、`SLABTRAP`、`CRASH` 行。加上 2026-12-28 的 5 轮与 2026-12-29 的 10 轮，立单记录的
+槽位覆写形态在三个日期的 25 轮里都没有出现，trap 模式在 Windows 上可以运行。本单维持 open，是否按现象消失处置由审计方裁定。

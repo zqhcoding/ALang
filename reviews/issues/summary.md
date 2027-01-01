@@ -1399,3 +1399,51 @@ stress 调度轮新立 #610：`test_co_intrinsic_direct` 第 9 项在启动读�
 主轮与缓存加载轮各 476/476；Windows（SYSTEM 任务）主轮 1809、单 worker 1774、强制并行 1774、stress 344，三个模式轮的
 SPEC 各 476/476，内存套件通过（此前一次运行因两个套件实例重叠而作废，判负均为重叠产物）。#610 的守卫在三个平台的环境
 矩阵中全部通过，Windows stress 环境 160 次连跑通过。
+
+## 开发批（2027-01-01，「解决未解决问题单」指令：全部 open 单盘点）
+
+状态为 open 的 11 张单逐张盘点。两张完成处置，状态改为 tofix；其余 9 张维持 open，原因逐张列在下面。盘点期间的 Windows
+套件轮暴露了一个守卫竞态，立 #613 并修复。
+
+#612 的立案前提不成立。`ClassName(args)` 是初始化器调用，位置实参按属性声明顺序绑定，命名实参按名字绑定，构造过程不调用
+任何方法，`Init` 是普通方法。发现单实测表的六行结果全部与位置绑定一致。显式调用方法时，成员存储在 `this.attr = v` 与裸
+`attr = v` 两种写法、三种声明顺序下都按属性名写入。守卫按 SPEC 更正并改名为
+`tests/class/test_class_init_method_plain_positional_binding.al`，提交 `bf8e1501f`；验收时建议处置为 non-issue。修复记录见
+`reviews/issues/tofix_issue_612.md`。
+
+#431 的修复（`ad428b407`，2026-12-04）此前只有发现单内的修复记录，修复单文件缺失，发现单的状态行仍为 open。本次补建
+`reviews/issues/tofix_issue_431.md`，状态行与本表对齐，提交 `84eeb06f6`。
+
+#613 是本次新立的守卫单。`tests/coroutine/test_co_mutex_atomic_contract.al` 在 Windows 构建主机的强制并行轮判负一次。守卫用
+会合之后的 `waiting` 状态确认等待者已停在互斥量上，而会合唤醒在并行调度下可能被推迟，读到的 `waiting` 是通道发送的停车。
+守卫改为逐个生成等待者并以单调时钟为轮询上界，提交 `a65e63aef`。
+
+验证（release 构建，三个平台各自构建后运行，`--fresh`）：
+
+| 树 | 类目 | macOS | Linux | Windows |
+|---|---|---|---|---|
+| `84eeb06f` | class、module、functions | 主轮、单 worker 轮、强制并行轮各 204/204 | 同左，各 204/204 | 同左，各 204/204 |
+| `a65e63aef` | coroutine | 主轮、单 worker 轮、强制并行轮、stress 轮各 194/194 | 同左，各 194/194 | 同左，各 194/194 |
+
+Windows 构建主机上的复核（树 `84eeb06f`）：
+
+| 单 | 复核内容 | 结果 |
+|---|---|---|
+| #172 | `AL_SLAB_TRAP=1 AL_GC_THRESHOLD=1 AL_SLAB_TRAP_ROUNDS=3` 下 `tests/gc/test_gc_slab_trap_churn.al` 10 轮 | 全部通过，没有金丝雀与崩溃输出 |
+| #134 | `tests/pty/test_pty_conpty_startup_key_delivery.al` 与 `test_pty_conpty_repaint_key_delivery.al` 各 10 轮 | 全部通过 |
+| #561 | `tests\run.ps1 -only coroutine -fresh` 四轮 | `test_channel_select_fifo_deadline.al` 四轮都通过；强制并行轮另一个守卫判负一次，立 #613 |
+| #241 | 上述四轮的日志；macOS 上 40 个读取 `.state` 的用例在 `AL_CO_SCHED_STRESS=on AL_CO_MN=2` 下各 10 轮 | 日志里没有 `[LOADATTR-DIAG]` 行；400 次运行全部通过 |
+
+维持 open 的 9 张单与原因：
+
+| 单 | 维持 open 的原因 |
+|---|---|
+| #134 | 发现单的结论是 Windows ConPTY 宿主侧的输入丢失，本仓库内没有可修复的代码，最终结论待下游端到端测试会话 |
+| #172 | 症状只在 Windows 上出现，三个日期累计 25 轮未复现；是否按现象消失处置由审计方裁定 |
+| #279 | 2026-12-28 的实测把原因归到下游 AUI 仓的测试工具，修复面不在本仓库 |
+| #561 | Windows 模式轮单次翻转的观察项，继续收集 |
+| #423 | 需要宿主应用两小时以上的长跑复测，本仓库内只有等价守卫 |
+| #241 | 2026-11-02 以来的重建变体、TSan 轮与压力探针都没有复现，原始脚本已丢失；诊断护栏留在套件轮内 |
+| #253 | 设计记录，两次实现尝试都已回退，暂缓实施的条件写在发现单内 |
+| #475 | 设计项，SPEC §15.2 写明了代码表只增不减的限制 |
+| #611 | 语言演进需求登记单，按 M1/M2/M3 分阶段，设计文档在 `design/` |

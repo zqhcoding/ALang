@@ -67,3 +67,5 @@ macOS arm64，release 构建，2027-01-01。每个类的 `Init` 方法体第一�
 - 更正后的守卫 `tests/class/test_class_init_method_plain_positional_binding.al` 直跑通过，退出码 0；`-j` 模式直跑通过，退出码 0。
 - `bash tests/run.sh --only class,module,functions --fresh`：主轮、单 worker 轮、强制并行轮各 204/204，更正后的守卫与
   #431 的守卫 `tests/class/test_class_inherit_cross_module_hasattr.al` 在三轮中都实际执行并通过。
+- Linux 构建主机与 Windows 构建主机各自在提交后的树上增量构建，运行同一组类目（Windows 用 `tests\run.ps1 -only
+  class,module,functions -fresh`），同样三轮各 204/204，两个守卫在三轮中都实际执行并通过。

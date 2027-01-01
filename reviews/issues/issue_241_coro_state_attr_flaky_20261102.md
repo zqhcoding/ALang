@@ -91,3 +91,9 @@ Windows 主机全量轮主轮（树 d14c45487）`tests/coroutine/test_co_state_m
   带 fault 结束后读取 `.result` 重抛异常杀死 Holder，主协程 `recv` 永久停泊），修正后
   五轮干净。
 - 结论：本单的 TypeError 形态仍未复现；诊断护栏继续在套件轮内值守。维持 open。
+
+## 2027-01-01 压力探针（macOS arm64 与 Windows 构建主机，当前树）
+
+`tests/coroutine` 下读取 `.state` 的 40 个用例在 `AL_CO_SCHED_STRESS=on AL_CO_MN=2` 下各运行 10 轮，共 400 次，全部通过，
+`[LOADATTR-DIAG]` 零触发。Windows 构建主机的 `tests\run.ps1 -only coroutine -fresh` 四轮的日志里同样没有 `[LOADATTR-DIAG]`
+行。本单记录的 TypeError 形态仍未复现，维持 open。
