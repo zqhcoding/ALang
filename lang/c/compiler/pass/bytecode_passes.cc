@@ -1058,6 +1058,7 @@ PassResult CallMethodImmFusionPass::RunOnCode(PassContext *context, size_t codeI
   (void)codeIndex;
   bool changed = false;
   auto &insts = code->insts;
+  const auto branchTargets = CollectBranchTargets(insts);
   std::vector<size_t> boundaryMap(insts.size() + 1, 0);
   std::vector<InstCall> rewritten;
   rewritten.reserve(insts.size());
@@ -1103,11 +1104,29 @@ PassResult CallMethodImmFusionPass::RunOnCode(PassContext *context, size_t codeI
       }
       depth -= effect;
     }
-    if (depth == 0 && j < i && insts[j].inst == Inst_LoadLocal) {
-      auto localOffset = static_cast<size_t>(insts[j].offset);
-      if (localOffset <= 0xFFFF) {
-        fusions.push_back({j, i, argsSize, localOffset, methodNameIdx});
+    if (depth != 0 || j >= i || insts[j].inst != Inst_LoadLocal) {
+      continue;
+    }
+    // Branch-target discipline: a jump that lands anywhere after the
+    // LoadLocal (an argument load or the call itself) reaches the call
+    // without the receiver push, and the fused instruction would then read
+    // `this` from the local on that path. `(c ? a : b).M(x)` is the proven
+    // shape: the true branch's Jump targets the argument load, so both
+    // branches called on b. A jump to the LoadLocal itself runs the whole
+    // window and stays valid.
+    bool reentersWindow = false;
+    for (size_t k = j + 1; k <= i; ++k) {
+      if (branchTargets[k] != 0) {
+        reentersWindow = true;
+        break;
       }
+    }
+    if (reentersWindow) {
+      continue;
+    }
+    auto localOffset = static_cast<size_t>(insts[j].offset);
+    if (localOffset <= 0xFFFF) {
+      fusions.push_back({j, i, argsSize, localOffset, methodNameIdx});
     }
   }
 

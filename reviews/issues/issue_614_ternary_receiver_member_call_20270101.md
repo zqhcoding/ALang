@@ -3,7 +3,7 @@
 - **类别**: 编译器 / 表达式（括号三目表达式作为成员调用的接收者）
 - **风险**: 中（条件为真时方法仍然作用在 else 分支的对象上，返回值静默错误；没有编译错误，没有运行时错误）
 - **日期**: 2027-01-01
-- **状态**: tofix（守卫已写入仓库，修复前判负）
+- **状态**: tofix（2027-01-01 开发方修复完成，待审计方验收；原记录：守卫已写入仓库，修复前判负）
 
 ## 现象
 
@@ -56,3 +56,10 @@ SPEC §4.9（三目条件运算符）规定 `condition ? expr1 : expr2` 在条�
 ## 验收标准
 
 `tests/operators/test_ternary_receiver_method.al` 全部断言通过，退出码 0；`tests/operators` 类目全绿。
+
+## 根因定位与修复记录（2027-01-01 开发方）
+
+缺陷在字节码优化 pass `CallMethodImmFusionPass`，不在解析器。pass 把 else 分支的 `LoadLocal b` 与 `CallMethodImm` 融合成
+`LoadLocalCallMethodImm`，没有检查两者之间是否有跳转目标；then 分支的 `Jump` 正落在融合窗口内部，融合后两条分支都跳过了接收者
+装载，由融合指令固定读取 `b`，then 分支压入的 `a` 留在栈上。修复为融合前检查窗口内是否有跳转目标。两个守卫修复后通过。
+修复记录见 `reviews/issues/tofix_issue_614.md`。
