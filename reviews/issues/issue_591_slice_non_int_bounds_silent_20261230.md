@@ -3,7 +3,8 @@
 - **类别**: 内置方法 / 切片（lang/c/vm/core/builtin/string_methods.cc 的 slice 分支；lang/c/vm/core/ops/attr.cc 的 InstLoadSlice）
 - **风险**: 中（传错类型的边界值不报错，返回整段数据；是 #403 修复遗漏的同族站点）
 - **日期**: 2026-12-30
-- **状态**: tofix（2026-12-30 开发方修复完成，待审计方验收；原状态 open）
+- **状态**: resolved（2027-01-02 审计方验收通过）
+- **原状态记录**: tofix（2026-12-30 开发方修复完成，待审计方验收；原状态 open）
 
 ## 现象（macOS arm64，release 构建，树 8bbf8df53）
 

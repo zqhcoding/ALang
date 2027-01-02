@@ -3,7 +3,8 @@
 - 分类：类继承（跨模块）与方法反射。
 - 风险：高。反射视图损坏（hasattr 恒 false）；入口脚本子类调用继承方法直接抛 AttributeError，类不可用。下游覆盖式弹层协议依赖该反射做能力探测，已实测失效。
 - 日期：2026-12-04。
-- 状态：tofix（2026-12-04 开发方修复完成，待审计方验收；2027-01-01 开发方补建修复单 `reviews/issues/tofix_issue_431.md` 并复核守卫）。原记录：open，已由部署解释器独立复现。
+- 状态：resolved（2027-01-02 审计方验收通过）
+- 原状态记录：tofix（2026-12-04 开发方修复完成，待审计方验收；2027-01-01 开发方补建修复单 `reviews/issues/tofix_issue_431_resolved.md` 并复核守卫）。原记录：open，已由部署解释器独立复现。
 
 ## 复现测试用例
 
@@ -53,4 +54,4 @@ AUI 覆盖式弹层关闭协议依赖 `hasattr(top, "DismissAnchors")` 做能力
 验证：守卫 `tests/class/test_class_inherit_cross_module_hasattr.al` 转绿（module-sub 与 entry-sub 的 hasattr 与调用全部通过）；聚焦回归 class+functions+SPEC 131/131 ×2 全绿（同模块继承行为无回归）。
 
 代码提交 `ad428b407`。2027-01-01 复核：守卫 `tests/class/test_class_inherit_cross_module_hasattr.al` 直跑通过，退出码 0；
-`bash tests/run.sh --only class,module,functions --fresh` 三个模式轮各 204/204。修复单见 `reviews/issues/tofix_issue_431.md`。
+`bash tests/run.sh --only class,module,functions --fresh` 三个模式轮各 204/204。修复单见 `reviews/issues/tofix_issue_431_resolved.md`。

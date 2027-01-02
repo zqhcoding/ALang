@@ -9,7 +9,8 @@
   指针可见；`cachedPlainMethodClosure` 的换模块分支在工作线程上释放旧条目，与读到旧指针尚未 `retain()` 的 worker 之间没有
   同步）
 - **日期**: 2026-12-31
-- **状态**: tofix（2026-12-31 开发方在 Linux 构建主机的 ThreadSanitizer 轮发现并修复，待审计方验收）
+- **状态**: resolved（2027-01-02 审计方验收通过）
+- **原状态记录**: tofix（2026-12-31 开发方在 Linux 构建主机的 ThreadSanitizer 轮发现并修复，待审计方验收）
 
 ## 现象
 

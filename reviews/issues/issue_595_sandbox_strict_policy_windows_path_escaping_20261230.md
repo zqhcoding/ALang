@@ -3,7 +3,8 @@
 - **类别**: 测试守卫（tests/safety/test_safety_sandbox_strict_policy.al）
 - **风险**: 低（守卫在 Windows 上误判为策略解析失败；策略加载器本身正确）
 - **日期**: 2026-12-30
-- **状态**: tofix（2026-12-30 开发方在 Windows 构建主机的全量套件中发现并修复，待审计方验收）
+- **状态**: resolved（2027-01-02 审计方验收通过）
+- **原状态记录**: tofix（2026-12-30 开发方在 Windows 构建主机的全量套件中发现并修复，待审计方验收）
 
 ## 现象（Windows 构建主机，release 构建，树 49fbff40）
 

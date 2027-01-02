@@ -3,7 +3,8 @@
 - **类别**: 构建 / 平台（modules/os/os_adapter.h、modules/os/os_adapter.cc、modules/os/os_adapter_win.cc）
 - **风险**: 高（HEAD 在 Windows 上无法构建，os 模块编译与链接两处失败；macOS 与 Linux 不受影响）
 - **日期**: 2026-12-30
-- **状态**: tofix（2026-12-30 开发方修复完成，待审计方验收；原状态 open）
+- **状态**: resolved（2027-01-02 审计方验收通过）
+- **原状态记录**: tofix（2026-12-30 开发方修复完成，待审计方验收；原状态 open）
 
 ## 现象
 

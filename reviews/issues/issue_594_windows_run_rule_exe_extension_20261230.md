@@ -4,7 +4,8 @@
 - **风险**: 中（Windows 上按名称给出的 `--allow-run` 规则对系统自带的可执行文件与 shell 全部失效：被拒绝的
   调用抛 `CapabilityError: capability 'run.spawn' denied`，受治理的进程创建与显式 shell 选项无法使用）
 - **日期**: 2026-12-30
-- **状态**: tofix（2026-12-30 开发方在 Windows 构建主机的全量套件中发现并修复，待审计方验收）
+- **状态**: resolved（2027-01-02 审计方验收通过）
+- **原状态记录**: tofix（2026-12-30 开发方在 Windows 构建主机的全量套件中发现并修复，待审计方验收）
 
 ## 现象（Windows 构建主机，release 构建，树 49fbff40）
 

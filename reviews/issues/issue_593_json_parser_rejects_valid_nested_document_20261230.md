@@ -4,7 +4,8 @@
 - **风险**: 高（`json.parse` 对合法文档抛 JSONDecodeError；`--sandbox-os` 对合法策略文件报"not valid JSON"，Linux 聚焦
   套件中 `tests/safety/test_safety_sandbox_pty.al` 因此判负）
 - **日期**: 2026-12-30
-- **状态**: tofix（2026-12-30 开发方核查并修复守卫，待审计方验收；原状态 open，2026-12-30 审计方验收轮发现）
+- **状态**: non-issue 确认。2027-01-02 审计方复核通过：立案前提不成立，发现单列出的基线分支写出的策略字符串本身不配平。
+- **原状态记录**: tofix（2026-12-30 开发方核查并修复守卫，待审计方验收；原状态 open，2026-12-30 审计方验收轮发现）
 
 ## 现象（macOS arm64 与 Linux x86_64，release 构建，树 8bbf8df53）
 
@@ -76,7 +77,7 @@ output/bin/al tests/safety/test_safety_sandbox_pty.al
 
 ## 开发方核查记录（2026-12-30）
 
-本单的立案前提不成立，详见 `reviews/issues/tofix_issue_593.md`。发现单与守卫中的文档有两个 `{`、一个 `}`，不是合法
+本单的立案前提不成立，详见 `reviews/issues/tofix_issue_593_resolved.md`。发现单与守卫中的文档有两个 `{`、一个 `}`，不是合法
 JSON，解析器拒绝它是正确行为；发现单列出的三种"解析成功"改动都恰好把括号补成了两个。真实的缺陷是
 `tests/safety/test_safety_sandbox_pty.al` 的 Linux 分支写出的策略缺少闭合 `"fs"` 对象的 `}`，已修正。
 `tests/json/test_json_parse_nested_policy_document.al` 原先断言畸形文档必须解析成功，与 SPEC §16 相反，已按 SPEC 更正为
